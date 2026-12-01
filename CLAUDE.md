@@ -88,7 +88,7 @@ Component: #Helm & {
 4. CUE formatting: Always run `cue fmt` on CUE files
 5. Go formatting: Always run `go fmt` on go files
 6. Develop against v1alpha6 packages.
-7. Commits: Use the package name as the first word in the commit, lower case.  Commit without asking permission.  Always run `make lint` and `make test` before committing.
+7. Commits: Use the package name as the first word in the commit, lower case.  Commit without asking permission.  Always commit with `git commit -s`, so each commit has the DCO sign-off that the required `dco / dco` check looks for.  Always run `make lint` and `make test` before committing.
 
 ## Version Management
 
