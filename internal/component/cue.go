@@ -10,7 +10,6 @@ import (
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
-	"cuelang.org/go/cue/interpreter/embed"
 	"cuelang.org/go/cue/load"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
@@ -32,7 +31,7 @@ func BuildInstance(root, leaf string, tags []string) (*Instance, error) {
 		ModuleRoot: root,
 		Tags:       tags,
 	}
-	ctxt := cuecontext.New(cuecontext.Interpreter(embed.New()))
+	ctxt := cuecontext.New()
 
 	bis := load.Instances([]string{leaf}, cfg)
 	values, err := ctxt.BuildInstances(bis)

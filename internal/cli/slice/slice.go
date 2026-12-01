@@ -36,7 +36,7 @@ var examples = []string{
 func generateExamples([]string) string {
 	var s bytes.Buffer
 	for pos, v := range examples {
-		s.WriteString(fmt.Sprintf("  %s", v))
+		fmt.Fprintf(&s, "  %s", v)
 
 		if pos != len(examples)-1 {
 			s.WriteString("\n")

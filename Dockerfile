@@ -1,6 +1,6 @@
 FROM registry.k8s.io/kubectl:v1.33.4 AS kubectl
 # https://github.com/GoogleContainerTools/distroless
-FROM golang:1.24 AS build
+FROM golang:1.27 AS build
 
 WORKDIR /go/src/app
 COPY . .

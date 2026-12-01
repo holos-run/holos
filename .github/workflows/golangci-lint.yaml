@@ -26,9 +26,9 @@ jobs:
           # Pin to the module's Go version.  With go-version: stable the
           # toolchain drifts ahead of the pinned golangci-lint binary and
           # panics: "file requires newer Go version" (e.g. go1.26 stdlib
-          # against golangci-lint v2.1.6 built with go1.24).
+          # against golangci-lint built with an older go).
           go-version-file: go.mod
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
-          version: v2.1.6
+          version: v2.15.0

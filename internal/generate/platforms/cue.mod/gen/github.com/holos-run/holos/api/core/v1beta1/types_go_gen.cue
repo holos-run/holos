@@ -29,6 +29,7 @@ package core
 //
 // [rendered manifest pattern]: https://akuity.io/blog/the-rendered-manifests-pattern
 #TaskSet: {
+
 	// APIVersion represents the versioned schema of the resource.
 	apiVersion: string & "v1beta1" @go(APIVersion)
 
@@ -84,6 +85,7 @@ package core
 //	  }
 //	}
 #BuildContext: {
+
 	// TempDir represents the temporary directory managed and owned by the holos
 	// render component command for the execution of one TaskSet.  Multiple tasks
 	// in the task set share this temporary directory and therefore should avoid
@@ -107,6 +109,7 @@ package core
 
 // TaskSetSpec represents the specification of the [TaskSet].
 #TaskSetSpec: {
+
 	// Tasks represents the tasks for holos to execute, keyed by name.  Tasks are
 	// structs, not lists, so TaskSets compose by CUE unification.
 	tasks: {[string]: #Task} @go(Tasks,map[string]Task)
@@ -134,6 +137,7 @@ package core
 // per-kind guards in the published CUE schema and revalidates it at execution
 // time, along with the per-kind Inputs and Output cardinality rules.
 #Task: {
+
 	// Kind discriminates the task behavior.
 	kind: string & ("Resources" | "Helm" | "File" | "Kustomize" | "Join" | "Command" | "Artifact") @go(Kind)
 
@@ -187,6 +191,7 @@ package core
 // A command with an output generates or transforms; a command with only inputs
 // validates, gating downstream tasks through [Task.DependsOn] edges.
 #Command: {
+
 	// DisplayName of the command.  The basename of args[0] is used if empty.
 	displayName?: string @go(DisplayName)
 
@@ -206,6 +211,7 @@ package core
 // the artifact store to the final artifact path once every task it depends on
 // has completed successfully.
 #Artifact: {
+
 	// Path represents the final artifact path relative to the write-to
 	// directory (deploy by default).  Defaults to the task's single input path
 	// when empty.
@@ -227,12 +233,14 @@ package core
 // [Kustomize] task to process plain manifest files stored in the component
 // directory.  Multiple File tasks may be used to transform multiple resources.
 #File: {
+
 	// Source represents a file sub-path relative to the component path.
 	source: #FilePath @go(Source)
 }
 
 // Helm represents a [Task] that renders a helm [Chart].
 #Helm: {
+
 	// Chart represents a helm chart to manage.
 	chart: #Chart @go(Chart)
 
@@ -260,6 +268,7 @@ package core
 
 // ValueFile represents one Helm value file produced from CUE.
 #ValueFile: {
+
 	// Name represents the file name, e.g. "region-values.yaml"
 	name: string @go(Name)
 
@@ -276,6 +285,7 @@ package core
 
 // Chart represents a [Helm] Chart.
 #Chart: {
+
 	// Name represents the chart name.
 	name: string @go(Name)
 
@@ -318,13 +328,12 @@ package core
 // unnecessary.
 //
 // [bytes.Join]: https://pkg.go.dev/bytes#Join
-#Join: {
-	separator?: string @go(Separator)
-}
+#Join: separator?: string @go(Separator)
 
 // Kustomize represents a kustomization [Task] to patch and transform prior
 // task outputs.
 #Kustomize: {
+
 	// Kustomization represents the decoded kustomization.yaml file
 	kustomization: #Kustomization @go(Kustomization)
 
@@ -361,6 +370,7 @@ package core
 
 // Metadata represents data about the resource such as the Name.
 #Metadata: {
+
 	// Name represents the resource name.
 	name: string @go(Name)
 
@@ -382,6 +392,7 @@ package core
 //
 //	cue export --out yaml ./platform
 #Platform: {
+
 	// APIVersion represents the versioned schema of this resource.
 	apiVersion: string & (string | *"v1beta1") @go(APIVersion)
 
@@ -397,6 +408,7 @@ package core
 
 // PlatformSpec represents the platform specification.
 #PlatformSpec: {
+
 	// Components represents a collection of holos components to manage.
 	components: [...#Component] @go(Components,[]Component)
 }
@@ -404,6 +416,7 @@ package core
 // Component represents the complete context necessary to produce a [TaskSet]
 // from a path containing parameterized CUE configuration.
 #Component: {
+
 	// Name represents the name of the component. Injected as the tag variable
 	// "holos_component_name".
 	name: string @go(Name)

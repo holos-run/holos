@@ -14,13 +14,13 @@
  		//#
 @@ -192,7 +197,7 @@ Helm: Values: {
  		annotations: {}
- 		labels: {}
- 		type: "ClusterIP"
--		port: 9115
-+		port: prometheus.blackbox.port
+ 		labels:      {}
+ 		type:        "ClusterIP"
+-		port:        9115
++		port:        prometheus.blackbox.port
  		ipDualStack: {
- 			enabled: false
- 			ipFamilies: ["IPv6", "IPv4"]
+ 			enabled:        false
+ 			ipFamilies:     ["IPv6", "IPv4"]
 --- a/components/prometheus/values.cue
 +++ b/components/prometheus/values.cue
 @@ -1,5 +1,8 @@
