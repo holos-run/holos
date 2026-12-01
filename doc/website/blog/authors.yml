@@ -1,17 +1,17 @@
 jeff:
   name: Jeff McCune
-  title: Holos maintainer & author
+  title: Holos Founder
   url: https://github.com/jeffmccune
   image_url: https://github.com/jeffmccune.png
 
 gary:
   name: Gary Larizza
-  title: Holos maintainer
+  title: Contributor
   url: https://github.com/glarizza
   image_url: https://github.com/glarizza.png
 
 nate:
   name: Nate McCurdy
-  title: Holos maintainer
+  title: Contributor
   url: https://github.com/natemccurdy
   image_url: https://github.com/natemccurdy.png

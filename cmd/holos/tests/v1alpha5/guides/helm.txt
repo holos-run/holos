@@ -1656,13 +1656,13 @@ index 6e29043..e3fa9ce 100644
  		//#
 @@ -192,7 +194,7 @@ Helm: Values: {
  		annotations: {}
- 		labels: {}
- 		type: "ClusterIP"
--		port: 9115
-+		port: _blackbox.port
+ 		labels:      {}
+ 		type:        "ClusterIP"
+-		port:        9115
++		port:        _blackbox.port
  		ipDualStack: {
- 			enabled: false
- 			ipFamilies: ["IPv6", "IPv4"]
+ 			enabled:        false
+ 			ipFamilies:     ["IPv6", "IPv4"]
 diff --git a/projects/platform/components/prometheus/values.cue b/projects/platform/components/prometheus/values.cue
 index 869b11d..119c608 100644
 --- a/projects/platform/components/prometheus/values.cue

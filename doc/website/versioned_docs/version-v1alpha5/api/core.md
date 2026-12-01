@@ -81,7 +81,7 @@ const ComponentPathTag string = "holos_component_path"
 ```
 
 <a name="Artifact"></a>
-## type Artifact {#Artifact}
+## type [Artifact](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L87-L93>)
 
 Artifact represents one fully rendered manifest produced by a [Transformer](<#Transformer>) sequence, which transforms a [Generator](<#Generator>) collection. A [BuildPlan](<#BuildPlan>) produces an [Artifact](<#Artifact>) collection.
 
@@ -104,7 +104,7 @@ type Artifact struct {
 ```
 
 <a name="Auth"></a>
-## type Auth {#Auth}
+## type [Auth](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L199-L202>)
 
 Auth represents environment variable names containing auth credentials.
 
@@ -116,7 +116,7 @@ type Auth struct {
 ```
 
 <a name="AuthSource"></a>
-## type AuthSource {#AuthSource}
+## type [AuthSource](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L205-L208>)
 
 AuthSource represents a source for the value of an [Auth](<#Auth>) field.
 
@@ -128,7 +128,7 @@ type AuthSource struct {
 ```
 
 <a name="BuildPlan"></a>
-## type BuildPlan {#BuildPlan}
+## type [BuildPlan](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L48-L57>)
 
 BuildPlan represents an implementation of the [rendered manifest pattern](<https://akuity.io/blog/the-rendered-manifests-pattern>). Holos processes a BuildPlan to produce one or more [Artifact](<#Artifact>) output files. BuildPlan artifact files usually contain Kubernetes manifests, but they may have any content.
 
@@ -150,7 +150,7 @@ type BuildPlan struct {
 ```
 
 <a name="BuildPlanSpec"></a>
-## type BuildPlanSpec {#BuildPlanSpec}
+## type [BuildPlanSpec](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L60-L65>)
 
 BuildPlanSpec represents the specification of the [BuildPlan](<#BuildPlan>).
 
@@ -164,7 +164,7 @@ type BuildPlanSpec struct {
 ```
 
 <a name="Chart"></a>
-## type Chart {#Chart}
+## type [Chart](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L176-L185>)
 
 Chart represents a [Helm](<#Helm>) Chart.
 
@@ -182,7 +182,7 @@ type Chart struct {
 ```
 
 <a name="Command"></a>
-## type Command {#Command}
+## type [Command](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L285-L287>)
 
 Command represents a command vetting one or more artifacts. Holos appends fully qualified input file paths to the end of the args list, then executes the command. Inputs are written into a temporary directory prior to executing the command and removed afterwards.
 
@@ -193,7 +193,7 @@ type Command struct {
 ```
 
 <a name="Component"></a>
-## type Component {#Component}
+## type [Component](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L338-L364>)
 
 Component represents the complete context necessary to produce a [BuildPlan](<#BuildPlan>) from a path containing parameterized CUE configuration.
 
@@ -228,7 +228,7 @@ type Component struct {
 ```
 
 <a name="ExtractYAML"></a>
-## type ExtractYAML {#ExtractYAML}
+## type [ExtractYAML](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L386-L388>)
 
 ExtractYAML represents a cue data instance encoded as yaml or json. If Path refers to a directory all files in the directory are extracted non\-recursively. Otherwise, path must refer to a file.
 
@@ -239,7 +239,7 @@ type ExtractYAML struct {
 ```
 
 <a name="File"></a>
-## type File {#File}
+## type [File](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L135-L138>)
 
 File represents a simple single file copy [Generator](<#Generator>). Useful with a [Kustomize](<#Kustomize>) [Transformer](<#Transformer>) to process plain manifest files stored in the component directory. Multiple File generators may be used to transform multiple resources.
 
@@ -251,7 +251,7 @@ type File struct {
 ```
 
 <a name="FileContent"></a>
-## type FileContent {#FileContent}
+## type [FileContent](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L265>)
 
 FileContent represents file contents.
 
@@ -260,7 +260,7 @@ type FileContent string
 ```
 
 <a name="FileContentMap"></a>
-## type FileContentMap {#FileContentMap}
+## type [FileContentMap](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L259>)
 
 FileContentMap represents a mapping of file paths to file contents.
 
@@ -269,7 +269,7 @@ type FileContentMap map[FilePath]FileContent
 ```
 
 <a name="FilePath"></a>
-## type FilePath {#FilePath}
+## type [FilePath](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L262>)
 
 FilePath represents a file path.
 
@@ -278,7 +278,7 @@ type FilePath string
 ```
 
 <a name="Generator"></a>
-## type Generator {#Generator}
+## type [Generator](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L106-L121>)
 
 Generator generates Kubernetes resources. [Helm](<#Helm>) and [Resources](<#Resources>) are the most commonly used, often paired together to mix\-in resources to an unmodified Helm chart. A simple [File](<#File>) generator is also available for use with the [Kustomize](<#Kustomize>) transformer.
 
@@ -308,7 +308,7 @@ type Generator struct {
 ```
 
 <a name="Helm"></a>
-## type Helm {#Helm}
+## type [Helm](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L141-L159>)
 
 Helm represents a [Chart](<#Chart>) manifest [Generator](<#Generator>).
 
@@ -335,7 +335,7 @@ type Helm struct {
 ```
 
 <a name="Instance"></a>
-## type Instance {#Instance}
+## type [Instance](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L376-L381>)
 
 Instance represents a data instance to unify with the configuration.
 
@@ -351,7 +351,7 @@ type Instance struct {
 ```
 
 <a name="InternalLabel"></a>
-## type InternalLabel {#InternalLabel}
+## type [InternalLabel](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L293>)
 
 InternalLabel is an arbitrary unique identifier internal to holos itself. The holos cli is expected to never write a InternalLabel value to rendered output files, therefore use a InternalLabel when the identifier must be unique and internal. Defined as a type for clarity and type checking.
 
@@ -360,7 +360,7 @@ type InternalLabel string
 ```
 
 <a name="Join"></a>
-## type Join {#Join}
+## type [Join](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L240-L242>)
 
 Join represents a [Transformer](<#Transformer>) using [bytes.Join](<https://pkg.go.dev/bytes#Join>) to concatenate multiple inputs into one output with a separator. Useful for combining output from [Helm](<#Helm>) and [Resources](<#Resources>) together into one [Artifact](<#Artifact>) when [Kustomize](<#Kustomize>) is otherwise unnecessary.
 
@@ -371,7 +371,7 @@ type Join struct {
 ```
 
 <a name="Kind"></a>
-## type Kind {#Kind}
+## type [Kind](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L296>)
 
 Kind is a discriminator. Defined as a type for clarity and type checking.
 
@@ -380,7 +380,7 @@ type Kind string
 ```
 
 <a name="Kustomization"></a>
-## type Kustomization {#Kustomization}
+## type [Kustomization](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L256>)
 
 Kustomization represents a kustomization.yaml file for use with the [Kustomize](<#Kustomize>) [Transformer](<#Transformer>). Untyped to avoid tightly coupling holos to kubectl versions which was a problem for the Flux maintainers. Type checking is expected to happen in CUE against the kubectl version the user prefers.
 
@@ -389,7 +389,7 @@ type Kustomization map[string]any
 ```
 
 <a name="Kustomize"></a>
-## type Kustomize {#Kustomize}
+## type [Kustomize](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L245-L250>)
 
 Kustomize represents a kustomization [Transformer](<#Transformer>).
 
@@ -403,7 +403,7 @@ type Kustomize struct {
 ```
 
 <a name="Metadata"></a>
-## type Metadata {#Metadata}
+## type [Metadata](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L299-L308>)
 
 Metadata represents data about the resource such as the Name.
 
@@ -421,7 +421,7 @@ type Metadata struct {
 ```
 
 <a name="Platform"></a>
-## type Platform {#Platform}
+## type [Platform](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L318-L328>)
 
 Platform represents a platform to manage. A Platform specifies a [Component](<#Component>) collection and integrates the components together into a holistic platform. Holos iterates over the [Component](<#Component>) collection producing a [BuildPlan](<#BuildPlan>) for each, which holos then executes to render manifests.
 
@@ -446,7 +446,7 @@ type Platform struct {
 ```
 
 <a name="PlatformSpec"></a>
-## type PlatformSpec {#PlatformSpec}
+## type [PlatformSpec](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L331-L334>)
 
 PlatformSpec represents the platform specification.
 
@@ -458,7 +458,7 @@ type PlatformSpec struct {
 ```
 
 <a name="Repository"></a>
-## type Repository {#Repository}
+## type [Repository](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L192-L196>)
 
 Repository represents a [Helm](<#Helm>) [Chart](<#Chart>) repository.
 
@@ -473,7 +473,7 @@ type Repository struct {
 ```
 
 <a name="Resource"></a>
-## type Resource {#Resource}
+## type [Resource](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L124>)
 
 Resource represents one kubernetes api object.
 
@@ -482,7 +482,7 @@ type Resource map[string]any
 ```
 
 <a name="Resources"></a>
-## type Resources {#Resources}
+## type [Resources](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L129>)
 
 Resources represents Kubernetes resources. Most commonly used to mix resources into the [BuildPlan](<#BuildPlan>) generated from CUE, but may be generated from elsewhere.
 
@@ -491,7 +491,7 @@ type Resources map[Kind]map[InternalLabel]Resource
 ```
 
 <a name="Transformer"></a>
-## type Transformer {#Transformer}
+## type [Transformer](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L219-L232>)
 
 Transformer combines multiple inputs from prior [Generator](<#Generator>) or [Transformer](<#Transformer>) outputs into one output. [Kustomize](<#Kustomize>) is the most commonly used transformer. A simple [Join](<#Join>) is also supported for use with plain manifest files.
 
@@ -516,7 +516,7 @@ type Transformer struct {
 ```
 
 <a name="Validator"></a>
-## type Validator {#Validator}
+## type [Validator](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L272-L279>)
 
 Validator validates files. Useful to validate an [Artifact](<#Artifact>) prior to writing it out to the final destination. Holos may execute validators concurrently. See the [validators](<https://holos.run/docs/v1alpha5/tutorial/validators/>) tutorial for an end to end example.
 
@@ -532,7 +532,7 @@ type Validator struct {
 ```
 
 <a name="ValueFile"></a>
-## type ValueFile {#ValueFile}
+## type [ValueFile](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L162-L170>)
 
 ValueFile represents one Helm value file produced from CUE.
 
@@ -549,7 +549,7 @@ type ValueFile struct {
 ```
 
 <a name="Values"></a>
-## type Values {#Values}
+## type [Values](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L173>)
 
 Values represents [Helm](<#Helm>) Chart values generated from CUE.
 

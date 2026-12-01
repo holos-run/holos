@@ -34,6 +34,7 @@ package core
 //
 // [external credential provider]: https://github.com/kubernetes/enhancements/blob/313ad8b59c80819659e1fbf0f165230f633f2b22/keps/sig-auth/541-external-credential-providers/README.md
 #BuildPlan: {
+
 	// APIVersion represents the versioned schema of the resource.
 	apiVersion: string & "v1alpha6" @go(APIVersion)
 
@@ -98,6 +99,7 @@ package core
 //	  }
 //	}
 #BuildContext: {
+
 	// TempDir represents the temporary directory managed and owned by the holos
 	// render component command for the execution of one BuildPlan.  Multiple
 	// tasks in the build plan share this temporary directory and therefore should
@@ -121,6 +123,7 @@ package core
 
 // BuildPlanSpec represents the specification of the [BuildPlan].
 #BuildPlanSpec: {
+
 	// Artifacts represents the artifacts for holos to build.
 	artifacts: [...#Artifact] @go(Artifacts,[]Artifact)
 
@@ -158,11 +161,11 @@ package core
 // absent file, a / is appended and the resulting value is used as a prefix
 // match against all previous task outputs.
 #Artifact: {
-	artifact?: #FileOrDirectoryPath @go(Artifact)
-	generators?: [...#Generator] @go(Generators,[]Generator)
-	transformers?: [...#Transformer] @go(Transformers,[]Transformer)
-	validators?: [...#Validator] @go(Validators,[]Validator)
-	skip?: bool @go(Skip)
+	artifact?:     #FileOrDirectoryPath @go(Artifact)
+	generators?:   [...#Generator]      @go(Generators,[]Generator)
+	transformers?: [...#Transformer]    @go(Transformers,[]Transformer)
+	validators?:   [...#Validator]      @go(Validators,[]Validator)
+	skip?:         bool                 @go(Skip)
 }
 
 // Generator generates Kubernetes resources.  [Helm] and [Resources] are the
@@ -178,6 +181,7 @@ package core
 //  3. [File] - Generates data by reading a file from the component directory.
 //  4. [Command] - Generates data by executing a user-defined command.
 #Generator: {
+
 	// Kind represents the kind of generator.  Must be Resources, Helm, File, or
 	// Command.
 	kind: string & ("Resources" | "Helm" | "File" | "Command") @go(Kind)
@@ -215,12 +219,14 @@ package core
 // component directory.  Multiple File generators may be used to transform
 // multiple resources.
 #File: {
+
 	// Source represents a file sub-path relative to the component path.
 	source: #FilePath @go(Source)
 }
 
 // Helm represents a [Chart] manifest [Generator].
 #Helm: {
+
 	// Chart represents a helm chart to manage.
 	chart: #Chart @go(Chart)
 
@@ -248,6 +254,7 @@ package core
 
 // ValueFile represents one Helm value file produced from CUE.
 #ValueFile: {
+
 	// Name represents the file name, e.g. "region-values.yaml"
 	name: string @go(Name)
 
@@ -264,6 +271,7 @@ package core
 
 // Chart represents a [Helm] Chart.
 #Chart: {
+
 	// Name represents the chart name.
 	name: string @go(Name)
 
@@ -318,6 +326,7 @@ package core
 //
 // [Introduction to Kustomize]: https://kubectl.docs.kubernetes.io/guides/config_management/introduction/
 #Transformer: {
+
 	// Kind represents the kind of transformer.  Must be Kustomize, Join, or
 	// Command.
 	kind: string & ("Kustomize" | "Join" | "Command") @go(Kind)
@@ -346,12 +355,11 @@ package core
 // otherwise unnecessary.
 //
 // [bytes.Join]: https://pkg.go.dev/bytes#Join
-#Join: {
-	separator?: string @go(Separator)
-}
+#Join: separator?: string @go(Separator)
 
 // Kustomize represents a kustomization [Transformer].
 #Kustomize: {
+
 	// Kustomization represents the decoded kustomization.yaml file
 	kustomization: #Kustomization @go(Kustomization)
 
@@ -383,6 +391,7 @@ package core
 //
 // [validators]: https://holos.run/docs/v1alpha6/tutorial/validators/
 #Validator: {
+
 	// Kind represents the kind of validator.  Must be Command.
 	kind: string & "Command" @go(Kind)
 
@@ -398,6 +407,7 @@ package core
 // [Transformer], or [Validator].  Commands are executed with the working
 // directory set to the platform root.
 #Command: {
+
 	// DisplayName of the command.  The basename of args[0] is used if empty.
 	displayName?: string @go(DisplayName)
 
@@ -420,6 +430,7 @@ package core
 
 // Metadata represents data about the resource such as the Name.
 #Metadata: {
+
 	// Name represents the resource name.
 	name: string @go(Name)
 
@@ -441,6 +452,7 @@ package core
 //
 //	cue export --out yaml ./platform
 #Platform: {
+
 	// APIVersion represents the versioned schema of this resource.
 	apiVersion: string & (string | *"v1alpha6") @go(APIVersion)
 
@@ -456,6 +468,7 @@ package core
 
 // PlatformSpec represents the platform specification.
 #PlatformSpec: {
+
 	// Components represents a collection of holos components to manage.
 	components: [...#Component] @go(Components,[]Component)
 }
@@ -463,6 +476,7 @@ package core
 // Component represents the complete context necessary to produce a [BuildPlan]
 // from a path containing parameterized CUE configuration.
 #Component: {
+
 	// Name represents the name of the component. Injected as the tag variable
 	// "holos_component_name".
 	name: string @go(Name)

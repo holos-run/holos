@@ -34,6 +34,7 @@ package core
 // [rendered manifest pattern]: https://akuity.io/blog/the-rendered-manifests-pattern
 // [external credential provider]: https://github.com/kubernetes/enhancements/blob/313ad8b59c80819659e1fbf0f165230f633f2b22/keps/sig-auth/541-external-credential-providers/README.md
 #BuildPlan: {
+
 	// Kind represents the type of the resource.
 	kind: string & "BuildPlan" @go(Kind)
 
@@ -49,6 +50,7 @@ package core
 
 // BuildPlanSpec represents the specification of the [BuildPlan].
 #BuildPlanSpec: {
+
 	// Artifacts represents the artifacts for holos to build.
 	artifacts: [...#Artifact] @go(Artifacts,[]Artifact)
 
@@ -77,11 +79,11 @@ package core
 // Transformers to produce the same Output value within the context of a
 // [BuildPlan].
 #Artifact: {
-	artifact?: #FilePath @go(Artifact)
-	generators?: [...#Generator] @go(Generators,[]Generator)
+	artifact?:     #FilePath         @go(Artifact)
+	generators?:   [...#Generator]   @go(Generators,[]Generator)
 	transformers?: [...#Transformer] @go(Transformers,[]Transformer)
-	validators?: [...#Validator] @go(Validators,[]Validator)
-	skip?: bool @go(Skip)
+	validators?:   [...#Validator]   @go(Validators,[]Validator)
+	skip?:         bool              @go(Skip)
 }
 
 // Generator generates Kubernetes resources.  [Helm] and [Resources] are the
@@ -96,6 +98,7 @@ package core
 //  2. [Helm] - Generates rendered yaml from a [Chart].
 //  3. [File] - Generates data by reading a file from the component directory.
 #Generator: {
+
 	// Kind represents the kind of generator.  Must be Resources, Helm, or File.
 	kind: string & ("Resources" | "Helm" | "File") @go(Kind)
 
@@ -129,12 +132,14 @@ package core
 // component directory.  Multiple File generators may be used to transform
 // multiple resources.
 #File: {
+
 	// Source represents a file sub-path relative to the component path.
 	source: #FilePath @go(Source)
 }
 
 // Helm represents a [Chart] manifest [Generator].
 #Helm: {
+
 	// Chart represents a helm chart to manage.
 	chart: #Chart @go(Chart)
 
@@ -162,6 +167,7 @@ package core
 
 // ValueFile represents one Helm value file produced from CUE.
 #ValueFile: {
+
 	// Name represents the file name, e.g. "region-values.yaml"
 	name: string @go(Name)
 
@@ -178,6 +184,7 @@ package core
 
 // Chart represents a [Helm] Chart.
 #Chart: {
+
 	// Name represents the chart name.
 	name: string @go(Name)
 
@@ -224,6 +231,7 @@ package core
 //
 // [Introduction to Kustomize]: https://kubectl.docs.kubernetes.io/guides/config_management/introduction/
 #Transformer: {
+
 	// Kind represents the kind of transformer. Must be Kustomize, or Join.
 	kind: string & ("Kustomize" | "Join") @go(Kind)
 
@@ -248,12 +256,11 @@ package core
 // otherwise unnecessary.
 //
 // [bytes.Join]: https://pkg.go.dev/bytes#Join
-#Join: {
-	separator?: string @go(Separator)
-}
+#Join: separator?: string @go(Separator)
 
 // Kustomize represents a kustomization [Transformer].
 #Kustomize: {
+
 	// Kustomization represents the decoded kustomization.yaml file
 	kustomization: #Kustomization @go(Kustomization)
 
@@ -282,6 +289,7 @@ package core
 //
 // [validators]: https://holos.run/docs/v1alpha5/tutorial/validators/
 #Validator: {
+
 	// Kind represents the kind of transformer. Must be Kustomize, or Join.
 	kind: string & "Command" @go(Kind)
 
@@ -296,9 +304,7 @@ package core
 // fully qualified input file paths to the end of the args list, then executes
 // the command.  Inputs are written into a temporary directory prior to
 // executing the command and removed afterwards.
-#Command: {
-	args?: [...string] @go(Args,[]string)
-}
+#Command: args?: [...string] @go(Args,[]string)
 
 // InternalLabel is an arbitrary unique identifier internal to holos itself.
 // The holos cli is expected to never write a InternalLabel value to rendered
@@ -311,6 +317,7 @@ package core
 
 // Metadata represents data about the resource such as the Name.
 #Metadata: {
+
 	// Name represents the resource name.
 	name: string @go(Name)
 
@@ -332,6 +339,7 @@ package core
 //
 //	cue export --out yaml ./platform
 #Platform: {
+
 	// Kind is a string value representing the resource.
 	kind: string & "Platform" @go(Kind)
 
@@ -347,6 +355,7 @@ package core
 
 // PlatformSpec represents the platform specification.
 #PlatformSpec: {
+
 	// Components represents a collection of holos components to manage.
 	components: [...#Component] @go(Components,[]Component)
 }
@@ -354,6 +363,7 @@ package core
 // Component represents the complete context necessary to produce a [BuildPlan]
 // from a path containing parameterized CUE configuration.
 #Component: {
+
 	// Name represents the name of the component. Injected as the tag variable
 	// "holos_component_name".
 	name: string @go(Name)
@@ -398,6 +408,7 @@ package core
 // [yaml update]: https://docs.kargo.io/references/promotion-steps#yaml-update
 // [git wait for pr]: https://docs.kargo.io/references/promotion-steps#git-wait-for-pr
 #Instance: {
+
 	// Kind is a discriminator.
 	kind: string & "ExtractYAML" @go(Kind)
 
@@ -408,6 +419,4 @@ package core
 // ExtractYAML represents a cue data instance encoded as yaml or json. If Path
 // refers to a directory all files in the directory are extracted
 // non-recursively.  Otherwise, path must refer to a file.
-#ExtractYAML: {
-	path: string @go(Path)
-}
+#ExtractYAML: path: string @go(Path)

@@ -29,9 +29,9 @@ import "github.com/holos-run/holos/api/core/v1alpha6:core"
 // platform command.  Use the Components field to register components with the
 // platform.
 #Platform: {
-	name: string & (string | *"default") @go(Name)
-	components: {[string]: core.#Component} @go(Components,map[NameLabel]core.Component)
-	resource: core.#Platform @go(Resource)
+	name:       string & (string | *"default") @go(Name)
+	components: {[string]: core.#Component}    @go(Components,map[NameLabel]core.Component)
+	resource:   core.#Platform                 @go(Resource)
 }
 
 // ComponentConfig represents the configuration common to all kinds of
@@ -45,6 +45,7 @@ import "github.com/holos-run/holos/api/core/v1alpha6:core"
 //
 // [kustomize]: https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/
 #ComponentConfig: {
+
 	// Name represents the BuildPlan metadata.name field.  Used to construct the
 	// fully rendered manifest file path.
 	Name: string
@@ -144,6 +145,7 @@ import "github.com/holos-run/holos/api/core/v1alpha6:core"
 //
 // [kustomize]: https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/
 #KustomizeConfig: {
+
 	// Kustomization represents the kustomization used to transform resources.
 	// Note the resources field is internally managed from the Files and Resources fields.
 	Kustomization?: {...} @go(,map[string]any)
