@@ -65,7 +65,7 @@ jobs:
           private-key: ${{ secrets.GORELEASER_APP_PRIVATE_KEY }}
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v5
+        uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
           version: '~> v2'
