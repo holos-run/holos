@@ -30,7 +30,7 @@ For example, structures representing a cluster and environment almost always nee
 
 
 <a name="ComponentConfig"></a>
-## type ComponentConfig {#ComponentConfig}
+## type [ComponentConfig](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L45-L76>)
 
 ComponentConfig represents the configuration common to all kinds of components for use with the holos render component command. All component kinds may be transformed with [kustomize](<https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/>) configured with the [KustomizeConfig](<#KustomizeConfig>) field.
 
@@ -74,7 +74,7 @@ type ComponentConfig struct {
 ```
 
 <a name="Helm"></a>
-## type Helm {#Helm}
+## type [Helm](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L80-L102>)
 
 Helm assembles a BuildPlan rendering a helm chart. Useful to mix in additional resources from CUE and transform the helm output with kustomize.
 
@@ -105,7 +105,7 @@ type Helm struct {
 ```
 
 <a name="Kubernetes"></a>
-## type Kubernetes {#Kubernetes}
+## type [Kubernetes](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L106-L112>)
 
 Kubernetes assembles a BuildPlan containing inline resources exported from CUE.
 
@@ -120,7 +120,7 @@ type Kubernetes struct {
 ```
 
 <a name="Kustomize"></a>
-## type Kustomize {#Kustomize}
+## type [Kustomize](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L118-L124>)
 
 Kustomize assembles a BuildPlan rendering manifests from a [kustomize](<https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/>) kustomization.
 
@@ -135,7 +135,7 @@ type Kustomize struct {
 ```
 
 <a name="KustomizeConfig"></a>
-## type KustomizeConfig {#KustomizeConfig}
+## type [KustomizeConfig](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L131-L141>)
 
 KustomizeConfig represents the configuration for [kustomize](<https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/>) post processing. Use the Files field to mix in plain manifest files located in the component directory. Use the Resources field to mix in manifests from network urls.
 
@@ -154,7 +154,7 @@ type KustomizeConfig struct {
 ```
 
 <a name="NameLabel"></a>
-## type NameLabel {#NameLabel}
+## type [NameLabel](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L155>)
 
 NameLabel represents the common use case of converting a struct to a list where the name field of each value unifies with the field name of the outer struct.
 
@@ -174,7 +174,7 @@ type NameLabel string
 ```
 
 <a name="Platform"></a>
-## type Platform {#Platform}
+## type [Platform](<https://github.com/holos-run/holos/blob/main/api/author/v1alpha5/definitions.go#L29-L33>)
 
 Platform assembles a core Platform in the Resource field for the holos render platform command. Use the Components field to register components with the platform.
 
