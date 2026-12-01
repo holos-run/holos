@@ -71,7 +71,7 @@ jobs:
             ghcr.io/holos-run/holos:${{ steps.tags.outputs.tag }}
             ghcr.io/holos-run/holos:${{ steps.sha.outputs.sha }}${{ steps.tags.outputs.suffix }}
       - name: Setup Cosign to sign container images
-        uses: sigstore/cosign-installer@v3.7.0
+        uses: sigstore/cosign-installer@v4.1.4
       - name: Sign with GitHub OIDC Token
         env:
           DIGEST: ${{ steps.build-and-push.outputs.digest }}
