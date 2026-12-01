@@ -22,18 +22,49 @@ You do not need to write code to make a meaningful contribution. You can:
 
 ## Before You Start
 
-### Sign the Contributor License Agreement
+### Sign off your commits
 
-Before we can accept your contributions, you must agree to the
-[Contributor License Agreement](CLA.md) (CLA). The CLA clarifies the
-intellectual property license you grant with your contributions. It protects
-you as a contributor as well as Open Infrastructure Operations LLC and users
-of the software; it does not change your rights to use your own contributions
-for any other purpose.
+Every commit you contribute needs a sign-off. With it, you certify the
+[Developer Certificate of Origin](https://developercertificate.org/): in short,
+that you have the right to submit the change under the project's open source
+license. Read the full text before you sign off.
 
-If your employer has rights to intellectual property you create, make sure
-you have permission to contribute on their behalf, or that your employer has
-waived such rights for your contributions.
+Add the sign-off with the `-s` option:
+
+```bash
+git commit -s
+```
+
+This adds a line like this to the end of the commit message:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+The email in this line must match the email of the commit's author. Upper and
+lower case do not matter. A GitHub `users.noreply.github.com` address works
+too, if it is also the author's email. Put the line in the last paragraph of
+the message, with a blank line above that paragraph and none between the line
+and others such as `Co-authored-by`. Sign off only for yourself.
+
+If you commit in the GitHub web UI, GitHub adds the sign-off for you. This is a
+GitHub setting, "Require contributors to sign off on web-based commits".
+
+The `dco / dco` check looks for the sign-off on each commit of your pull
+request, except merge commits. If it fails, the summary of the check run says
+how to fix it.
+
+A sign-off is not a cryptographic signature. The `main` branch also requires
+[signed commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification),
+so sign each commit with your GPG, SSH, or S/MIME key too:
+
+```bash
+git commit -s -S
+```
+
+The sign-off replaces the Contributor License Agreement that Holos asked for
+before. Contributions made before the switch keep the terms they came in under,
+and no one needs to add a sign-off to older work.
 
 ### Discuss Your Change First
 
@@ -92,6 +123,8 @@ error. Retry with exponential backoff up to three attempts so transient
 failures during render do not fail the whole platform.
 
 Fixes #123
+
+Signed-off-by: Your Name <you@example.com>
 ```
 
 Conventions:
@@ -130,7 +163,8 @@ regression test that fails without the fix.
 
 ## Submitting a Pull Request
 
-1. Confirm you have agreed to the [CLA](CLA.md).
+1. Confirm that every commit you wrote is
+   [signed off](#sign-off-your-commits) and signed.
 2. Rebase your branch on the current `main`.
 3. Run `make lint` and `make test` locally.
 4. Open the pull request as a **draft** while work is in progress; mark it
@@ -139,6 +173,14 @@ regression test that fails without the fix.
 5. Give the PR a clear title following the commit message convention, and
    describe what the change does, why it is needed, and link the related
    issue.
+
+### Pull requests from a fork
+
+If you are an outside contributor, the workflows of your pull request wait for
+a maintainer to approve the run. This applies to every pull request, even after
+one of yours is merged. This is expected, and you do not need to do anything.
+Until a maintainer approves the run, the `dco / dco` check shows as pending
+with no message.
 
 ## The Review Process
 
