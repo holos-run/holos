@@ -34,7 +34,7 @@ jobs:
           version: '3.17.3'
 
       - name: Set up Kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@v5
 
       - name: Install holos
         run: make install
