@@ -34,7 +34,7 @@ jobs:
             echo "ref=${GITHUB_REF}" >> $GITHUB_OUTPUT
           fi
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.opts.outputs.ref }}
       - name: SHA
