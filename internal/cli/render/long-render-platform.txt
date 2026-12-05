@@ -1,0 +1,28 @@
+Render every component of a platform to manifest files under --write-to.
+
+A v1beta1 platform renders in one process as one graph of tasks.  The render
+ends with a summary line:
+
+  rendered platform: N tasks, M ran, K reused a run, in 1.2s
+
+N counts the nodes of the graph: each task of a v1beta1 component, one node
+per v1alpha5 or v1alpha6 component, and one node per Helm chart pulled.
+K counts the tasks that took a copy of the output of another task with the
+same identity (the same kind, options and inputs) instead of running again,
+and M = N - K the nodes that did their own work.  Run with --log-level debug
+to see one line for each task that reused a run:
+
+  task <component>:<task> reused the run of task <component>:<task>
+
+A v1beta1 render writes holos.manifest.json, the list of the files it
+manages, and its sidecar holos.manifest.json.sha256 at the root of the
+write-to directory.  Holos then deletes each file the previous manifest lists
+for a selected component that this render did not write, and the summary
+line counts them.  A pruned file changed by hand warns with its path, both
+digests and how to recover it.
+
+--no-prune skips pruning for one render: the stale files stay on disk and
+the new manifest keeps listing them, so the next render without the flag
+prunes them.  An entry whose file is gone, is under a symlink or a file, or
+is not a regular file is dropped all the same.  A v1alpha5 or v1alpha6
+platform writes no manifest and prunes nothing, so it ignores --no-prune.

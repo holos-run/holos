@@ -60,7 +60,8 @@ a v1alpha5 or v1alpha6 path to make room for it.
   v1alpha5, v1alpha6 and v1beta1 (`internal/platform/v1beta1`), and fails on any
   other value, naming the file and the supported versions.
 - Component: `(*Component).TypeMeta(platformAPIVersion)` reads `typemeta.yaml`
-  (default v1alpha5) and warns when the file is missing in a v1beta1 platform.
+  (default v1alpha5).  In a v1beta1 platform the engine warns once, listing
+  every component whose file is missing.
   `Render` sends v1beta1 to `renderBeta1` (TaskSet) and v1alpha6 to `render`
   (BuildPlan); `BuildPlan` has its own `case "v1beta1"`.  The engine has its
   own version switch (`load` in `internal/platform/v1beta1/engine/compile.go`)

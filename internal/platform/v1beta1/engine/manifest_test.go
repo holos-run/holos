@@ -271,3 +271,76 @@ func TestPruneFailures(t *testing.T) {
 	assert.Contains(t, out, "filelink.yaml of component a: not a regular file")
 	assert.Contains(t, out, "empty/nested/gone.yaml of component a is already gone")
 }
+
+// TestKeepStale checks that a --no-prune render deletes nothing and keeps
+// the entry of each stale regular file, re-hashed, and drops the rest.
+func TestKeepStale(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "deploy")
+	write := func(p, data string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o777))
+		require.NoError(t, os.WriteFile(p, []byte(data), 0o666))
+	}
+	write(filepath.Join(dir, "a/b/stale.yaml"), "a/b/stale.yaml")
+	write(filepath.Join(dir, "edited.yaml"), "edited by hand\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "subdir"), 0o777))
+	outside := filepath.Join(base, "outside")
+	write(filepath.Join(outside, "secret.yaml"), "secret.yaml")
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+	write(filepath.Join(dir, "file"), "")
+	write(filepath.Join(dir, "owned.yaml"), "owned")
+	require.NoError(t, os.Link(filepath.Join(dir, "owned.yaml"), filepath.Join(dir, "alias.yaml")))
+
+	stale := []core.ManifestEntry{
+		entry("a/b/stale.yaml", "a"),
+		entry("edited.yaml", "a"),
+		entry("gone.yaml", "a"),
+		entry("missing/under.yaml", "a"),
+		entry("subdir", "a"),
+		entry("link/secret.yaml", "a"),
+		entry("file/under.yaml", "a"),
+		entry("alias.yaml", "a"),
+	}
+	var logs bytes.Buffer
+	written := []core.ManifestEntry{entry("owned.yaml", "a")}
+	kept := keepStale(pruneCtx(&logs), dir, written, nil, stale)
+	assert.Equal(t, []string{"a/b/stale.yaml", "edited.yaml"}, paths(kept))
+	assert.Equal(t, stale[0], kept[0], "an unchanged file keeps its entry as it was")
+	assert.Equal(t, manifest.FileDigest([]byte("edited by hand\n")), kept[1].Digest.SHA256, "a kept entry is re-hashed")
+	assert.FileExists(t, filepath.Join(dir, "a/b/stale.yaml"))
+	assert.FileExists(t, filepath.Join(dir, "edited.yaml"))
+	assert.FileExists(t, filepath.Join(outside, "secret.yaml"))
+
+	out := logs.String()
+	assert.Contains(t, out, "a/b/stale.yaml of component a: --no-prune")
+	assert.Contains(t, out, "changed by hand: sha256 "+manifest.FileDigest([]byte("edited by hand\n"))+", recorded "+manifest.FileDigest([]byte("edited.yaml"))+"; the next render without --no-prune deletes it")
+	assert.Equal(t, 2, strings.Count(out, "the file is gone"))
+	assert.Contains(t, out, "subdir of component a: not a regular file; holos no longer manages it")
+	assert.Contains(t, out, "secret.yaml of component a: its parent link is a symlink; holos no longer manages it")
+	assert.Contains(t, out, "under.yaml of component a: its parent file is not a directory; holos no longer manages it")
+	assert.Equal(t, 3, strings.Count(out, "level=WARN msg=\"dropped stale file"))
+	assert.Contains(t, out, "alias.yaml of component a: it is another name of "+filepath.Join(dir, "owned.yaml")+", which holos manages")
+	assert.FileExists(t, filepath.Join(dir, "alias.yaml"))
+
+	// A write-to directory that is gone keeps nothing.
+	assert.Empty(t, keepStale(pruneCtx(&logs), filepath.Join(base, "missing"), nil, nil, stale))
+}
+
+// TestWarnNoTypeMeta checks the one warning for every component without
+// typemeta.yaml: sorted paths, each once, and the fix.
+func TestWarnNoTypeMeta(t *testing.T) {
+	var logs bytes.Buffer
+	ctx := pruneCtx(&logs)
+	warnNoTypeMeta(ctx, []*unit{{path: "components/b"}})
+	assert.Empty(t, logs.String())
+	warnNoTypeMeta(ctx, []*unit{
+		{path: "components/c", noTypeMeta: true},
+		{path: "components/a", noTypeMeta: true},
+		{path: "components/b"},
+		{path: "components/c", noTypeMeta: true},
+	})
+	out := logs.String()
+	assert.Equal(t, 1, strings.Count(out, "level=WARN"))
+	assert.Contains(t, out, "2 components have no typemeta.yaml: rendering as v1alpha5: components/a, components/c; add typemeta.yaml with apiVersion v1alpha5 to silence this")
+}

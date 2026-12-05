@@ -1,5 +1,7 @@
 # In a v1beta1 platform a component without typemeta.yaml renders as v1alpha5
-# and holos warns with its path.  A v1alpha6 platform stays silent.
+# and holos warns once for all such components, naming their paths and the
+# fix.  A v1alpha6 platform stays silent.  The console log format marks a
+# warning with "warning: ".
 
 # v1beta1 platform: warns once, naming the component path.
 mkdir $WORK/beta
@@ -9,9 +11,41 @@ mkdir components/gamma
 cp $WORK/fixtures/platform/gamma.cue platform/gamma.cue
 cp $WORK/fixtures/components/gamma/buildplan.cue components/gamma/buildplan.cue
 exec holos render platform
-stderr -count=1 'components/gamma: no typemeta.yaml: rendering as v1alpha5'
+stderr -count=1 '^warning: components/gamma: no typemeta.yaml: rendering as v1alpha5; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
 stderr -count=1 '^rendered gamma'
 cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
+
+# Two components without typemeta.yaml: one warning names both, sorted.
+mkdir components/delta
+cp $WORK/fixtures/platform/delta.cue platform/delta.cue
+cp $WORK/fixtures/components/delta/buildplan.cue components/delta/buildplan.cue
+exec holos render platform
+stderr -count=1 '^warning: 2 components have no typemeta.yaml: rendering as v1alpha5: components/delta, components/gamma; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+stderr -count=1 'no typemeta.yaml'
+stderr -count=1 '^rendered delta'
+stderr -count=1 '^rendered gamma'
+# At info level the render names the manifest it wrote.
+stderr -count=1 '^wrote deploy/holos.manifest.json: 2 entries, tree [0-9a-f]{64}$'
+
+# A component that fails to compile still gets the warning, before the error.
+cp $WORK/fixtures/broken.cue components/gamma/broken.cue
+! exec holos render platform --concurrency 1
+stderr -count=1 '^warning: 2 components have no typemeta.yaml: rendering as v1alpha5: components/delta, components/gamma; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+stderr 'could not compile component gamma'
+rm components/gamma/broken.cue
+
+# The machine formats are unchanged: no "warning: " prefix.
+exec holos render platform --log-format json
+stderr -count=1 '"level":"WARN",.*"msg":"2 components have no typemeta.yaml'
+! stderr 'warning: '
+
+# typemeta.yaml with apiVersion v1alpha5 silences the warning for gamma.
+cp $WORK/fixtures/alpha5.yaml components/gamma/typemeta.yaml
+exec holos render platform
+stderr -count=1 '^warning: components/delta: no typemeta.yaml: rendering as v1alpha5; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+! stderr 'components/gamma: no typemeta'
+rm components/gamma/typemeta.yaml
+rm components/delta platform/delta.cue deploy/components/delta
 
 # holos render component on its own does not know the platform: no warning.
 exec holos render component components/gamma
@@ -30,12 +64,52 @@ exec holos render platform
 stderr -count=1 '^rendered gamma'
 cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
 
+# A v1alpha6 platform prunes nothing, so it ignores --no-prune with a debug
+# line.
+exec holos render platform --no-prune --log-level debug
+stderr -count=1 '^ignored --no-prune: a v1alpha6 platform prunes nothing$'
+! stderr 'warning: '
+! exists deploy/holos.manifest.json
+
 -- fixtures/platform/gamma.cue --
 package holos
 
 platform: components: gamma: {
 	name: "gamma"
 	path: "components/gamma"
+}
+-- fixtures/broken.cue --
+package holos
+
+holos: metadata: name: 1
+-- fixtures/alpha5.yaml --
+apiVersion: v1alpha5
+-- fixtures/platform/delta.cue --
+package holos
+
+platform: components: delta: {
+	name: "delta"
+	path: "components/delta"
+}
+-- fixtures/components/delta/buildplan.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha5:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "delta"
+	spec: artifacts: [{
+		artifact: "components/delta/delta.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: delta: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "delta"
+			}
+		}]
+	}]
 }
 -- fixtures/components/gamma/buildplan.cue --
 package holos

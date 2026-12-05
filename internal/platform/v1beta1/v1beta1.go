@@ -109,13 +109,16 @@ func checkComponentsShape(v cue.Value) error {
 		}
 	}
 	add(v.Pos())
-	return &positionsError{msg: componentsListMsg, positions: positions}
+	return &positionsError{msg: componentsListMsg, detail: "spec.components is a list at", positions: positions}
 }
 
 // positionsError is a CUE error with a message and the positions that
 // contributed to it, so holos prints it like the CUE errors it reports.
+// holos logs the message, then prints the CUE details, which head the
+// positions with detail rather than the whole message again.
 type positionsError struct {
 	msg       string
+	detail    string
 	positions []token.Pos
 }
 
@@ -134,7 +137,7 @@ func (e *positionsError) InputPositions() []token.Pos { return e.positions }
 
 func (e *positionsError) Path() []string { return nil }
 
-func (e *positionsError) Msg() (string, []any) { return "%s", []any{e.msg} }
+func (e *positionsError) Msg() (string, []any) { return "%s", []any{e.detail} }
 
 // LoadDir loads the platform at leaf, relative to the cue module at root, with
 // tags.  It is the v1beta1 loader of the platform switch, and shares no code

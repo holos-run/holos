@@ -46,33 +46,42 @@ type Component struct {
 // Useful to discriminate behavior.  If the type meta file does not exist
 // TypeMeta returns a v1alpha5 APIVersion BuildPlan Kind.  platformAPIVersion
 // is the api version of the platform holding the component, empty when the
-// component renders on its own.  In a v1beta1 platform a component without a
-// type meta file warns with its path.
+// component renders on its own.  In a v1beta1 platform the platform render
+// gathers the components without a type meta file into one warning, so
+// TypeMeta logs each at debug level only.
 func (c *Component) TypeMeta(platformAPIVersion string) (tm holos.TypeMeta, err error) {
+	tm, _, err = c.LoadTypeMeta(platformAPIVersion)
+	return tm, err
+}
+
+// LoadTypeMeta is [Component.TypeMeta] that also reports whether the type
+// meta file is missing, so the v1beta1 platform render can name every
+// component without one in one warning.
+func (c *Component) LoadTypeMeta(platformAPIVersion string) (tm holos.TypeMeta, missing bool, err error) {
 	// if typemeta.yaml does not exist, assume v1alpha5 BuildPlan
 	tmPath := filepath.Join(c.Root, c.Path, holos.TypeMetaFile)
 	if _, err = os.Stat(tmPath); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			return tm, errors.Wrap(err)
+			return tm, false, errors.Wrap(err)
 		}
 		switch platformAPIVersion {
 		case "v1beta1":
-			slog.Warn(fmt.Sprintf("%s: no %s: rendering as v1alpha5", c.Path, holos.TypeMetaFile), "path", tmPath)
+			slog.Debug(fmt.Sprintf("%s: no %s: rendering as v1alpha5", c.Path, holos.TypeMetaFile), "path", tmPath)
 		default:
 			slog.Debug(fmt.Sprintf("could not load %s assuming v1alpha5", tmPath), "path", tmPath, "err", err)
 		}
 		tm.APIVersion = "v1alpha5"
 		tm.Kind = "BuildPlan"
-		return tm, nil
+		return tm, true, nil
 	}
 	data, err := os.ReadFile(tmPath)
 	if err != nil {
-		return tm, errors.Wrap(err)
+		return tm, false, errors.Wrap(err)
 	}
 	if err = yaml.Unmarshal(data, &tm); err != nil {
-		return tm, errors.Wrap(err)
+		return tm, false, errors.Wrap(err)
 	}
-	return tm, nil
+	return tm, false, nil
 }
 
 // Render renders the component BuildPlan.

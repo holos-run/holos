@@ -2,11 +2,14 @@ package render
 
 import (
 	"context"
+	_ "embed"
+	"fmt"
 
 	"github.com/holos-run/holos/internal/cli/command"
 	"github.com/holos-run/holos/internal/component"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
+	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/platform"
 	"github.com/holos-run/holos/internal/platform/v1beta1/engine"
 	"github.com/holos-run/holos/internal/util"
@@ -26,14 +29,21 @@ func NewRenderPlatformCommand(cfg *holos.Config, pcfg *platform.Config) (cmd *co
 	rp := &renderPlatform{cfg: cfg, pcfg: pcfg}
 	cmd = platform.NewCommand(pcfg, rp.Run)
 	cmd.Short = "render an entire platform"
+	cmd.Long = longRenderPlatformHelp
 	cmd.Flags().AddFlagSet(pcfg.FlagSet())
+	cmd.Flags().BoolVar(&rp.noPrune, "no-prune", false, "keep the stale files of a v1beta1 platform for this render; the next render prunes them")
 	return cmd
 }
+
+//go:embed long-render-platform.txt
+var longRenderPlatformHelp string
 
 // renderPlatform implements the holos render platform command.
 type renderPlatform struct {
 	cfg  *holos.Config
 	pcfg *platform.Config
+	// noPrune skips pruning for one render of a v1beta1 platform.
+	noPrune bool
 }
 
 // Run executes the holos render component command concurrently for each
@@ -53,6 +63,9 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 	// render component subprocess per component.
 	if p.APIVersion() == "v1beta1" {
 		return r.runBeta1(ctx, p)
+	}
+	if r.noPrune {
+		logger.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("ignored --no-prune: a %s platform prunes nothing", p.APIVersion()), "apiVersion", p.APIVersion())
 	}
 	prefixArgs := []string{
 		"--log-level", r.cfg.LogConfig().Level(),
@@ -114,6 +127,7 @@ func (r *renderPlatform) runBeta1(ctx context.Context, p *platform.Platform) err
 		TagMap:      r.pcfg.TagMap,
 		Stderr:      r.pcfg.Stderr,
 		Subset:      len(r.pcfg.ComponentSelectors) > 0,
+		NoPrune:     r.noPrune,
 	}
 	return engine.Render(ctx, cfg, p.Select(r.pcfg.ComponentSelectors...))
 }

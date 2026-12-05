@@ -37,6 +37,10 @@ type unit struct {
 	// buildPlan is set for a v1alpha5 or v1alpha6 component, an opaque node.
 	buildPlan holos.BuildPlan
 
+	// noTypeMeta is set for a component without typemeta.yaml, which
+	// renders as v1alpha5.
+	noTypeMeta bool
+
 	// disabled is set when the TaskSet or BuildPlan is disabled: the
 	// component renders nothing and is not reported rendered.
 	disabled bool
