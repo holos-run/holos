@@ -26,9 +26,11 @@ adds one opaque node per v1alpha5 or v1alpha6 component and one shared vendor
 node per Helm chart, runs the graph, and writes Artifact sinks atomically.
 Tasks with the same identity (identity.md, `internal/identity`) share one run
 within a render; each gets its own copy of the output.  After every task
-succeeded the engine writes `holos.manifest.json` and its sidecar at the root
-of the write-to directory (manifest.md, `internal/manifest`); `holos render
-component` and v1alpha5 or v1alpha6 platforms write none.  The render
+succeeded the engine prunes the files the previous manifest lists for a
+selected component that the render did not write (manifest.md F7), then
+writes `holos.manifest.json` and its sidecar at the root of the write-to
+directory (manifest.md, `internal/manifest`); `holos render component` and
+v1alpha5 or v1alpha6 platforms write none and prune nothing.  The render
 holds a `flock` on the write-to directory itself from after the compile,
 before it reads the previous manifest, until it wrote the sidecar
 (`manifest.Lock`).  A

@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	core "github.com/holos-run/holos/api/core/v1beta1"
 	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
+	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/manifest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,30 +99,175 @@ func TestEntriesRejectBadPath(t *testing.T) {
 	assert.Contains(t, err.Error(), "backslash")
 }
 
-// TestPruneKeepsStale checks the prune seam while pruning is not
-// implemented: a stale file that is still a regular file stays listed,
-// re-hashed from disk; one that is gone or not a regular file is dropped.
-func TestPruneKeepsStale(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "kept.yaml"), []byte("now\n"), 0o666))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "dir"), 0o777))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o666))
-	outside := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.yaml"), nil, 0o666))
-	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
-	stale := []core.ManifestEntry{
-		entry("kept.yaml", "a"),
-		entry("gone.yaml", "a"),
-		entry("dir", "a"),
-		entry("file/under.yaml", "a"),
-		entry("missing/under.yaml", "a"),
-		entry("link/secret.yaml", "a"),
+// TestPrune checks the deletes of manifest.md F7 rules 3 and 4: a stale
+// regular file is deleted, with a warning naming both digests when it was
+// changed by hand, and each directory it left empty goes, up to but not
+// including the write-to directory.  A path that is gone is skipped.  A path
+// that breaks F3, is reserved, has a parent that is a symlink or a file, or
+// is not a regular file is left with a warning, and nothing outside the
+// write-to directory is touched.
+func TestPrune(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "deploy")
+	write := func(p, data string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o777))
+		require.NoError(t, os.WriteFile(p, []byte(data), 0o666))
 	}
-	stale[0].Task = "a:deploy"
-	kept, err := (&engine{}).prune(context.Background(), dir, stale)
+	write(filepath.Join(dir, "a/b/c/stale.yaml"), "a/b/c/stale.yaml")
+	write(filepath.Join(dir, "a/keep.yaml"), "keep")
+	write(filepath.Join(dir, "edited.yaml"), "edited by hand\n")
+	write(filepath.Join(dir, "only/stale.yaml"), "only/stale.yaml")
+	write(filepath.Join(dir, "file"), "")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "subdir"), 0o777))
+	write(filepath.Join(dir, manifest.Name), "{}")
+	outside := filepath.Join(base, "outside")
+	write(filepath.Join(outside, "secret.yaml"), "secret.yaml")
+	write(filepath.Join(base, "escape.yaml"), "../escape.yaml")
+	require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret.yaml"), filepath.Join(dir, "file-link")))
+
+	stale := []core.ManifestEntry{
+		entry("a/b/c/stale.yaml", "a"),
+		entry("edited.yaml", "a"),
+		entry("only/stale.yaml", "a"),
+		entry("gone.yaml", "a"),
+		entry("missing/under.yaml", "a"),
+		entry("file/under.yaml", "a"),
+		entry("subdir", "a"),
+		entry("link/secret.yaml", "a"),
+		entry("file-link", "a"),
+		entry("../escape.yaml", "a"),
+		entry(filepath.ToSlash(filepath.Join(outside, "secret.yaml")), "a"),
+		entry(manifest.Name, "a"),
+	}
+	var logs bytes.Buffer
+	ctx := pruneCtx(&logs)
+	e := &engine{}
+	kept, pruned := e.prune(ctx, dir, nil, nil, stale)
+	assert.Empty(t, kept)
+	assert.Equal(t, 3, pruned)
+
+	assert.NoFileExists(t, filepath.Join(dir, "a/b/c/stale.yaml"))
+	assert.NoDirExists(t, filepath.Join(dir, "a/b"), "emptied directories are removed")
+	assert.FileExists(t, filepath.Join(dir, "a/keep.yaml"), "a directory that is not empty stays")
+	assert.NoFileExists(t, filepath.Join(dir, "edited.yaml"))
+	assert.NoDirExists(t, filepath.Join(dir, "only"))
+	assert.DirExists(t, dir, "the write-to directory is never removed")
+	assert.FileExists(t, filepath.Join(dir, "file"))
+	assert.DirExists(t, filepath.Join(dir, "subdir"))
+	assert.FileExists(t, filepath.Join(dir, manifest.Name))
+	assert.FileExists(t, filepath.Join(outside, "secret.yaml"))
+	assert.FileExists(t, filepath.Join(base, "escape.yaml"))
+	fi, err := os.Lstat(filepath.Join(dir, "file-link"))
 	require.NoError(t, err)
-	require.Len(t, kept, 1)
-	assert.Equal(t, "kept.yaml", kept[0].Path)
-	assert.Equal(t, "a:deploy", kept[0].Task)
-	assert.Equal(t, manifest.FileDigest([]byte("now\n")), kept[0].Digest.SHA256)
+	assert.Equal(t, fs.ModeSymlink, fi.Mode()&fs.ModeSymlink, "a symlink is not deleted")
+
+	out := logs.String()
+	assert.Contains(t, out, "changed by hand: sha256 "+manifest.FileDigest([]byte("edited by hand\n"))+", recorded "+manifest.FileDigest([]byte("edited.yaml"))+"; recover it with git checkout")
+	assert.Contains(t, out, "its parent link is a symlink")
+	assert.Contains(t, out, "its parent file is not a directory")
+	assert.Contains(t, out, "file-link of component a: not a regular file")
+	assert.Contains(t, out, "subdir of component a: not a regular file")
+	assert.Contains(t, out, "reserved for the manifest")
+	assert.Contains(t, out, "not local to the write-to directory")
+
+	// A first render, with no stale entries, prunes nothing.
+	kept, pruned = e.prune(ctx, filepath.Join(base, "missing"), nil, nil, nil)
+	assert.Empty(t, kept)
+	assert.Zero(t, pruned)
+}
+
+// pruneCtx returns a context whose logger writes every level to logs.
+func pruneCtx(logs *bytes.Buffer) context.Context {
+	return logger.NewContext(context.Background(), slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+}
+
+// TestPruneAlias checks that a stale path that is another name of a file
+// this render wrote, or of the manifest, is not deleted, as on a
+// case-insensitive filesystem.  fileID is replaced to fold case, so two
+// distinct files on this filesystem act as one.
+func TestPruneAlias(t *testing.T) {
+	orig := fileID
+	t.Cleanup(func() { fileID = orig })
+	fileID = func(p string, _ os.FileInfo) (any, bool) { return strings.ToLower(p), true }
+
+	dir := t.TempDir()
+	for _, p := range []string{"foo.yaml", "Foo.yaml", "Dir/a.yaml", "dir/a.yaml", manifest.Name, strings.ToUpper(manifest.Name), "other.yaml", "kept.yaml", "KEPT.yaml"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o777))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, p), []byte(p), 0o666))
+	}
+	written := []core.ManifestEntry{entry("foo.yaml", "a"), entry("dir/a.yaml", "a")}
+	// kept.yaml is the file of a component not selected, carried over.
+	carried := []core.ManifestEntry{entry("kept.yaml", "b"), entry("gone.yaml", "b")}
+	stale := []core.ManifestEntry{entry("Foo.yaml", "a"), entry("Dir/a.yaml", "a"), entry(strings.ToUpper(manifest.Name), "a"), entry("KEPT.yaml", "a"), entry("other.yaml", "a")}
+	var logs bytes.Buffer
+	kept, pruned := (&engine{}).prune(pruneCtx(&logs), dir, written, carried, stale)
+	assert.Empty(t, kept)
+	assert.Equal(t, 1, pruned)
+	for _, p := range []string{"foo.yaml", "Foo.yaml", "Dir/a.yaml", "dir/a.yaml", manifest.Name, strings.ToUpper(manifest.Name), "kept.yaml", "KEPT.yaml"} {
+		assert.FileExists(t, filepath.Join(dir, p))
+	}
+	assert.NoFileExists(t, filepath.Join(dir, "other.yaml"))
+	assert.Contains(t, logs.String(), "Foo.yaml of component a: it is another name of "+filepath.Join(dir, "foo.yaml"))
+	assert.Contains(t, logs.String(), "KEPT.yaml of component a: it is another name of "+filepath.Join(dir, "kept.yaml"))
+	assert.NotContains(t, logs.String(), "level=WARN")
+}
+
+// TestPruneFailures checks that a stale file that cannot be deleted warns,
+// stays listed, and does not stop the others; that one that cannot be read
+// is deleted with a warning; that a symlink within the write-to directory,
+// as a parent or as the file itself, is not followed; and that a file
+// already gone still has its emptied parents removed.
+func TestPruneFailures(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	dir := t.TempDir()
+	write := func(p string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(p)), 0o777))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, p), []byte(p), 0o666))
+	}
+	write("locked/stale.yaml")
+	write("unreadable/stale.yaml")
+	write("real/target.yaml")
+	write("after.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "empty/nested"), 0o777))
+	require.NoError(t, os.Symlink("real", filepath.Join(dir, "inlink")))
+	require.NoError(t, os.Symlink("real/target.yaml", filepath.Join(dir, "filelink.yaml")))
+	require.NoError(t, os.Chmod(filepath.Join(dir, "unreadable/stale.yaml"), 0o000))
+	require.NoError(t, os.Chmod(filepath.Join(dir, "locked"), 0o555))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "locked"), 0o777) })
+
+	stale := []core.ManifestEntry{
+		entry("locked/stale.yaml", "a"),
+		entry("unreadable/stale.yaml", "a"),
+		entry("inlink/target.yaml", "a"),
+		entry("filelink.yaml", "a"),
+		entry("empty/nested/gone.yaml", "a"),
+		entry("after.yaml", "a"),
+	}
+	var logs bytes.Buffer
+	kept, pruned := (&engine{}).prune(pruneCtx(&logs), dir, nil, nil, stale)
+	assert.Equal(t, []string{"locked/stale.yaml"}, paths(kept))
+	assert.Equal(t, 2, pruned)
+
+	assert.FileExists(t, filepath.Join(dir, "locked/stale.yaml"))
+	assert.NoFileExists(t, filepath.Join(dir, "unreadable/stale.yaml"))
+	assert.NoDirExists(t, filepath.Join(dir, "unreadable"))
+	assert.FileExists(t, filepath.Join(dir, "real/target.yaml"))
+	fi, err := os.Lstat(filepath.Join(dir, "filelink.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, fs.ModeSymlink, fi.Mode()&fs.ModeSymlink)
+	assert.NoDirExists(t, filepath.Join(dir, "empty"))
+	assert.NoFileExists(t, filepath.Join(dir, "after.yaml"))
+
+	out := logs.String()
+	assert.Contains(t, out, "could not prune stale file "+filepath.Join(dir, "locked/stale.yaml"))
+	assert.Contains(t, out, "holos keeps it")
+	assert.Contains(t, out, "unreadable/stale.yaml of component a, which could not hash")
+	assert.Contains(t, out, "its parent inlink is a symlink")
+	assert.Contains(t, out, "filelink.yaml of component a: not a regular file")
+	assert.Contains(t, out, "empty/nested/gone.yaml of component a is already gone")
 }

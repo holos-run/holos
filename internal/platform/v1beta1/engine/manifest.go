@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -15,6 +18,7 @@ import (
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/manifest"
+	"golang.org/x/text/unicode/norm"
 )
 
 // This file writes holos.manifest.json and its sidecar after a render
@@ -22,9 +26,8 @@ import (
 // before any task runs ([engine.readPrevious]), and once every task
 // succeeded gathers one entry per file the render wrote ([engine.entries]),
 // carries over the entries of the components not selected
-// ([engine.carryOver]), prunes ([engine.prune], for now a seam that keeps
-// the stale files and their entries), then writes the manifest and the
-// sidecar ([manifest.Write]), the order of F8.
+// ([engine.carryOver]), deletes the stale files ([engine.prune], F7), then
+// writes the manifest and the sidecar ([manifest.Write]), the order of F8.
 
 // sinkInfo describes one v1beta1 Artifact sink, by its absolute final path.
 type sinkInfo struct {
@@ -87,8 +90,8 @@ func (e *engine) readPrevious(ctx context.Context) error {
 }
 
 // writeManifest gathers the entries of this render, carries over the entries
-// of the components not selected, prunes, then writes the manifest and its
-// sidecar (F8).  It runs only after every task succeeded.
+// of the components not selected, deletes the stale files, then writes the
+// manifest and its sidecar (F8).  It runs only after every task succeeded.
 func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 	dir := e.writeToDir()
 	components := make([]string, 0, len(units))
@@ -100,10 +103,8 @@ func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 		return surface(err)
 	}
 	carried, stale := e.carryOver(components, written, dirs)
-	kept, err := e.prune(ctx, dir, stale)
-	if err != nil {
-		return surface(err)
-	}
+	kept, pruned := e.prune(ctx, dir, written, carried, stale)
+	e.pruned = pruned
 	m, err := manifest.New(slices.Concat(written, carried, kept))
 	if err != nil {
 		return surface(errors.Format("could not write %s: %w", filepath.Join(dir, manifest.Name), err))
@@ -119,78 +120,260 @@ func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 	return nil
 }
 
-// prune is the seam for the pruning of F7, which runs after every task
-// succeeded and before the manifest is written.  It returns the stale
-// entries that stay in the manifest.  Pruning is not implemented yet, so
-// every stale file stays on disk, and the manifest keeps listing it, so the
-// pruning that lands later can still find and delete it.  A stale entry is
-// re-hashed from disk, the truth of the file now; an entry whose file is
-// gone, or is no longer a regular file under real directories, is dropped.
-// Once pruning lands it deletes the stale files and keeps none.
-func (e *engine) prune(ctx context.Context, dir string, stale []core.ManifestEntry) ([]core.ManifestEntry, error) {
+// prune deletes the stale files of F7 rule 3, after every task succeeded and
+// before the manifest is written (F8), and returns the stale entries the new
+// manifest keeps and the number of files it deleted.  The stale entries come
+// from the previous manifest, which is not trusted, so each path is checked
+// again, and every file operation goes through an [os.Root] of the write-to
+// directory: no path and no symlink reaches outside it.  The root stops an
+// escape, not a concurrent writer with write access to the directory that
+// swaps a parent for a symlink within it between two checks; the lock keeps
+// other holos processes out.
+//
+// A stale entry is dropped from the new manifest when its file was deleted,
+// was already gone, is another name of a file this render owns (written,
+// carried over, or the manifest's own files), or was refused with a warning, so holos stops
+// owning it.  An entry whose file could not be checked or deleted is kept,
+// with a warning, so holos still owns it and the next render tries again: a
+// prune error never fails the render.
+//
+// A --no-prune render would skip this step and keep every stale entry.
+func (e *engine) prune(ctx context.Context, dir string, written, carried, stale []core.ManifestEntry) ([]core.ManifestEntry, int) {
 	if len(stale) == 0 {
-		return nil, nil
+		return nil, 0
+	}
+	log := logger.FromContext(ctx)
+	keepAll := func(err error) ([]core.ManifestEntry, int) {
+		log.WarnContext(ctx, fmt.Sprintf("did not prune %d stale files in %s: %v; holos keeps them", len(stale), dir, err), "path", dir)
+		return stale, 0
 	}
 	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, errors.Format("could not open write-to directory %s: %w", dir, err)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0
+	} else if err != nil {
+		return keepAll(err)
 	}
 	defer root.Close()
-	log := logger.FromContext(ctx)
-	kept := make([]core.ManifestEntry, 0, len(stale))
+	owned, err := ownedBy(root, written, carried)
+	if err != nil {
+		return keepAll(err)
+	}
+	var kept []core.ManifestEntry
+	pruned := 0
 	for _, entry := range stale {
-		data, ok, err := readStale(root, entry.Path)
+		ok, err := pruneFile(ctx, root, dir, owned, entry)
 		if err != nil {
-			return nil, errors.Format("could not check stale file %s: %w", filepath.Join(dir, filepath.FromSlash(entry.Path)), err)
-		}
-		if !ok {
-			log.DebugContext(ctx, fmt.Sprintf("dropped stale entry %s of component %s: no regular file", entry.Path, entry.Component), "path", entry.Path, "component", entry.Component)
+			file := filepath.Join(dir, filepath.FromSlash(entry.Path))
+			log.WarnContext(ctx, fmt.Sprintf("could not prune stale file %s of component %s: %v; holos keeps it", file, entry.Component, err), "path", file, "component", entry.Component)
+			kept = append(kept, entry)
 			continue
 		}
-		entry.Digest = core.Digest{SHA256: manifest.FileDigest(data)}
-		kept = append(kept, entry)
-		log.InfoContext(ctx, fmt.Sprintf("kept stale file %s of component %s: pruning is not implemented yet", entry.Path, entry.Component), "path", entry.Path, "component", entry.Component)
+		if ok {
+			pruned++
+		}
 	}
-	return kept, nil
+	return kept, pruned
 }
 
-// readStale reads the file at the slash-separated path p through root, the
-// walk F7 rule 3 describes.  Each parent element must be a directory, not a
-// symlink; then p must be a regular file.  It returns false when the path is
-// gone: a parent or p is missing, not a directory, a symlink, or p is not a
-// regular file.  Nothing is read outside the write-to directory.
-func readStale(root *os.Root, p string) ([]byte, bool, error) {
+// ownedFiles holds the files a render owns after its tasks ran, by identity
+// rather than by path: on a case- or normalization-insensitive filesystem
+// another spelling of a path names the same file.
+type ownedFiles struct {
+	// ids holds the path of each file by its identity, where [fileID] gives
+	// one.
+	ids map[any]string
+	// byKey holds the rest by folded path, each candidate confirmed with
+	// [os.SameFile]; all holds them in order, for the scan on a miss.
+	byKey map[string][]ownedFile
+	all   []ownedFile
+}
+
+// ownedFile is one owned file without an identity, by its path.
+type ownedFile struct {
+	path string
+	info os.FileInfo
+}
+
+// foldKey returns the case-folded NFC form of p, so the spellings a
+// case- or normalization-insensitive filesystem treats as one share a key.
+func foldKey(p string) string {
+	return strings.ToLower(norm.NFC.String(p))
+}
+
+func (o *ownedFiles) add(p string, fi os.FileInfo) {
+	if id, ok := fileID(p, fi); ok {
+		o.ids[id] = p
+		return
+	}
+	f := ownedFile{path: p, info: fi}
+	o.byKey[foldKey(p)] = append(o.byKey[foldKey(p)], f)
+	o.all = append(o.all, f)
+}
+
+// has returns the owned path of fi, found at p, and whether it is one of the
+// owned files.  Without an identity it tries the files of the same folded
+// path first, then every owned file, since a filesystem may fold names in
+// ways foldKey does not.
+func (o *ownedFiles) has(p string, fi os.FileInfo) (string, bool) {
+	if id, ok := fileID(p, fi); ok {
+		owner, found := o.ids[id]
+		return owner, found
+	}
+	for _, f := range o.byKey[foldKey(p)] {
+		if os.SameFile(fi, f.info) {
+			return f.path, true
+		}
+	}
+	for _, f := range o.all {
+		if os.SameFile(fi, f.info) {
+			return f.path, true
+		}
+	}
+	return "", false
+}
+
+// ownedBy returns the files this render owns in root: each file it wrote or
+// carried over, and the manifest, its sidecar and their temporary files
+// that exist.
+func ownedBy(root *os.Root, owned ...[]core.ManifestEntry) (*ownedFiles, error) {
+	files := &ownedFiles{ids: make(map[any]string), byKey: make(map[string][]ownedFile)}
+	names := manifest.ReservedNames()
+	for _, entries := range owned {
+		for _, entry := range entries {
+			names = append(names, entry.Path)
+		}
+	}
+	for _, p := range names {
+		fi, err := root.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		files.add(p, fi)
+	}
+	return files, nil
+}
+
+// pruneFile deletes the stale file of entry through root and then each
+// parent directory it left empty, and reports whether it deleted the file.
+// It refuses, with a warning, a path that breaks F3 or is reserved for the
+// manifest, a path with a parent that is a symlink or not a directory, and a
+// path that is not a regular file.  A path already gone is skipped, and so
+// is a path that is another name of an owned file.  A file whose bytes
+// differ from the recorded digest was changed by hand: it is deleted with a
+// warning that names both digests, and one that cannot be read is deleted
+// with a warning too.  An error means the file may still be there.
+func pruneFile(ctx context.Context, root *os.Root, dir string, owned *ownedFiles, entry core.ManifestEntry) (bool, error) {
+	log := logger.FromContext(ctx)
+	p := entry.Path
+	file := filepath.Join(dir, filepath.FromSlash(p))
+	refuse := func(reason string) {
+		log.WarnContext(ctx, fmt.Sprintf("did not prune stale file %s of component %s: %s; holos no longer manages it", file, entry.Component, reason), "path", file, "component", entry.Component)
+	}
+	if err := manifest.CheckPath(p); err != nil {
+		refuse(err.Error())
+		return false, nil
+	}
+	if manifest.Reserved(p) {
+		refuse("reserved for the manifest")
+		return false, nil
+	}
 	gone := func(err error) bool {
-		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 	}
 	elems := strings.Split(p, "/")
+	alreadyGone := func() (bool, error) {
+		log.DebugContext(ctx, fmt.Sprintf("stale file %s of component %s is already gone", file, entry.Component), "path", file, "component", entry.Component)
+		removeEmptyParents(ctx, root, dir, elems)
+		return false, nil
+	}
 	for idx := 1; idx < len(elems); idx++ {
-		fi, err := root.Lstat(strings.Join(elems[:idx], "/"))
+		parent := strings.Join(elems[:idx], "/")
+		fi, err := root.Lstat(parent)
 		if gone(err) {
-			return nil, false, nil
+			return alreadyGone()
 		} else if err != nil {
-			return nil, false, err
+			return false, err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			refuse(fmt.Sprintf("its parent %s is a symlink", parent))
+			return false, nil
 		}
 		if !fi.IsDir() {
-			return nil, false, nil
+			refuse(fmt.Sprintf("its parent %s is not a directory", parent))
+			return false, nil
 		}
 	}
 	fi, err := root.Lstat(p)
 	if gone(err) {
-		return nil, false, nil
+		return alreadyGone()
 	} else if err != nil {
-		return nil, false, err
+		return false, err
+	}
+	if owner, ok := owned.has(p, fi); ok {
+		ownerFile := filepath.Join(dir, filepath.FromSlash(owner))
+		log.InfoContext(ctx, fmt.Sprintf("did not prune stale file %s of component %s: it is another name of %s, which holos manages", file, entry.Component, ownerFile), "path", file, "component", entry.Component, "owner", ownerFile)
+		return false, nil
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, false, nil
+		refuse("not a regular file")
+		return false, nil
 	}
-	data, err := root.ReadFile(p)
-	if gone(err) {
-		return nil, false, nil
+	digest, hashErr := rootDigest(root, p)
+	if err := root.Remove(p); errors.Is(err, fs.ErrNotExist) {
+		return alreadyGone()
 	} else if err != nil {
-		return nil, false, err
+		return false, err
 	}
-	return data, true, nil
+	switch {
+	case hashErr != nil:
+		log.WarnContext(ctx, fmt.Sprintf("pruned stale file %s of component %s, which could not hash: %v; recover it with git checkout", file, entry.Component, hashErr), "path", file, "component", entry.Component)
+	case digest != entry.Digest.SHA256:
+		log.WarnContext(ctx, fmt.Sprintf("pruned stale file %s of component %s, which was changed by hand: sha256 %s, recorded %s; recover it with git checkout", file, entry.Component, digest, entry.Digest.SHA256), "path", file, "component", entry.Component, "sha256", digest, "recorded", entry.Digest.SHA256)
+	default:
+		log.InfoContext(ctx, fmt.Sprintf("pruned stale file %s of component %s", file, entry.Component), "path", file, "component", entry.Component)
+	}
+	removeEmptyParents(ctx, root, dir, elems)
+	return true, nil
+}
+
+// rootDigest returns the lowercase hex sha256 of the file p in root.
+func rootDigest(root *os.Root, p string) (string, error) {
+	f, err := root.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// removeEmptyParents removes each parent directory of the path elems that is
+// now empty, deepest first, up to but not including the write-to directory
+// (F7 rule 4).  A parent that is already gone is passed over.  It stops at
+// the first parent that is not an empty directory: [os.Root.Remove] fails on
+// a directory that is not empty, and a parent that is no longer a directory
+// is left alone.
+func removeEmptyParents(ctx context.Context, root *os.Root, dir string, elems []string) {
+	for idx := len(elems) - 1; idx >= 1; idx-- {
+		parent := strings.Join(elems[:idx], "/")
+		fi, err := root.Lstat(parent)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || !fi.IsDir() {
+			return
+		}
+		if err := root.Remove(parent); err != nil {
+			return
+		}
+		abs := filepath.Join(dir, filepath.FromSlash(parent))
+		logger.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("removed empty directory %s", abs), "path", abs)
+	}
 }
 
 // carryOver splits the entries of the previous manifest (F7 rule 2).  An
