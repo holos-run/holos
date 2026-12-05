@@ -9,4 +9,4 @@ if ! [[ -f ./doc/website/node_modules/.bin/cspell ]]; then
   (cd doc/website && npm install)
 fi
 
-./doc/website/node_modules/.bin/cspell ./doc/md/**/*.{md,mdx,markdown} ./doc/md/*.{md,mdx,markdown}
+./doc/website/node_modules/.bin/cspell ./doc/md/**/*.{md,mdx,markdown} ./doc/md/*.{md,mdx,markdown} './doc/hugo/**/*.md'

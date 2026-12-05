@@ -185,7 +185,7 @@ See `cmd/holos/tests/v1beta1/schemas/render.txt` for the full example.
 ## Resources
 
 - v1beta1 design: `/doc/design/v1beta1/`
-- Tutorials: `/doc/md/tutorial/`
+- Tutorials: `/doc/hugo/<version>/tutorial/` (see `/doc/hugo/README.md`; `/doc/md` is the frozen Docusaurus copy)
 - Platform templates: `/internal/generate/platforms/`
 - Test fixtures: `/internal/testutil/fixtures/`
 - Core schemas: `/api/core/` (Abstraction over low level data pipeline tasks)
