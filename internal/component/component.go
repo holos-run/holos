@@ -36,19 +36,30 @@ type Component struct {
 	Root string
 	// Path represents the component path relative to Root.
 	Path string
+	// PlatformAPIVersion represents the api version of the platform holding the
+	// component.  Empty when the component renders on its own.
+	PlatformAPIVersion string
 }
 
 // TypeMeta returns the [holos.TypeMeta] of the resource the component produces.
 // Useful to discriminate behavior.  If the type meta file does not exist
-// TypeMeta returns a v1alpha5 APIVersion BuildPlan Kind.
-func (c *Component) TypeMeta() (tm holos.TypeMeta, err error) {
+// TypeMeta returns a v1alpha5 APIVersion BuildPlan Kind.  platformAPIVersion
+// is the api version of the platform holding the component, empty when the
+// component renders on its own.  In a v1beta1 platform a component without a
+// type meta file warns with its path.
+func (c *Component) TypeMeta(platformAPIVersion string) (tm holos.TypeMeta, err error) {
 	// if typemeta.yaml does not exist, assume v1alpha5 BuildPlan
 	tmPath := filepath.Join(c.Root, c.Path, holos.TypeMetaFile)
 	if _, err = os.Stat(tmPath); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return tm, errors.Wrap(err)
 		}
-		slog.Debug(fmt.Sprintf("could not load %s assuming v1alpha5", tmPath), "path", tmPath, "err", err)
+		switch platformAPIVersion {
+		case "v1beta1":
+			slog.Warn(fmt.Sprintf("%s: no %s: rendering as v1alpha5", c.Path, holos.TypeMetaFile), "path", tmPath)
+		default:
+			slog.Debug(fmt.Sprintf("could not load %s assuming v1alpha5", tmPath), "path", tmPath, "err", err)
+		}
 		tm.APIVersion = "v1alpha5"
 		tm.Kind = "BuildPlan"
 		return tm, nil
@@ -65,13 +76,17 @@ func (c *Component) TypeMeta() (tm holos.TypeMeta, err error) {
 
 // Render renders the component BuildPlan.
 func (c *Component) Render(ctx context.Context, writeTo string, stderr io.Writer, concurrency int, tagMap holos.TagMap) error {
-	tm, err := c.TypeMeta()
+	tm, err := c.TypeMeta(c.PlatformAPIVersion)
 	if err != nil {
 		return errors.Format("could not discriminate component type: %w", err)
 	}
 
 	switch tm.APIVersion {
-	case "v1alpha6", "v1beta1":
+	case "v1beta1":
+		if err := c.renderBeta1(ctx, tm, writeTo, stderr, concurrency, tagMap); err != nil {
+			return errors.Format("could not render component: %w", err)
+		}
+	case "v1alpha6":
 		if err := c.render(ctx, tm, writeTo, stderr, concurrency, tagMap); err != nil {
 			return errors.Format("could not render component: %w", err)
 		}
@@ -152,17 +167,49 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 	return bp, nil
 }
 
-// render implements the behavior of holos render component for v1alpha6 and
-// later component versions.  The typemeta.yaml file located in the component
-// directory must be present and is used to discriminate the apiVersion prior to
-// building the CUE instance.  Useful to determine which build tags need to be
-// injected depending on the apiVersion of the component.
-func (c *Component) render(ctx context.Context, tm holos.TypeMeta, writeTo string, stderr io.Writer, concurrency int, tagMap holos.TagMap) error {
-	// v1beta1 replaces the BuildPlan kind with TaskSet.
-	wantKind := "BuildPlan"
-	if tm.APIVersion == "v1beta1" {
-		wantKind = "TaskSet"
+// renderBeta1 implements the behavior of holos render component for v1beta1
+// components.  It shares no code with the v1alpha6 render below the version
+// switch.  A v1beta1 component produces a TaskSet.
+func (c *Component) renderBeta1(ctx context.Context, tm holos.TypeMeta, writeTo string, stderr io.Writer, concurrency int, tagMap holos.TagMap) error {
+	const wantKind = "TaskSet"
+	if tm.Kind != wantKind {
+		return errors.Format("unsupported kind: %s, want %s", tm.Kind, wantKind)
 	}
+	// temp directory is an important part of the build context.
+	tempDir, err := os.MkdirTemp("", "holos.render")
+	if err != nil {
+		return errors.Format("could not make temp dir: %w", err)
+	}
+	defer util.Remove(ctx, tempDir)
+
+	// Runtime configuration of the build.
+	opts := holos.NewBuildOpts(c.Root, c.Path, writeTo, tempDir)
+	opts.Stderr = stderr
+	opts.Concurrency = concurrency
+
+	log := logger.FromContext(ctx)
+	log.DebugContext(ctx, fmt.Sprintf("rendering %s kind %s version %s", c.Path, tm.Kind, tm.APIVersion), "kind", tm.Kind, "apiVersion", tm.APIVersion, "path", c.Path)
+
+	// Get the TaskSet from cue.
+	ts, err := c.BuildPlan(tm, opts, tagMap)
+	if err != nil {
+		return errors.Wrap(err)
+	}
+	// Execute the task graph.
+	if err := ts.Build(ctx); err != nil {
+		return errors.Wrap(err)
+	}
+
+	return nil
+}
+
+// render implements the behavior of holos render component for v1alpha6
+// components.  The typemeta.yaml file located in the component directory must
+// be present and is used to discriminate the apiVersion prior to building the
+// CUE instance.  Useful to determine which build tags need to be injected
+// depending on the apiVersion of the component.
+func (c *Component) render(ctx context.Context, tm holos.TypeMeta, writeTo string, stderr io.Writer, concurrency int, tagMap holos.TagMap) error {
+	const wantKind = "BuildPlan"
 	if tm.Kind != wantKind {
 		return errors.Format("unsupported kind: %s, want %s", tm.Kind, wantKind)
 	}

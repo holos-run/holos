@@ -1,0 +1,64 @@
+# In a v1beta1 platform a component without typemeta.yaml renders as v1alpha5
+# and holos warns with its path.  A v1alpha6 platform stays silent.
+
+# v1beta1 platform: warns once, naming the component path.
+mkdir $WORK/beta
+cd $WORK/beta
+exec holos init platform v1beta1 --force
+mkdir components/gamma
+cp $WORK/fixtures/platform/gamma.cue platform/gamma.cue
+cp $WORK/fixtures/components/gamma/buildplan.cue components/gamma/buildplan.cue
+exec holos render platform
+stderr -count=1 'components/gamma: no typemeta.yaml: rendering as v1alpha5'
+stderr -count=1 '^rendered gamma'
+cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
+
+# holos render component on its own does not know the platform: no warning.
+exec holos render component components/gamma
+! stderr 'typemeta'
+
+# v1alpha6 platform: renders the same bytes without a warning.
+mkdir $WORK/alpha6
+cd $WORK/alpha6
+exec holos init platform v1alpha6 --force
+mkdir components/gamma
+cp $WORK/fixtures/platform/gamma.cue platform/gamma.cue
+cp $WORK/fixtures/components/gamma/buildplan.cue components/gamma/buildplan.cue
+exec holos render platform
+! stderr 'typemeta'
+! stderr 'WRN|WARN'
+stderr -count=1 '^rendered gamma'
+cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
+
+-- fixtures/platform/gamma.cue --
+package holos
+
+platform: components: gamma: {
+	name: "gamma"
+	path: "components/gamma"
+}
+-- fixtures/components/gamma/buildplan.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha5:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "gamma"
+	spec: artifacts: [{
+		artifact: "components/gamma/gamma.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: gamma: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "gamma"
+			}
+		}]
+	}]
+}
+-- want/gamma.gen.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: gamma

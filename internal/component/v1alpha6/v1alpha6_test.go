@@ -23,7 +23,7 @@ func TestComponents(t *testing.T) {
 		c := h.Component(leaf)
 		msg := fmt.Sprintf("Expected %s with no artifacts to work, but do nothing", leaf)
 
-		tm, err := c.TypeMeta()
+		tm, err := c.TypeMeta("")
 		require.NoError(t, err, msg)
 
 		t.Run("TypeMeta", func(t *testing.T) {
@@ -52,7 +52,7 @@ func TestComponents(t *testing.T) {
 				leaf := filepath.Join(h.Base(), path)
 				c := h.Component(path)
 				msg := fmt.Sprintf("Expected %s to fail validation, repository url is required for non-oci charts", path)
-				tm, err := c.TypeMeta()
+				tm, err := c.TypeMeta("")
 				require.NoError(t, err, msg)
 				assert.Equal(t, apiVersion, tm.APIVersion, msg)
 
@@ -69,7 +69,7 @@ func TestComponents(t *testing.T) {
 				leaf := filepath.Join(h.Base(), path)
 				c := h.Component(path)
 				msg := fmt.Sprintf("Expected %s to fail validation, repository url must be omitted for oci charts", path)
-				tm, err := c.TypeMeta()
+				tm, err := c.TypeMeta("")
 				require.NoError(t, err, msg)
 				assert.Equal(t, apiVersion, tm.APIVersion, msg)
 
@@ -98,7 +98,7 @@ func TestComponents(t *testing.T) {
 					leaf := filepath.Join(h.Base(), path)
 					c := h.Component(path)
 					msg := fmt.Sprintf("Expected %s with %s to render config manifests", path, kind)
-					tm, err := c.TypeMeta()
+					tm, err := c.TypeMeta("")
 					require.NoError(t, err, msg)
 					assert.Equal(t, tm.APIVersion, apiVersion)
 
@@ -123,7 +123,7 @@ func testComponent(t *testing.T, h *testutil.ComponentHarness, kind, name string
 		leaf := filepath.Join(h.Base(), path)
 		c := h.Component(path)
 		msg := fmt.Sprintf("Expected %s with %s to render config manifests", path, kind)
-		tm, err := c.TypeMeta()
+		tm, err := c.TypeMeta("")
 		require.NoError(t, err, msg)
 		assert.Equal(t, tm.APIVersion, apiVersion)
 

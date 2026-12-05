@@ -113,6 +113,10 @@ func (c *Compiler) Run(ctx context.Context) error {
 			default:
 				return errors.Format("unsupported kind: %+v (ignored)", meta)
 			}
+		case "v1beta1":
+			// The JSON compiler protocol carries v1alpha6 requests only.  A v1beta1
+			// platform does not use it.  See doc/design/v1beta1/rendering.md.
+			return errors.Format("unsupported api version: %+v: the compiler protocol accepts v1alpha6 requests only", meta)
 		default:
 			return errors.Format("unsupported api version: %+v (ignored)", meta)
 		}
@@ -122,7 +126,8 @@ func (c *Compiler) Run(ctx context.Context) error {
 		// Ensure config uses the WriteTo value from the request
 		cfg.WriteTo = req.WriteTo
 		component := componentPkg.New(req.Root, req.Leaf)
-		tm, err := component.TypeMeta()
+		// The v1alpha6 BuildPlanRequest does not carry the platform api version.
+		tm, err := component.TypeMeta("")
 		if err != nil {
 			return errors.Wrap(err)
 		}

@@ -31,23 +31,24 @@ generators, transformers and validators.
 
 The type meta switches are the compatibility boundary.  The rule: v1beta1 must
 have its own case at each switch, and the code below a v1beta1 case must share
-nothing with v1alpha6.  Some switches do not follow it yet (see below).  Add
-v1beta1 behavior below its own case; never change a v1alpha5 or v1alpha6 path
-to make room for it.
+nothing with v1alpha6.  Add v1beta1 behavior below its own case; never change
+a v1alpha5 or v1alpha6 path to make room for it.
 
-- Platform: `(*Platform).Load` in `internal/platform/platform.go` switches on
-  the platform type meta.  Today `case "v1alpha6", "v1beta1"` still loads a
-  v1beta1 platform with the v1alpha6 loader; split it into its own case
-  before v1beta1 platform behavior diverges.
-- Component: `(*Component).TypeMeta` in `internal/component/component.go`
-  reads `typemeta.yaml` (default v1alpha5).  `(*Component).Render` switches on
-  it (today `case "v1alpha6", "v1beta1"` shares `render`, which picks the
-  `TaskSet` kind for v1beta1), and `(*Component).BuildPlan` has a separate
-  `case "v1beta1"` that builds a `v1beta1.TaskSet`.
-- Show: `(*showBuildPlans).Run` in `internal/cli/show.go` switches on each
-  response's type meta and has its own `case "v1beta1"` (`v1beta1.TaskSet`).
-- `(*Compiler).Run` in `internal/compile/compile.go`, the subprocess that the
-  v1alpha6 platform loader uses, accepts only v1alpha6 `BuildPlanRequest`s.
+- Platform: `(*Platform).Load` in `internal/platform/platform.go` maps a missing
+  `typemeta.yaml` (empty apiVersion) to v1alpha5, then has one case each for
+  v1alpha5, v1alpha6 and v1beta1 (`internal/platform/v1beta1`), and fails on any
+  other value, naming the file and the supported versions.
+- Component: `(*Component).TypeMeta(platformAPIVersion)` reads `typemeta.yaml`
+  (default v1alpha5) and warns when the file is missing in a v1beta1 platform.
+  `Render` sends v1beta1 to `renderBeta1` (TaskSet) and v1alpha6 to `render`
+  (BuildPlan); `BuildPlan` has its own `case "v1beta1"`.  `holos render platform`
+  passes the hidden `--platform-api-version` flag to `holos render component`
+  only for a v1beta1 platform.
+- Show: `(*showBuildPlans).Run` in `internal/cli/show.go` checks the kind in each
+  version's own case; v1beta1 decodes a `v1beta1.TaskSet`.
+- `(*Compiler).Run` in `internal/compile/compile.go`, the JSON compiler
+  subprocess, accepts only v1alpha6 `BuildPlanRequest`s and rejects v1beta1 in
+  its own case.
 
 ## Design Authority
 
@@ -96,7 +97,7 @@ holos init platform v1beta1   # Initialize a new v1beta1 platform
 - `/cmd/` - CLI entry point
 - `/internal/cli/` - Command implementations
 - `/internal/component/` - Component type meta dispatch, one package per API version (`platform/` is a CUE test fixture, not a package)
-- `/internal/platform/` - Platform type meta dispatch (packages for v1alpha5 and v1alpha6; no v1beta1 package yet)
+- `/internal/platform/` - Platform type meta dispatch (packages for v1alpha5, v1alpha6 and v1beta1)
 - `/internal/generate/` - Platform and component templates for `holos init`
 
 ### Key Files
@@ -149,6 +150,9 @@ See `cmd/holos/tests/v1beta1/schemas/render.txt` for the full example.
 - Integration tests: `/cmd/holos/tests/`
 - Example platforms: `/internal/testutil/fixtures/`
 - Run single test: `go test -run TestName ./path/to/package`
+- Tests that exec holos find it with `util.Executable()`, which falls back to
+  `holos` on PATH.  Run `make install`, or put a fresh build first on PATH,
+  before `make test`; a stale binary fails `TestShowBeta1`.
 
 ## Development Patterns
 

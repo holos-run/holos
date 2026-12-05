@@ -1,0 +1,196 @@
+# Platform and component dispatch renders the same bytes for a v1alpha6
+# platform and for a mixed v1beta1 platform.  This script guards the split of
+# the type meta switches: it must pass before and after v1beta1 gets its own
+# case at each switch.
+
+# A v1alpha6 platform with a v1alpha5 component (no typemeta.yaml) and a
+# v1alpha6 component.
+mkdir $WORK/alpha6
+cd $WORK/alpha6
+exec holos init platform v1alpha6 --force
+mkdir components/alpha components/gamma
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+cp $WORK/fixtures/components/gamma/buildplan.cue components/gamma/buildplan.cue
+cp $WORK/fixtures/components/alpha/buildplan.cue components/alpha/buildplan.cue
+cp $WORK/fixtures/components/alpha/typemeta.cue components/alpha/typemeta.cue
+cp $WORK/fixtures/components/alpha/typemeta.yaml components/alpha/typemeta.yaml
+exec holos render platform
+stderr -count=1 '^rendered alpha'
+stderr -count=1 '^rendered gamma'
+stderr -count=1 '^rendered platform'
+cmp deploy/components/alpha/alpha.gen.yaml $WORK/want/alpha.gen.yaml
+cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
+exec holos show buildplans
+stdout -count=1 '^apiVersion: v1alpha6$'
+stdout -count=1 '^apiVersion: v1alpha5$'
+stdout -count=2 '^kind: BuildPlan$'
+! stdout 'TaskSet'
+! stderr .
+
+# A v1beta1 platform mixing v1alpha5, v1alpha6 and v1beta1 components.
+mkdir $WORK/mixed
+cd $WORK/mixed
+exec holos init platform v1beta1 --force
+mkdir components/alpha components/beta components/gamma
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+cp $WORK/fixtures/platform/beta.cue platform/beta.cue
+cp $WORK/fixtures/components/gamma/buildplan.cue components/gamma/buildplan.cue
+cp $WORK/fixtures/components/alpha/buildplan.cue components/alpha/buildplan.cue
+cp $WORK/fixtures/components/alpha/typemeta.cue components/alpha/typemeta.cue
+cp $WORK/fixtures/components/alpha/typemeta.yaml components/alpha/typemeta.yaml
+cp $WORK/fixtures/components/beta/taskset.cue components/beta/taskset.cue
+cp $WORK/fixtures/components/beta/typemeta.cue components/beta/typemeta.cue
+cp $WORK/fixtures/components/beta/typemeta.yaml components/beta/typemeta.yaml
+exec holos render platform
+stderr -count=1 '^rendered alpha'
+stderr -count=1 '^rendered beta'
+stderr -count=1 '^rendered gamma'
+stderr -count=1 '^rendered platform'
+cmp deploy/components/alpha/alpha.gen.yaml $WORK/want/alpha.gen.yaml
+cmp deploy/components/beta/beta.gen.yaml $WORK/want/beta.gen.yaml
+cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
+exec holos show buildplans
+stdout -count=1 '^apiVersion: v1beta1$'
+stdout -count=1 '^kind: TaskSet$'
+stdout -count=1 '^apiVersion: v1alpha6$'
+stdout -count=1 '^apiVersion: v1alpha5$'
+stdout -count=2 '^kind: BuildPlan$'
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	alpha: {
+		name: "alpha"
+		path: "components/alpha"
+	}
+	gamma: {
+		name: "gamma"
+		path: "components/gamma"
+	}
+}
+-- fixtures/platform/beta.cue --
+package holos
+
+platform: components: beta: {
+	name: "beta"
+	path: "components/beta"
+}
+-- fixtures/components/gamma/buildplan.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha5:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "gamma"
+	spec: artifacts: [{
+		artifact: "components/gamma/gamma.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: gamma: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "gamma"
+				data: version: "v1alpha5"
+			}
+		}]
+	}]
+}
+-- fixtures/components/alpha/buildplan.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "alpha"
+	spec: artifacts: [{
+		artifact: "components/alpha/alpha.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: alpha: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "alpha"
+				data: version: "v1alpha6"
+			}
+		}]
+	}]
+}
+-- fixtures/components/alpha/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/components/alpha/typemeta.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/components/beta/taskset.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "beta"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "beta.gen.yaml"
+			"resources": ConfigMap: beta: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "beta"
+				data: version: "v1beta1"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["beta.gen.yaml"]
+			artifact: path: "components/beta/beta.gen.yaml"
+		}
+	}
+}
+-- fixtures/components/beta/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/components/beta/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- want/alpha.gen.yaml --
+apiVersion: v1
+data:
+    version: v1alpha6
+kind: ConfigMap
+metadata:
+    name: alpha
+-- want/beta.gen.yaml --
+apiVersion: v1
+data:
+    version: v1beta1
+kind: ConfigMap
+metadata:
+    name: beta
+-- want/gamma.gen.yaml --
+apiVersion: v1
+data:
+    version: v1alpha5
+kind: ConfigMap
+metadata:
+    name: gamma

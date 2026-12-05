@@ -67,7 +67,7 @@ func TestComponentBeta1(t *testing.T) {
 // file defaults to a v1alpha5 BuildPlan.
 func TestComponentTypeMetaDefault(t *testing.T) {
 	h := newHarness(t, "components/v1alpha5")
-	tm, err := h.c.TypeMeta()
+	tm, err := h.c.TypeMeta("")
 	assert.NoError(t, err)
 	assert.Equal(t, "v1alpha5", tm.APIVersion)
 	assert.Equal(t, "BuildPlan", tm.Kind)

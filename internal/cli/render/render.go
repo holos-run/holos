@@ -51,6 +51,13 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 		"--log-level", r.cfg.LogConfig().Level(),
 		"--log-format", r.cfg.LogConfig().Format(),
 	}
+	// A component of a v1beta1 platform warns when it has no typemeta.yaml.
+	// Other platforms pass no platform version, so their components render as
+	// they did before v1beta1.
+	platformArgs := []string{}
+	if p.APIVersion() == "v1beta1" {
+		platformArgs = append(platformArgs, "--"+component.PlatformAPIVersionFlag, p.APIVersion())
+	}
 
 	opts := platform.BuildOpts{
 		PerComponentFunc: func(ctx context.Context, i int, c holos.Component) error {
@@ -61,6 +68,7 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 				args := make([]string, 0, 100)
 				args = append(args, prefixArgs...)
 				args = append(args, "render", "component")
+				args = append(args, platformArgs...)
 				// Add the write-to flag
 				args = append(args, "--write-to", r.pcfg.WriteTo)
 				// holos render platform --inject tags
