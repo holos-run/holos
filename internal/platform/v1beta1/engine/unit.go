@@ -43,6 +43,12 @@ type unit struct {
 
 	// sinks holds the absolute final paths of the component's Artifact sinks.
 	sinks []string
+	// artifacts describes each Artifact sink by its absolute final path.
+	artifacts map[string]sinkInfo
+	// outputs maps each store output path to the name of the task producing
+	// it, so a manifest entry names the producer of the file a sink wrote
+	// (manifest.md F4).
+	outputs map[string]string
 	// nodes counts the component's nodes in the graph; remaining counts the
 	// ones not yet completed.
 	nodes     int

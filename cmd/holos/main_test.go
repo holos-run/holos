@@ -46,6 +46,10 @@ func TestDedupe_v1beta1(t *testing.T) {
 	testscript.Run(t, params(filepath.Join("v1beta1", "dedupe")))
 }
 
+func TestManifest_v1beta1(t *testing.T) {
+	testscript.Run(t, params(filepath.Join("v1beta1", "manifest")))
+}
+
 func TestCLI(t *testing.T) {
 	testscript.Run(t, params("cli"))
 }

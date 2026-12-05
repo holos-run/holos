@@ -1,0 +1,491 @@
+# holos render platform writes holos.manifest.json and its sidecar at the
+# root of the write-to directory after each successful render of a v1beta1
+# platform (manifest.md F1 to F8).
+#
+# The platform renders one v1beta1 component on two clusters, east:web and
+# west:web, whose config tasks have one identity and share one run; a
+# directory artifact of two tasks; a task with allowDuplicates, which runs
+# alone and has no identity; and a v1alpha6 component, east:legacy, an opaque
+# node whose entry carries its component only.
+
+mkdir $WORK/platform
+cd $WORK/platform
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/web components/legacy
+cp $WORK/fixtures/web.cue components/web/taskset.cue
+cp $WORK/fixtures/beta/typemeta.cue components/web/typemeta.cue
+cp $WORK/fixtures/beta/typemeta.yaml components/web/typemeta.yaml
+cp $WORK/fixtures/legacy.cue components/legacy/buildplan.cue
+cp $WORK/fixtures/alpha/typemeta.cue components/legacy/typemeta.cue
+cp $WORK/fixtures/alpha/typemeta.yaml components/legacy/typemeta.yaml
+
+# The first render writes the manifest byte for byte, then the sidecar.
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 'task west:web:config reused the run of task east:web:config'
+cmp deploy/holos.manifest.json $WORK/want/holos.manifest.json
+cmp deploy/holos.manifest.json.sha256 $WORK/want/holos.manifest.json.sha256
+! exists deploy/holos.manifest.json.holos-new
+! exists deploy/holos.manifest.json.sha256.holos-new
+
+# Both digests check with standard tools from the write-to directory: the
+# sidecar with sha256sum -c, the tree by hashing the files in path order.
+cd deploy
+[exec:sha256sum] exec sha256sum -c holos.manifest.json.sha256
+[exec:sha256sum] stdout '^holos.manifest.json: OK$'
+[exec:sh] [exec:sha256sum] exec sh -c 'tree=$(sed -n ''s/^  "tree": "\(.*\)",$/\1/p'' holos.manifest.json); sum=$(find . -type f ! -name holos.manifest.json ! -name holos.manifest.json.sha256 | sed ''s|^\./||'' | LC_ALL=C sort | xargs sha256sum | sha256sum); test "$sum" = "$tree  -"'
+cd ..
+
+# A second render with no change writes the same bytes.
+cp deploy/holos.manifest.json $WORK/first.json
+cp deploy/holos.manifest.json.sha256 $WORK/first.json.sha256
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+cmp deploy/holos.manifest.json.sha256 $WORK/first.json.sha256
+
+# A render with a selector carries the entries of the components not selected
+# over unchanged.  The west config changes and the east config is changed by
+# hand: the east entries keep their recorded digests.
+cp $WORK/fixtures/west.cue components/web/west.cue
+cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/config.yaml
+exec holos render platform --selector cluster=west
+cmp deploy/holos.manifest.json $WORK/want/selector.json
+[exec:sha256sum] cd deploy
+[exec:sha256sum] exec sha256sum -c holos.manifest.json.sha256
+[exec:sha256sum] cd ..
+rm components/web/west.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A component that stops writing a file leaves it stale.  Pruning is not
+# implemented yet, so the file stays on disk and the manifest keeps listing
+# it, with its previous entry, so a later prune can find it.
+cp $WORK/fixtures/drop.cue components/web/drop.cue
+exec holos render platform
+stderr -count=1 'kept stale file clusters/east/web/alone.yaml of component east:web: pruning is not implemented yet'
+exists deploy/clusters/east/web/alone.yaml
+cmp deploy/holos.manifest.json $WORK/first.json
+# A stale file changed by hand is listed with the digest of its bytes now.
+cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/alone.yaml
+exec holos render platform
+grep -count=1 '"sha256": "df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6"' deploy/holos.manifest.json
+# A stale file that is gone is dropped.
+rm deploy/clusters/east/web/alone.yaml
+exec holos render platform
+! grep 'alone.yaml' deploy/holos.manifest.json
+rm components/web/drop.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A directory artifact that becomes a file artifact at the same path: the
+# file replaces the directory, and its entries go.  Rendering again gives the
+# same bytes, and back again gives the first manifest.
+cp $WORK/fixtures/bundle-file.cue components/web/bundle-file.cue
+exec holos render platform
+grep -count=1 '"path": "clusters/east/web/bundle",' deploy/holos.manifest.json
+! grep 'bundle/' deploy/holos.manifest.json
+cp deploy/holos.manifest.json $WORK/bundle-file.json
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/bundle-file.json
+[exec:sha256sum] cd deploy
+[exec:sha256sum] exec sha256sum -c holos.manifest.json.sha256
+[exec:sha256sum] cd ..
+rm components/web/bundle-file.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A stale file whose parent became a file is gone: its entry is dropped, and
+# the render does not fail on the walk.
+cp $WORK/fixtures/bundle-none.cue components/web/bundle-none.cue
+exec holos render platform
+stderr -count=1 'kept stale file clusters/east/web/bundle/a.yaml'
+grep -count=1 '"path": "clusters/east/web/bundle/a.yaml",' deploy/holos.manifest.json
+rm deploy/clusters/east/web/bundle
+cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/bundle
+exec holos render platform
+! stderr 'kept stale file clusters/east/web/bundle'
+! grep 'bundle' deploy/holos.manifest.json
+rm components/web/bundle-none.cue
+rm deploy/clusters/east/web/bundle
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A failed render writes neither file and leaves the previous manifest.
+cp $WORK/fixtures/fail.cue components/web/fail.cue
+! exec holos render platform
+stderr 'east:web:fail'
+cmp deploy/holos.manifest.json $WORK/first.json
+cmp deploy/holos.manifest.json.sha256 $WORK/first.json.sha256
+rm components/web/fail.cue
+
+# A sink may not declare the manifest or its sidecar.  The render fails
+# before any task runs, naming the sink.
+cp $WORK/fixtures/reserved.cue components/web/reserved.cue
+! exec holos render platform
+stderr 'task east:web:reserved: artifact path holos.manifest.json.sha256: reserved for holos.manifest.json'
+cmp deploy/holos.manifest.json $WORK/first.json
+rm components/web/reserved.cue
+
+# A previous manifest that breaks a rule fails the render before any task
+# runs, naming the file and the entry.  Deleting it starts over.
+cp $WORK/fixtures/escape.json deploy/holos.manifest.json
+rm deploy/clusters/east/web/config.yaml
+! exec holos render platform
+stderr 'previous manifest .*holos.manifest.json: entry 0: path "../outside.yaml": not local to the write-to directory'
+! exists deploy/clusters/east/web/config.yaml
+rm deploy/holos.manifest.json
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A sidecar that does not match only warns.
+cp $WORK/fixtures/edited.yaml deploy/holos.manifest.json.sha256
+exec holos render platform
+stderr 'does not match its sidecar'
+cmp deploy/holos.manifest.json.sha256 $WORK/first.json.sha256
+
+# holos render component writes no manifest.
+rm deploy
+exec holos render component --inject cluster=east components/web
+exists deploy/clusters/east/web/config.yaml
+! exists deploy/holos.manifest.json
+! exists deploy/holos.manifest.json.sha256
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	"east:web": {
+		name: "web"
+		path: "components/web"
+		labels: cluster: "east"
+		parameters: cluster: "east"
+	}
+	"west:web": {
+		name: "web"
+		path: "components/web"
+		labels: cluster: "west"
+		parameters: cluster: "west"
+	}
+	"east:legacy": {
+		name: "legacy"
+		path: "components/legacy"
+		labels: cluster: "east"
+	}
+}
+-- fixtures/web.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_cluster: string @tag(cluster)
+_config: data: greeting: string | *"hello"
+
+holos: core.#TaskSet & {
+	metadata: name: "web"
+	spec: tasks: {
+		config: {
+			kind:   "Resources"
+			output: "config.yaml"
+			resources: ConfigMap: web: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "web"
+				data:           _config.data
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["config.yaml"]
+			artifact: path: "clusters/\(_cluster)/web/config.yaml"
+		}
+	}
+}
+
+_alone: bool | *true
+
+if _cluster == "east" {
+	holos: spec: tasks: {
+		a: {
+			kind:   "Resources"
+			output: "bundle/a.yaml"
+			resources: ConfigMap: a: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "a"
+			}
+		}
+		b: {
+			kind:   "Resources"
+			output: "bundle/b.yaml"
+			resources: ConfigMap: b: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "b"
+			}
+		}
+	}
+}
+
+// _bundle is how the bundle is written: a directory artifact, a file
+// artifact at the same path, or not at all.
+_bundle: *"dir" | "file" | "none"
+
+if _cluster == "east" && _bundle == "dir" {
+	holos: spec: tasks: bundle: {
+		kind: "Artifact"
+		inputs: ["bundle"]
+		artifact: path: "clusters/east/web/bundle"
+	}
+}
+
+if _cluster == "east" && _bundle == "file" {
+	holos: spec: tasks: bundle: {
+		kind: "Artifact"
+		inputs: ["bundle/a.yaml"]
+		artifact: path: "clusters/east/web/bundle"
+	}
+}
+
+if _cluster == "east" && _alone {
+	holos: spec: tasks: {
+		alone: {
+			kind:            "Resources"
+			output:          "alone.yaml"
+			allowDuplicates: true
+			resources: ConfigMap: alone: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "alone"
+			}
+		}
+		"deploy-alone": {
+			kind: "Artifact"
+			inputs: ["alone.yaml"]
+			artifact: path: "clusters/east/web/alone.yaml"
+		}
+	}
+}
+-- fixtures/bundle-file.cue --
+package holos
+
+_bundle: "file"
+-- fixtures/bundle-none.cue --
+package holos
+
+_bundle: "none"
+-- fixtures/drop.cue --
+package holos
+
+_alone: false
+-- fixtures/west.cue --
+package holos
+
+if _cluster == "west" {
+	_config: data: greeting: "hi"
+}
+-- fixtures/fail.cue --
+package holos
+
+if _cluster == "east" {
+	holos: spec: tasks: fail: {
+		kind: "Command"
+		command: args: ["holos-no-such-program"]
+	}
+}
+-- fixtures/reserved.cue --
+package holos
+
+if _cluster == "east" {
+	holos: spec: tasks: reserved: {
+		kind: "Artifact"
+		inputs: ["config.yaml"]
+		artifact: path: "holos.manifest.json.sha256"
+	}
+}
+-- fixtures/legacy.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "legacy"
+	spec: artifacts: [{
+		artifact: "clusters/east/legacy/legacy.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: Namespace: legacy: {
+				apiVersion: "v1"
+				kind:       "Namespace"
+				metadata: name: "legacy"
+			}
+		}]
+	}]
+}
+-- fixtures/alpha/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/alpha/typemeta.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/beta/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/beta/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/edited.yaml --
+edited by hand
+-- fixtures/escape.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "entries": [
+    {
+      "path": "../outside.yaml",
+      "digest": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "component": "east:web"
+    }
+  ]
+}
+-- want/holos.manifest.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "90ea09699c3f6860a2344d40f5308733e34ea58620a72f43d19d00203a442f75",
+  "entries": [
+    {
+      "path": "clusters/east/legacy/legacy.gen.yaml",
+      "digest": {
+        "sha256": "08e4b7045b9ae27f1504bb4c429d610e4207ea1951627bc29bead6f954b8ef3b"
+      },
+      "component": "east:legacy"
+    },
+    {
+      "path": "clusters/east/web/alone.yaml",
+      "digest": {
+        "sha256": "aae5635bceb31f74108634da434f8131d48e398e88327e47edd99e2551ed3933"
+      },
+      "component": "east:web",
+      "task": "east:web:alone"
+    },
+    {
+      "path": "clusters/east/web/bundle/a.yaml",
+      "digest": {
+        "sha256": "6c41bf07330887a8d2cf9d7c5e1e888cb22a2f30a559ba0022a703b069895183"
+      },
+      "component": "east:web",
+      "task": "east:web:a",
+      "identity": "b5c8847179f7e0a891c135c5eafff00511ee2aa1099fd4d842bef3fae2f772c1"
+    },
+    {
+      "path": "clusters/east/web/bundle/b.yaml",
+      "digest": {
+        "sha256": "a74cf14a4162b2a22234bacc2cae86051ead1708427bdbd8c783c9c387e07f66"
+      },
+      "component": "east:web",
+      "task": "east:web:b",
+      "identity": "260ba1958dd43418d278ed165ba228fb7bc15f7c368348b2f619bd12cb493074"
+    },
+    {
+      "path": "clusters/east/web/config.yaml",
+      "digest": {
+        "sha256": "737c8aa4bd65cfeaed3d09de64b693af43d5b756180cfd35842b8a91ad7a5548"
+      },
+      "component": "east:web",
+      "task": "east:web:config",
+      "identity": "a507126c3468b09eb64bcb9e48665933cf0fdc978e2e87028acfe04a265972a7"
+    },
+    {
+      "path": "clusters/west/web/config.yaml",
+      "digest": {
+        "sha256": "737c8aa4bd65cfeaed3d09de64b693af43d5b756180cfd35842b8a91ad7a5548"
+      },
+      "component": "west:web",
+      "task": "west:web:config",
+      "identity": "a507126c3468b09eb64bcb9e48665933cf0fdc978e2e87028acfe04a265972a7"
+    }
+  ]
+}
+-- want/holos.manifest.json.sha256 --
+876d4b043a617370cb3d39b93f18876641b5680cc25a4e92cd4b38d4a2ee5a99  holos.manifest.json
+-- want/selector.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "463921bf99a540c81449a20513e3fead8b4c53ba43d783ad41e984f3a3db6084",
+  "entries": [
+    {
+      "path": "clusters/east/legacy/legacy.gen.yaml",
+      "digest": {
+        "sha256": "08e4b7045b9ae27f1504bb4c429d610e4207ea1951627bc29bead6f954b8ef3b"
+      },
+      "component": "east:legacy"
+    },
+    {
+      "path": "clusters/east/web/alone.yaml",
+      "digest": {
+        "sha256": "aae5635bceb31f74108634da434f8131d48e398e88327e47edd99e2551ed3933"
+      },
+      "component": "east:web",
+      "task": "east:web:alone"
+    },
+    {
+      "path": "clusters/east/web/bundle/a.yaml",
+      "digest": {
+        "sha256": "6c41bf07330887a8d2cf9d7c5e1e888cb22a2f30a559ba0022a703b069895183"
+      },
+      "component": "east:web",
+      "task": "east:web:a",
+      "identity": "b5c8847179f7e0a891c135c5eafff00511ee2aa1099fd4d842bef3fae2f772c1"
+    },
+    {
+      "path": "clusters/east/web/bundle/b.yaml",
+      "digest": {
+        "sha256": "a74cf14a4162b2a22234bacc2cae86051ead1708427bdbd8c783c9c387e07f66"
+      },
+      "component": "east:web",
+      "task": "east:web:b",
+      "identity": "260ba1958dd43418d278ed165ba228fb7bc15f7c368348b2f619bd12cb493074"
+    },
+    {
+      "path": "clusters/east/web/config.yaml",
+      "digest": {
+        "sha256": "737c8aa4bd65cfeaed3d09de64b693af43d5b756180cfd35842b8a91ad7a5548"
+      },
+      "component": "east:web",
+      "task": "east:web:config",
+      "identity": "a507126c3468b09eb64bcb9e48665933cf0fdc978e2e87028acfe04a265972a7"
+    },
+    {
+      "path": "clusters/west/web/config.yaml",
+      "digest": {
+        "sha256": "cc068eda0a79f7f825f62c378db371a96d63a8db27f30afe4d3873d6d4148250"
+      },
+      "component": "west:web",
+      "task": "west:web:config",
+      "identity": "b22038388ff2c19dbd4c04cefe97b50749b3505056dc4ab1f60d0375bcabdf15"
+    }
+  ]
+}

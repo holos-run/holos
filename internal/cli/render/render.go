@@ -113,6 +113,7 @@ func (r *renderPlatform) runBeta1(ctx context.Context, p *platform.Platform) err
 		Concurrency: r.pcfg.Concurrency,
 		TagMap:      r.pcfg.TagMap,
 		Stderr:      r.pcfg.Stderr,
+		Subset:      len(r.pcfg.ComponentSelectors) > 0,
 	}
 	return engine.Render(ctx, cfg, p.Select(r.pcfg.ComponentSelectors...))
 }
