@@ -73,7 +73,8 @@ platform.example.com/
 `#Profile`, `#Role`, and `#ComponentRef`.  `#Platform` flattens
 profiles → roles → components by comprehension into the only structures the
 Go tooling reads — the core Platform resource (`spec.components`, struct-
-keyed by component path) and one TaskSet per component instance — stamping
+keyed by component key, here the component path) and one TaskSet per
+component instance — stamping
 `holos.run/profile.name` and `holos.run/role.name` labels onto every
 component.**
 
@@ -132,8 +133,9 @@ import core "github.com/holos-run/holos/api/core/v1beta1"
 	profiles: [Name=string]: #Profile & {name: Name}
 
 	// resource is the core Platform.  spec.components is struct-keyed by
-	// component path — v1beta1 finishes design-inputs item 2 for the
-	// Platform spec — and every component carries the Profile and Role
+	// component key (schema.md D3) — v1beta1 finishes design-inputs item 2
+	// for the Platform spec.  This site lists each path once, so the key is
+	// the component path.  Every component carries the Profile and Role
 	// labels, so rendered output is organized by Profile, Role, Component
 	// (rendering.md step 6).
 	resource: core.#Platform & {
@@ -154,9 +156,9 @@ import core "github.com/holos-run/holos/api/core/v1beta1"
 		}
 	}
 
-	// taskSets carries each instance's TaskSet keyed by component path;
-	// the instance shim exports taskSets[path] (U2).  The same labels land
-	// on TaskSet metadata, which is what step 6 folds over.
+	// taskSets carries each instance's TaskSet keyed by component key,
+	// here the path; the instance shim exports taskSets[path] (U2).  The
+	// same labels land on TaskSet metadata, which is what step 6 folds over.
 	taskSets: [Path=string]: core.#TaskSet
 	taskSets: {
 		for pn, p in profiles
@@ -200,11 +202,15 @@ Three properties of the flattening are load-bearing:
   the fold [rendering.md step 6](rendering.md#step-6-the-result) groups by.
   The Go tooling reads labels as opaque strings; only the author layer
   knows they name a profile and a role.
-- **Collisions are conflicts.**  Component paths key both structures, so
-  two roles (or two profiles) claiming `components/cilium` unify — and
-  their differing `holos.run/role.name` labels are a CUE conflict naming
-  both sources.  Instance paths are site-unique by construction, enforced
-  by unification rather than by a checker.
+- **Collisions are conflicts.**  Component keys key both structures, and
+  this site keys each instance by its path, so two roles (or two profiles)
+  claiming `components/cilium` unify — and their differing
+  `holos.run/role.name` labels are a CUE conflict naming both sources.
+  Component keys are site-unique by construction, enforced by unification
+  rather than by a checker.  A site that renders one path on several
+  clusters keys each instance by cluster and path instead
+  ([schema.md D3](schema.md#d3-task-naming-and-namespacing)), and its shim
+  selects `taskSets` by `holos_component_key` rather than by path.
 - **The comprehension is the whole mechanism.**  There is no registration
   step, no generated file, no Go awareness.  Deleting a role from a
   profile removes its components, its TaskSets, and its labels in one
@@ -220,8 +226,9 @@ stabilize; nothing in this design requires it.
 
 **Decision: each component instance directory contains one generic shim
 that exports its TaskSet from the flattened `taskSets` structure, selected
-by the injected component path tag.  Per-component `#Config` injection via
-`CompileRequest.config` is deferred as an optimization.**
+by the injected component path tag, which equals the component key in
+this site.  Per-component `#Config` injection via `CompileRequest.config`
+is deferred as an optimization.**
 
 ```cue
 // components/cilium/component.cue — identical in every instance directory.
@@ -239,8 +246,9 @@ The shim uses only the existing tag mechanism
 instance evaluates to a complete TaskSet with the role's config already
 unified in.  The cost is that every component compile evaluates the whole
 `site` package — acceptable for this use case and for the Phase 5 fixture,
-and bounded by the compiler pool's parallelism
-([rendering.md step 1](rendering.md#step-1-load-the-platform-and-fan-out)).
+and bounded by the parallel compile of
+[rendering.md step 1](rendering.md#step-1-load-the-platform-and-fan-out)
+([R9](rendering.md#r9-parallel-compile)).
 The `CompileRequest.config` field ([rendering.md](rendering.md), "the
 Phase 5 injection point") exists so a later optimization can flatten each
 instance's `#Config` value into `spec.components` at platform load and let
@@ -684,7 +692,8 @@ taskSets: "components/istiod": spec: tasks: {
 
 Each element of the mapping is grounded in a sibling chapter:
 
-- **Keys are canonical IDs** (`<component-path>:<task-name>`,
+- **Keys are canonical IDs** (`<component>:<task-name>`, where
+  `<component>` is the component key, here the path;
   [schema.md D3](schema.md#d3-task-naming-and-namespacing)).  A key
   containing a colon is a cross-component edge, exactly the form
   [rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)

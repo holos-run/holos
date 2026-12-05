@@ -56,8 +56,10 @@ to make room for it.
 chapter for the work:
 
 - `schema.md` — TaskSet, Task and Command core schema
-- `rendering.md` — compiler pool and the platform-wide DAG (Phase 2)
+- `rendering.md` — parallel compile and the platform-wide DAG (Phase 2)
 - `rendering-migration.md` — v1alpha5 and v1alpha6 components in the platform DAG
+- `identity.md` — task identity and dedupe
+- `manifest.md` — `holos.manifest.json` and pruning
 - `resources.md` — rendered-resource round-trip
 - `modules.md` — CUE module packaging and distribution
 - `use-case.md` — canonical management-cluster use case

@@ -1,14 +1,17 @@
-# Rendering: Compiler Pool and the Platform-Wide DAG
+# Rendering: Parallel Compile and the Platform-Wide DAG
 
-This chapter specifies how v1beta1 renders a platform: a pool of compiler
-subprocesses evaluates every component's CUE concurrently and returns each
-component's TaskSet over a protobuf stdin/stdout protocol; the parent process
-merges all TaskSets into one platform-wide DAG, deduplicates helm chart
-vendoring across components, topologically sorts the graph, and executes it
-with bounded concurrency.  It is the design authority for Phase 2 — HOL-1494
-(compiler pool) and HOL-1495 (platform DAG) transcribe the protocol and
-pipeline below; its decisions
-([R1](#r1-wire-framing)–[R8](#r8-failure-semantics)) are cited as
+This chapter specifies how v1beta1 renders a platform: goroutines, each with
+its own `cue.Context`, evaluate every component's CUE concurrently and
+return each component's TaskSet; the process merges all TaskSets into one
+platform-wide DAG, deduplicates helm chart vendoring across components,
+topologically sorts the graph, and executes it with bounded concurrency,
+running tasks with the same identity once ([identity.md](identity.md)).  A
+pool of compiler subprocesses speaking a protobuf stdin/stdout protocol is
+the fallback design, kept in full below, if the goroutine compile fails its
+spike ([R9](#r9-parallel-compile)).  It is the design authority for
+Phase 2 — HOL-1494 (parallel compile) and HOL-1495 (platform DAG)
+transcribe the pipeline below; its decisions
+([R1](#r1-wire-framing)–[R9](#r9-parallel-compile)) are cited as
 `rendering.md#r1-wire-framing` and so on — and builds on
 [schema.md](schema.md) decisions [D1](schema.md#d1-edge-derivation)
 (derived edges) and [D3](schema.md#d3-task-naming-and-namespacing)
@@ -51,8 +54,11 @@ long-lived subprocess started as `exec.CommandContext(ctx, exe, "compile")`
 request after request until the channel closes.  Stderr is buffered per
 subprocess and surfaced when a decode fails or the process exits uncleanly.
 
-v1beta1 keeps this process topology — long-lived pooled subprocesses, one
-in-flight request each — and replaces the wire format.
+v1beta1 replaces this process topology with goroutines
+([R9](#r9-parallel-compile)).  If the spike of R9 fails, v1beta1 keeps the
+topology — long-lived pooled subprocesses, one in-flight request each — and
+replaces the wire format, as [R1](#r1-wire-framing)–[R5](#r5-proto-toolchain)
+specify.  A v1alpha6 platform keeps the JSON protocol unchanged.
 
 ### Why compilers are subprocesses
 
@@ -71,6 +77,14 @@ second reason: CUE evaluation is memory-hungry
 (`internal/platform/platform.go` lines 174–175 limits goroutines "due to
 CUE memory usage concerns"), and a subprocess returns its memory to the
 operating system when it exits.
+
+The first reason no longer holds.  Holos `main` is on CUE v0.18.  The
+v0.17.0 release notes say that "using cue.Values concurrently is now fully
+supported", and v0.18.0 says that "Values are immutable and all methods can
+be invoked concurrently".  No release documents that concurrent
+`load.Instances` calls are safe, and v0.17.1 fixed two hangs that v0.17.0
+introduced, so [R9](#r9-parallel-compile) proves it with a spike before the
+engine is built.  The second reason, memory, is what the spike measures.
 
 ### The phase-ordered Build
 
@@ -132,8 +146,53 @@ not the chart: two components sharing a chart at the same version hold two
 cache paths and pull twice.  Step 3 centralizes this mechanism into one
 shared vendor task per distinct chart.
 
-## The compiler protocol: protobuf over stdin and stdout
+## Parallel compile
 
+### R9: Parallel compile
+
+**Decision: compile components in goroutines, each with its own
+`cue.Context`, on CUE v0.18.  A spike proves it first; if the spike fails,
+the protobuf compiler pool of [R1](#r1-wire-framing)–[R5](#r5-proto-toolchain)
+goes in as designed.**
+
+The parent starts N goroutines, where N is `--concurrency`, and feeds one
+selected component to each at a time through the producer/consumer shape
+of `Compile()` in `compile.go`.  Each goroutine creates its own
+`cue.Context`, loads and evaluates the component's instance, and returns
+the TaskSet as a value, with no wire protocol, no protobuf and no `buf`.
+
+This path is new code under the v1beta1 case of the platform switch, and
+takes no global lock.  Today every CUE load serializes on a package-level
+`cueMutex`: `BuildInstance` in `internal/cue/cue.go` (line 26) and the
+component loader `BuildInstance` in `internal/component/cue.go` (line 20).
+Neither is removed or changed; the v1alpha5 and v1alpha6 paths keep them.
+Under a v1beta1 platform, v1alpha5 and v1alpha6 components are opaque nodes
+and load through a new loader under the v1beta1 case, with their own
+`cue.Context`, then build in the same process
+([rendering-migration.md](rendering-migration.md)).  A compile error is
+returned with the component key and CUE's error text, as
+[R4](#r4-error-propagation) specifies for the pool, and
+[R8](#r8-failure-semantics) applies.
+
+The spike runs before the engine is built, on the holos-run/distro
+platform, and covers concurrent `load.Instances` and the shared state of
+v1alpha6 (`onceWithLock`, the helm environment).  It passes when:
+
+1. `go test -race` finds nothing;
+2. the distro render is no slower than today; and
+3. peak RSS is at most 2 times the sum of today's largest single compiler
+   subprocess at the same concurrency.
+
+Goroutines share one heap, where a subprocess gives its memory back to the
+operating system when it exits; the third rule bounds that cost.  If any
+rule fails, the compiler pool of the next section goes in, with its wire
+format as R1–R5 specify.  The protobuf protocol carries v1beta1 TaskSets
+only; in that fallback, v1alpha5 and v1alpha6 components compile through
+the existing v1alpha6 JSON compiler subprocess, unchanged.
+
+## The fallback compiler protocol: protobuf over stdin and stdout
+
+This section applies only if the spike of [R9](#r9-parallel-compile) fails.
 One request per component compile, sent by `holos render platform` to a
 pooled compiler subprocess over stdin; one response per request on stdout.
 The messages below are normative; Phase 2 (HOL-1494) transcribes them into
@@ -254,7 +313,8 @@ before the first request.
 ### R4: Error propagation
 
 **Decision: compile failures are structured `Error` responses carrying the
-component path and the CUE error text; the subprocess survives them.
+component path and the CUE error text, which the parent attributes to the
+component key; the subprocess survives them.
 Protocol failures are fatal: the subprocess exits nonzero and the parent
 surfaces its buffered stderr.**
 
@@ -263,7 +323,10 @@ component must not tear down a pooled subprocess that other components'
 requests are queued behind.  The compiler catches the evaluation error,
 responds with `Error{leaf, message}` (preserving CUE's formatted positions,
 as `BuildPlan.Load` does today by returning `v.Err()` unwrapped), and reads
-the next request; the parent attributes the failure via `leaf` and applies
+the next request.  Two instances can share a `leaf`
+([D3](schema.md#d3-task-naming-and-namespacing)), so the parent attributes
+the failure to the component key of the request it sent, since each
+subprocess has one request in flight, and applies
 [R8](#r8-failure-semantics).  Framing corruption, an unparseable message,
 or an unsupported request are protocol errors: the subprocess writes detail
 to stderr and exits nonzero, and the parent reports the buffered stderr
@@ -295,26 +358,37 @@ The parent loads the platform exactly as today:
 `internal/platform/platform.go` `Load` (lines 129–157) reads the type meta,
 switches on `APIVersion`, builds the CUE instance, and decodes the `holos`
 field value; v1beta1 adds one case to the dispatch.  Component selection
-(`Select` with label selectors) is unchanged.  The parent then spawns N
-compiler subprocesses, where N is `--concurrency` — `cueMutex` serializes
-evaluation within any one process, so N subprocesses is the only way to
-get N-way compile parallelism — and feeds one `CompileRequest` per
-selected component through the producer/consumer topology carried over
-from `Compile()` in `compile.go`.
+(`Select` with label selectors) is unchanged.  The parent then compiles
+every selected component in N goroutines, where N is `--concurrency`, each
+with its own `cue.Context` ([R9](#r9-parallel-compile)).  If the spike of
+R9 fails, the parent instead spawns N compiler subprocesses and feeds one
+`CompileRequest` per selected v1beta1 component through the
+producer/consumer topology carried over from `Compile()` in `compile.go`;
+v1alpha5 and v1alpha6 components go to the existing JSON compiler
+subprocesses, unchanged.
 
 ### Step 2: collect TaskSets and merge into one DAG
 
-Each `CompileResponse` yields one component's TaskSet.  The parent
+Each compile yields one component's TaskSet.  The parent
 validates it (the same schema validation Phase 1 applies), derives
 intra-component edges per [D1](schema.md#d1-edge-derivation), and
-namespaces every task into its canonical ID `<component-path>:<task-name>`
-per [D3](schema.md#d3-task-naming-and-namespacing); the merge is then a
+namespaces every task into its canonical ID `<component>:<task-name>`
+per [D3](schema.md#d3-task-naming-and-namespacing), where `<component>` is
+the instance's key in `spec.components`, not its path, which a platform can
+list more than once; the merge is then a
 struct union keyed by canonical ID with no positional conflict.
 Artifact-store paths are namespaced exactly as task names are: the merge
 rewrites every task's `inputs` and `output` store paths to canonical store
-keys `<component-path>:<store-path>`, so `vault.gen.yaml` in two
-components names two distinct store entries and derived data-flow edges
-never cross a component boundary.  D1's write-once rule applies to the
+keys `<component>:<store-path>`, so `vault.gen.yaml` in two
+components names two distinct store entries, even when both are instances
+of one component path, and derived data-flow edges never cross a component
+boundary.  A key may hold colons (D3), so the store keys its entries by the
+pair of component key and store path, and writes `<component>:<store-path>`
+only in messages.  Task dedupe does not change this: tasks with the same
+identity share one run, not one node or one store key, and the shared
+output is copied into each component's store key
+([identity.md I5](identity.md#i5-computed-at-dispatch-shared-by-a-singleflight)).
+D1's write-once rule applies to the
 canonical store keys, extending Phase 1's per-TaskSet check platform-wide
 with no possibility of accidental cross-component collision.
 Cross-component edges arrive two ways: explicit `dependsOn` keys
@@ -346,21 +420,29 @@ convention of the
 [README](README.md#normative-the-transparency-principle)) needs no pull:
 its `Helm` task gets no vendor edge and reads the committed chart.
 
+The shared pull is the step before the hash.  It dedupes the download only;
+the `helm template` render, and every other deterministic task, is shared
+by task identity at dispatch, which hashes the pulled or committed chart
+directory ([identity.md](identity.md),
+[I3](identity.md#i3-the-chart-digest) and
+[I5](identity.md#i5-computed-at-dispatch-shared-by-a-singleflight)).
+
 ### R6: Shared vendor task identity
 
 **Decision: synthetic vendor tasks live under the reserved virtual
-component path `holos.internal`; the task name is `pull-` + the sanitized
+component key `holos.internal`; the task name is `pull-` + the sanitized
 chart name + `-` + the first 12 hex digits of the SHA-256 of the dedup
 key.**
 
-Canonical IDs parse as `<component-path>:<task-name>` (D3), so synthetic
-nodes need a component path no real component can claim: holos validates
-at platform load that no component path equals or nests under
-`holos.internal`, so IDs like `holos.internal:pull-valkey-3f9ac81b2e44`
-cannot collide.  The task name must satisfy D3's RFC 1123 label
-constraint, so the chart name is sanitized (characters outside `[a-z0-9-]`
-map to `-`, uppercase folds) and the digest — computed over the key triple
-joined with `\n` — disambiguates distinct keys that sanitize alike.  A
+Canonical IDs parse as `<component>:<task-name>` (D3), so synthetic
+nodes need a component key no real component can claim: holos validates
+at platform load that no component key equals `holos.internal`, and that
+no component path equals or nests under it, so IDs like
+`holos.internal:pull-valkey-3f9ac81b2e44` cannot collide.  The task name
+must satisfy D3's RFC 1123 label constraint, so the chart name is
+sanitized (characters outside `[a-z0-9-]` map to `-`, uppercase folds)
+and the digest — computed over the key triple joined with `\n` —
+disambiguates distinct keys that sanitize alike.  A
 truncated digest cannot guarantee uniqueness, so the parent — which holds
 the complete set of dedup keys when it synthesizes the nodes — MUST verify
 the key-to-ID mapping is injective and fail the render naming both key
@@ -375,6 +457,13 @@ mkdir-based `onceWithLock` mechanism quoted
 level, so concurrent `holos render` processes never collide on a cache
 path.
 
+The vendor task's ID names a graph node; it is not a task identity.  The
+dedup key above selects which pulls to merge before any chart is on disk.
+The identity of a `Helm` task is computed later, from the chart content
+the pull produced, and leaves out `chart.version` and `chart.repository`,
+the credentials included
+([identity.md I3](identity.md#i3-the-chart-digest)).
+
 ### Step 4: topological sort and bounded execution
 
 The parent executes the merged DAG with Kahn's algorithm over a
@@ -388,6 +477,11 @@ from one component's artifacts to the whole platform):
    its successors' in-degrees, inserting any that reach zero.
 3. The render completes when all tasks have run; cycles are reported at
    graph-build time (D1), before any task runs.
+
+When a worker pops a task, it computes the task's identity and joins a run
+with the same identity if there is one
+([identity.md I5](identity.md#i5-computed-at-dispatch-shared-by-a-singleflight)).
+The graph and the order of R7 are the same either way.
 
 ### R7: Deterministic ordering
 
@@ -441,7 +535,11 @@ so the last complete render is never destroyed: a render that finds
 `<dest>` missing with `<dest>.holos-old` present MUST restore the old tree
 by renaming it back before executing; leftover `.holos-new` paths are
 always deleted, and a `.holos-old` path is deleted only while `<dest>`
-exists.  Continue-on-error scheduling of independent subgraphs is
+exists.  Pruning and the manifest come last: only after every task
+succeeds does holos prune, then write `holos.manifest.json`, then its
+sidecar, so a failed render leaves the previous manifest
+([manifest.md F8](manifest.md#f8-the-order-of-writes)).
+Continue-on-error scheduling of independent subgraphs is
 deliberately out of scope: a partially rendered deploy tree that *looks*
 complete is a deployment hazard, and CI use cases wanting maximal error
 reporting can re-render per component.  Any future `--keep-going` arrives
@@ -460,14 +558,18 @@ fold over TaskSet metadata — the Go tooling still knows nothing of profiles
 and roles structurally, honoring the
 [layer-model normative rule](README.md#normative-the-go-tooling-knows-only-platform--component).
 The listing is the input to the Phase 4 rendered-resource round-trip
-verification of [resources.md](resources.md), and — because every task is a
-hermetic function of its declared inputs — the natural seam for future
-content-addressed caching, a deferred design this chapter does not
-foreclose.
+verification of [resources.md](resources.md).  The files written are listed
+in `holos.manifest.json` ([manifest.md](manifest.md)), with the identity of
+the task that produced each.  Tasks with the same identity already share
+one run within a render ([identity.md](identity.md)); a cache across
+renders keyed by the same identity is a deferred design, and
+[identity.md I7](identity.md#i7-one-render-only) records what it would also
+have to hash.
 
 ## Worked example: three components, two sharing a chart
 
-Three components, each with the two-task pipeline of the
+Three components, each keyed by its path (D3) and each with the two-task
+pipeline of the
 [schema.md worked example](schema.md#worked-example-two-tasksets-unify-into-one-struct)
 (`helm` → `deploy`):
 
@@ -501,7 +603,12 @@ graph TD
 
 The valkey chart is pulled once, not twice — the two `helm` tasks share the
 `pull-valkey` node — and each `deploy` sink follows its `helm` task through
-a derived data-flow edge (D1).
+a derived data-flow edge (D1).  When the two valkey `helm` tasks have the
+same values, they have the same identity, and `helm template` runs once
+too: the second task waits for the first and copies its output
+([identity.md](identity.md#worked-example-two-components-share-one-render)).
+The table below shows the schedule with distinct values, where each task
+runs.
 
 Executing at concurrency 2, with unit task durations for illustration.  The
 initial ready set is the two vendor nodes (in-degree zero); every choice
