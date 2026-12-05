@@ -1,0 +1,122 @@
+# holos render component honors an absolute --write-to for a v1beta1
+# component, as the v1beta1 platform engine does: the Artifact sink writes
+# there, not under the platform root.  A v1alpha6 component keeps its old
+# behavior, which joins an absolute --write-to onto the platform root.
+
+mkdir $WORK/root
+cd $WORK/root
+exec holos init platform v1beta1 --force
+mkdir components/alpha components/beta
+cp $WORK/fixtures/alpha.cue components/alpha/buildplan.cue
+cp $WORK/fixtures/alpha/typemeta.cue components/alpha/typemeta.cue
+cp $WORK/fixtures/alpha/typemeta.yaml components/alpha/typemeta.yaml
+cp $WORK/fixtures/beta.cue components/beta/taskset.cue
+cp $WORK/fixtures/beta/typemeta.cue components/beta/typemeta.cue
+cp $WORK/fixtures/beta/typemeta.yaml components/beta/typemeta.yaml
+
+# v1beta1: an absolute --write-to is honored as given.
+exec holos render component components/beta --write-to $WORK/out
+cmp $WORK/out/components/beta/beta.gen.yaml $WORK/want/beta.gen.yaml
+! exists deploy
+! exists $WORK/root$WORK
+
+# v1beta1: a relative --write-to stays relative to the platform root.
+exec holos render component components/beta --write-to rel
+cmp rel/components/beta/beta.gen.yaml $WORK/want/beta.gen.yaml
+
+# v1alpha6: an absolute --write-to is joined onto the platform root, as
+# before v1beta1.  This documents the old behavior; it is not changed.
+exec holos render component components/alpha --write-to $WORK/out6
+cmp $WORK/root$WORK/out6/components/alpha/alpha.gen.yaml $WORK/want/alpha.gen.yaml
+! exists $WORK/out6
+
+-- fixtures/alpha.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "alpha"
+	spec: artifacts: [{
+		artifact: "components/alpha/alpha.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: alpha: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "alpha"
+				data: version: "v1alpha6"
+			}
+		}]
+	}]
+}
+-- fixtures/alpha/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/alpha/typemeta.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/beta.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "beta"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "beta.gen.yaml"
+			"resources": ConfigMap: beta: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "beta"
+				data: version: "v1beta1"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["beta.gen.yaml"]
+			artifact: path: "components/beta/beta.gen.yaml"
+		}
+	}
+}
+-- fixtures/beta/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/beta/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- want/alpha.gen.yaml --
+apiVersion: v1
+data:
+    version: v1alpha6
+kind: ConfigMap
+metadata:
+    name: alpha
+-- want/beta.gen.yaml --
+apiVersion: v1
+data:
+    version: v1beta1
+kind: ConfigMap
+metadata:
+    name: beta

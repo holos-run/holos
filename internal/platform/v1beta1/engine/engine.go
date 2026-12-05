@@ -49,7 +49,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -101,7 +100,7 @@ type Config struct {
 // by component key, as one platform-wide DAG.
 func Render(ctx context.Context, cfg Config, components []holos.Component) error {
 	start := time.Now()
-	writeTo, err := relWriteTo(cfg.Root, cfg.WriteTo)
+	writeTo, err := v1beta1.RelWriteTo(cfg.Root, cfg.WriteTo)
 	if err != nil {
 		return err
 	}
@@ -163,27 +162,6 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	msg += fmt.Sprintf(", in %s", duration)
 	logger.FromContext(ctx).InfoContext(ctx, msg, "tasks", tasks, "ran", ran, "reused", reused, "pruned", e.pruned, "kept", e.keptStale, "duration", duration)
 	return nil
-}
-
-// relWriteTo returns writeTo relative to root, so that the AbsWriteTo of the
-// build options, which joins the write-to directory onto the root, resolves an
-// absolute writeTo to itself.  The engine resolves write-to once here, so the
-// v1beta1 sinks, the opaque nodes' v1alpha5 and v1alpha6 BuildPlans and the
-// legacy store hook all see the same directory; the holos, v1alpha5 and
-// v1alpha6 packages are unchanged.  A relative writeTo is returned as given.
-func relWriteTo(root, writeTo string) (string, error) {
-	if !filepath.IsAbs(writeTo) {
-		return writeTo, nil
-	}
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		return "", errors.Format("could not resolve platform root %s: %w", root, err)
-	}
-	rel, err := filepath.Rel(absRoot, filepath.Clean(writeTo))
-	if err != nil {
-		return "", errors.Format("could not resolve write-to %s: %w", writeTo, err)
-	}
-	return rel, nil
 }
 
 // engine holds the state of one render.

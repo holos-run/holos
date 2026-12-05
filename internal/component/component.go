@@ -214,6 +214,12 @@ func (c *Component) renderBeta1(ctx context.Context, tm holos.TypeMeta, writeTo 
 	if tm.Kind != wantKind {
 		return errors.Format("unsupported kind: %s, want %s", tm.Kind, wantKind)
 	}
+	// Honor an absolute write-to as the platform engine does.  The v1alpha5
+	// and v1alpha6 renders below keep joining it onto the platform root.
+	writeTo, err := v1beta1.RelWriteTo(c.Root, writeTo)
+	if err != nil {
+		return errors.Wrap(err)
+	}
 	// temp directory is an important part of the build context.
 	tempDir, err := os.MkdirTemp("", "holos.render")
 	if err != nil {
