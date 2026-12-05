@@ -174,6 +174,21 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 		return bp, errors.Wrap(err)
 	}
 
+	// Check the exported apiVersion and kind against typemeta.yaml, which
+	// picked the loader.  A v1beta1 TaskSet must match it exactly.  The
+	// v1alpha5 and v1alpha6 loaders only refuse a v1beta1 TaskSet, which they
+	// would decode into an empty BuildPlan.
+	switch tm.APIVersion {
+	case "v1beta1":
+		if err := v1beta1.CheckTypeMeta(v, tm, c.Root, c.Path); err != nil {
+			return bp, err
+		}
+	default:
+		if err := v1beta1.RejectTaskSet(v, tm, c.Root, c.Path); err != nil {
+			return bp, err
+		}
+	}
+
 	// Load the BuildPlan from the cue value.
 	if err := bp.Load(v); err != nil {
 		return bp, errors.Wrap(err)
