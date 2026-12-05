@@ -1,0 +1,238 @@
+# A v1beta1 platform of v1beta1 components renders in one process as one
+# platform-wide DAG: canonical task IDs, a dependsOn edge across components,
+# a Command task, a file and a directory Artifact sink written atomically, and
+# the recovery rule of rendering.md R8.
+
+mkdir $WORK/beta
+cd $WORK/beta
+exec holos init platform v1beta1 --force
+mkdir components/app components/db
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+cp $WORK/fixtures/typemeta.cue components/app/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/app/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/db/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/db/typemeta.yaml
+cp $WORK/fixtures/app.cue components/app/taskset.cue
+cp $WORK/fixtures/db.cue components/db/taskset.cue
+
+# A crash between the two renames of a directory sink left the old tree at
+# .holos-old and no destination.  A crash while writing a file left a
+# .holos-new file.  The render restores and then replaces the old tree, and
+# deletes the leftover.
+mkdir deploy/components/app/manifests.holos-old
+cp $WORK/fixtures/stale.yaml deploy/components/app/manifests.holos-old/stale.yaml
+mkdir deploy/components/db
+cp $WORK/fixtures/stale.yaml deploy/components/db/db.gen.yaml.holos-new
+
+exec holos render platform --concurrency 2
+stderr -count=1 '^rendered app'
+stderr -count=1 '^rendered db'
+stderr -count=1 '^rendered platform'
+cmp deploy/components/db/db.gen.yaml $WORK/want/db.gen.yaml
+cmp deploy/components/app/app.gen.yaml $WORK/want/app.gen.yaml
+cmp deploy/components/app/manifests/a.yaml $WORK/want/a.yaml
+cmp deploy/components/app/manifests/b.yaml $WORK/want/b.yaml
+! exists deploy/components/app/manifests/stale.yaml
+! exists deploy/components/app/manifests.holos-old
+! exists deploy/components/app/manifests.holos-new
+! exists deploy/components/db/db.gen.yaml.holos-new
+
+# A second render replaces the directory sink and leaves no sidecar paths.
+exec holos render platform
+cmp deploy/components/app/manifests/a.yaml $WORK/want/a.yaml
+! exists deploy/components/app/manifests.holos-old
+! exists deploy/components/app/manifests.holos-new
+
+# The selector renders db alone.  app depends on db, so app alone fails
+# naming the canonical ID it cannot find.
+exec holos render platform --selector name=db
+stderr -count=1 '^rendered db'
+! stderr 'rendered app'
+! exec holos render platform --selector name=app
+stderr 'task app:deploy: dependsOn target db:deploy: no such task in the platform'
+
+# A disabled component renders nothing and is not reported rendered.
+mkdir components/off
+cp $WORK/fixtures/typemeta.cue components/off/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/off/typemeta.yaml
+cp $WORK/fixtures/off.cue components/off/taskset.cue
+cp $WORK/fixtures/platform/off.cue platform/off.cue
+exec holos render platform --selector name=off
+stderr 'could not build off: disabled'
+! stderr 'rendered off'
+stderr -count=1 '^rendered platform'
+! exists deploy/components/off
+
+# holos render component renders one v1beta1 component on its own, and
+# rejects the canonical ID it cannot resolve without the platform.
+exec holos render component components/db
+cmp deploy/components/db/db.gen.yaml $WORK/want/db.gen.yaml
+! exec holos render component components/app
+stderr 'canonical task ids are not supported by intra-component execution'
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	app: {
+		name: "app"
+		path: "components/app"
+		labels: name: "app"
+	}
+	db: {
+		name: "db"
+		path: "components/db"
+		labels: name: "db"
+	}
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/db.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "db"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "db.gen.yaml"
+			"resources": ConfigMap: db: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "db"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["db.gen.yaml"]
+			artifact: path: "components/db/db.gen.yaml"
+		}
+	}
+}
+-- fixtures/app.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "app"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "app.gen.yaml"
+			"resources": ConfigMap: app: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "app"
+			}
+		}
+		copy: {
+			kind: "Command"
+			inputs: ["app.gen.yaml"]
+			output: "copy.gen.yaml"
+			command: {
+				args: ["cat"]
+				stdin:          "app.gen.yaml"
+				isStdoutOutput: true
+			}
+		}
+		a: {
+			kind:   "Resources"
+			output: "manifests/a.yaml"
+			"resources": ConfigMap: a: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "a"
+			}
+		}
+		b: {
+			kind:   "Resources"
+			output: "manifests/b.yaml"
+			"resources": ConfigMap: b: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "b"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["copy.gen.yaml"]
+			artifact: path: "components/app/app.gen.yaml"
+			// Order the sink after another component's task, by canonical ID.
+			dependsOn: "db:deploy": {}
+		}
+		"deploy-manifests": {
+			kind: "Artifact"
+			inputs: ["manifests"]
+			artifact: path: "components/app/manifests"
+		}
+	}
+}
+-- fixtures/platform/off.cue --
+package holos
+
+platform: components: off: {
+	name: "off"
+	path: "components/off"
+	labels: name: "off"
+}
+-- fixtures/off.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "off"
+	spec: disabled: true
+	spec: tasks: resources: {
+		kind:   "Resources"
+		output: "off.gen.yaml"
+		"resources": ConfigMap: off: {
+			apiVersion: "v1"
+			kind:       "ConfigMap"
+			metadata: name: "off"
+		}
+	}
+	spec: tasks: deploy: {
+		kind: "Artifact"
+		inputs: ["off.gen.yaml"]
+		artifact: path: "components/off/off.gen.yaml"
+	}
+}
+-- fixtures/stale.yaml --
+stale: true
+-- want/db.gen.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: db
+-- want/app.gen.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: app
+-- want/a.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: a
+-- want/b.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: b

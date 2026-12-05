@@ -1,0 +1,124 @@
+# A v1beta1 platform whose CUE is bottom fails with CUE's error and its file
+# and line positions.  It never exits 0 with nothing rendered.
+
+mkdir $WORK/bottom
+cd $WORK/bottom
+exec holos init platform v1beta1 --force
+
+# An empty, complete platform renders nothing and succeeds.
+exec holos render platform
+stderr -count=1 '^rendered platform'
+
+# A conflict in a hidden field makes the guard over it select no component.
+cp $WORK/fixtures/hidden.cue platform/hidden.cue
+! exec holos render platform
+stderr '_components.app.name: conflicting values "other" and "app"'
+stderr 'platform/hidden.cue:4:'
+! stderr 'rendered platform'
+rm platform/hidden.cue
+
+# A conflict in the platform's own fields.
+cp $WORK/fixtures/conflict.cue platform/conflict.cue
+! exec holos render platform
+stderr 'conflicting values'
+stderr 'platform/conflict.cue:'
+! stderr 'rendered platform'
+rm platform/conflict.cue
+
+# A comprehension over an incomplete value.
+cp $WORK/fixtures/incomplete.cue platform/incomplete.cue
+! exec holos render platform
+stderr 'platform/incomplete.cue:'
+! stderr 'rendered platform'
+rm platform/incomplete.cue
+
+# A component that is bottom fails naming its component key and positions.
+mkdir components/app
+cp $WORK/fixtures/app/components.cue platform/components.cue
+cp $WORK/fixtures/typemeta.cue components/app/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/app/typemeta.yaml
+cp $WORK/fixtures/app/taskset.cue components/app/taskset.cue
+! exec holos render platform
+stderr 'could not compile component app'
+stderr 'conflicting values'
+stderr 'components/app/taskset.cue:'
+! stderr 'rendered'
+
+# With two bottom components the error names the smallest component key,
+# whichever compile fails first.
+mkdir components/zed
+cp $WORK/fixtures/zed/components.cue platform/zed.cue
+cp $WORK/fixtures/typemeta.cue components/zed/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/zed/typemeta.yaml
+cp $WORK/fixtures/zed/taskset.cue components/zed/taskset.cue
+! exec holos render platform --concurrency 2
+stderr 'could not compile component app'
+! stderr 'component zed'
+! exec holos render platform --concurrency 1
+stderr 'could not compile component app'
+! stderr 'component zed'
+
+-- fixtures/hidden.cue --
+package holos
+
+_components: app: {name: "app", path: "components/app"}
+_components: app: name: "other"
+
+platform: components: {
+	if _components.app != _|_ {
+		app: _components.app
+	}
+}
+-- fixtures/conflict.cue --
+package holos
+
+platform: components: app: {name: "app", path: "components/app"}
+platform: components: app: path: "components/other"
+-- fixtures/incomplete.cue --
+package holos
+
+_names: [...string]
+_name: string
+platform: components: {
+	for name in _names + [_name] {
+		(name): {name: name, path: "components/" + name}
+	}
+}
+-- fixtures/app/components.cue --
+package holos
+
+platform: components: app: {name: "app", path: "components/app"}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/app/taskset.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "app"
+	metadata: name: "not-app"
+	spec: tasks: {}
+}
+-- fixtures/zed/components.cue --
+package holos
+
+platform: components: zed: {name: "zed", path: "components/zed"}
+-- fixtures/zed/taskset.cue --
+package holos
+
+holos: kind: "TaskSet"
+holos: kind: "BuildPlan"

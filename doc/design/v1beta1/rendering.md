@@ -404,7 +404,8 @@ both canonical IDs.
 After the merge, the parent scans every `Helm` task and computes its dedup
 key: the triple **`(repository.url, chart.name, chart.version)`**.  For
 each distinct key it synthesizes ONE vendor task node that pulls the chart
-into a platform-level cache, and adds an edge from that node to every
+into a shared chart cache, copies it into the `vendor/{version}` directory
+of each component that reads it, and adds an edge from that node to every
 `Helm` task carrying the key.  Where v1alpha6 pulls into a per-component
 directory guarded by a per-path filesystem lock (`vendor/{version}` +
 `onceWithLock`, quoted [above](#the-per-component-chart-cache)), v1beta1
@@ -448,9 +449,13 @@ the complete set of dedup keys when it synthesizes the nodes — MUST verify
 the key-to-ID mapping is injective and fail the render naming both key
 triples on a collision — astronomically unlikely, but a silent collision
 would merge two unrelated chart pulls, so it is checked, not assumed.  The
-full (untruncated) digest keys the platform-level cache directory, so
-repeated renders reuse pulled charts just as the per-component
-`vendor/{version}` cache does today.  The graph node serializes pulls
+full (untruncated) digest keys the cache directory, which lives under the
+user cache directory, outside the platform repository, so repeated renders
+reuse pulled charts and a render leaves no untracked cache files in the
+platform.  After the pull, the vendor task copies the chart into each
+consuming component's `vendor/{version}/{chart}` directory that lacks it,
+the layout `holos render component` writes, and the `Helm` task reads it
+there, so a render still vendors new charts for a site to commit.  The graph node serializes pulls
 within one render only; shared-cache writes stay guarded by the
 mkdir-based `onceWithLock` mechanism quoted
 [above](#the-per-component-chart-cache), retained at the cache-directory
@@ -629,6 +634,53 @@ still-waiting `components/valkey-sessions:helm`, which sorts last and waits
 again.  The schedule finishes in 5 steps where a duration-aware scheduler
 could finish in 4 (run `valkey-sessions:helm` at step 2) — R7's trade,
 determinism over heuristic optimality, made visible.
+
+## Implementation notes
+
+The engine is `internal/platform/v1beta1/engine`, on the scheduler of
+`internal/dag`.  It follows steps 1–5 with these choices, which the design
+left open or which the implementation forced:
+
+- **Store keys.**  Each component keeps its own artifact store, so a store
+  key is the pair of component key and store path without rewriting the
+  paths a task declares.  Data-flow edges are derived within each
+  component, as step 2 requires.
+- **Opaque nodes.**  The node of a v1alpha5 or v1alpha6 component has the
+  component key as its graph ID, and messages name it "render component
+  `<key>`", since it has no task ID (rendering-migration.md).  A key may hold
+  a colon, so the engine rejects an opaque node ID equal to another
+  component's canonical task ID, naming both components, and rejects a
+  `dependsOn` key that names an opaque node.
+- **Chart cache and vendoring.**  The cache of R6 is outside the platform
+  repository, at `holos/charts/<sha256 of the dedup key>/` under the user
+  cache directory (`os.UserCacheDir`, which honors `XDG_CACHE_HOME`), so a
+  render leaves no untracked cache files in the platform.  Every Helm task
+  reads its chart from its component's `vendor/<version>/<chart>`, the
+  layout `holos render component` writes.  A chart already there is
+  committed: no pull and no vendor edge.  Otherwise the shared vendor task
+  pulls the chart into the cache once, then copies it into the vendor
+  directory of each component that reads it, so `holos render platform`
+  still vendors a new chart for the site to commit.
+- **Sinks.**  A file sink, like a directory sink, is materialized at
+  `<dest>.holos-new`, so the recovery rule of R8 also removes a file left by
+  a crash.
+- **Bottom.**  The v1beta1 platform loader validates the whole platform
+  instance before it decodes `holos`, fields that `holos` does not export
+  included, and requires `holos` to exist with kind `Platform` and
+  apiVersion `v1beta1`.  A field outside `holos` that is bottom and that a
+  guard or comprehension reads would otherwise select no component and exit
+  0.  An empty platform, or a selector that matches nothing, still renders
+  nothing and succeeds.
+- **Compile errors.**  A compile failure skips the components after it in
+  key order that have not started, never one before it, so the error
+  reported is the one of the smallest failing component key.
+- **Memory.**  The engine holds every component's TaskSet or BuildPlan and
+  its artifact store until the render ends, where a `holos render component`
+  subprocess gave its memory back when it exited.  Peak memory grows with
+  the size of the platform, not only with `--concurrency`.
+- **Output.**  Each component's command stderr goes to the parent's stderr
+  one whole line at a time, prefixed with its component key.  A disabled
+  component is not reported rendered.
 
 ## Migration
 

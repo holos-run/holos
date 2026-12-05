@@ -46,9 +46,8 @@ type ComponentKeyer interface {
 var _ ComponentKeyer = &Component{}
 
 // ComponentKey returns the key of the component in the platform
-// spec.components struct.  holos render platform passes it to holos render
-// component with the hidden --component-key flag, which offers it as the cue
-// tag variable holos_component_key, not as a tag, so a component that does not
+// spec.components struct.  The platform engine offers it as the cue tag
+// variable holos_component_key, not as a tag, so a component that does not
 // declare the holos_component_key tag still renders.
 func (c *Component) ComponentKey() string {
 	return c.Key

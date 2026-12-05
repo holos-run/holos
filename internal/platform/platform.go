@@ -160,7 +160,11 @@ func (p *Platform) Load(ctx context.Context) error {
 	case "v1alpha6":
 		p.Platform = &v1alpha6.Platform{}
 	case "v1beta1":
-		p.Platform = &v1beta1.Platform{}
+		// v1beta1 has its own loader, which fails on a bottom platform.
+		pl := &v1beta1.Platform{}
+		p.Platform = pl
+		p.apiVersion = tm.APIVersion
+		return errors.Wrap(pl.LoadDir(p.root, p.leaf, tags))
 	default:
 		path := filepath.Join(p.root, p.leaf, holos.TypeMetaFile)
 		return errors.Format("%s: unsupported apiVersion %q: supported versions are %s", path, tm.APIVersion, strings.Join(SupportedVersions, ", "))

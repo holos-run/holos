@@ -1,0 +1,97 @@
+# A cycle across components fails before any task runs, naming the full cycle
+# path by canonical IDs.
+
+mkdir $WORK/cycle
+cd $WORK/cycle
+exec holos init platform v1beta1 --force
+mkdir components/one components/two
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+cp $WORK/fixtures/typemeta.cue components/one/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/one/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/two/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/two/typemeta.yaml
+cp $WORK/fixtures/one.cue components/one/taskset.cue
+cp $WORK/fixtures/two.cue components/two/taskset.cue
+! exec holos render platform
+stderr 'cycle detected: one:deploy -> two:resources -> two:deploy -> one:deploy'
+! stderr 'rendered'
+! exists deploy
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	one: {
+		name: "one"
+		path: "components/one"
+	}
+	two: {
+		name: "two"
+		path: "components/two"
+	}
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/one.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "one"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "one.gen.yaml"
+			"resources": ConfigMap: one: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "one"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["one.gen.yaml"]
+			artifact: path: "components/one/one.gen.yaml"
+			dependsOn: "two:deploy": {}
+		}
+	}
+}
+-- fixtures/two.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "two"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "two.gen.yaml"
+			"resources": ConfigMap: two: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "two"
+			}
+			dependsOn: "one:deploy": {}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["two.gen.yaml"]
+			artifact: path: "components/two/two.gen.yaml"
+		}
+	}
+}

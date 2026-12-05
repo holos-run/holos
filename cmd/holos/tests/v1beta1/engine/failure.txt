@@ -1,0 +1,109 @@
+# A task failure fails the render fast, naming the failed task's canonical ID
+# (rendering.md R8).  The failed command's stderr is prefixed with its
+# component key.  No task after the failure runs, and sinks that ran stay.
+
+mkdir $WORK/fail
+cd $WORK/fail
+exec holos init platform v1beta1 --force
+mkdir components/bad components/good
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+cp $WORK/fixtures/typemeta.cue components/bad/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/bad/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/good/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/good/typemeta.yaml
+cp $WORK/fixtures/bad.cue components/bad/taskset.cue
+cp $WORK/fixtures/good.cue components/good/taskset.cue
+! exec holos render platform --concurrency 1
+stderr 'task bad:check failed'
+# The canonical ID appears once, in the scheduler's error.
+! stderr 'could not build bad:check'
+stderr '^bad: broken$'
+! stderr 'rendered bad'
+! stderr 'rendered platform'
+! exists deploy/components/bad/bad.gen.yaml
+# bad:check sorts before good:deploy, so at concurrency 1 good:deploy never
+# dispatches.
+! exists deploy/components/good/good.gen.yaml
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	bad: {
+		name: "bad"
+		path: "components/bad"
+	}
+	good: {
+		name: "good"
+		path: "components/good"
+	}
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/bad.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "bad"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "bad.gen.yaml"
+			"resources": ConfigMap: bad: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "bad"
+			}
+		}
+		check: {
+			kind: "Command"
+			inputs: ["bad.gen.yaml"]
+			command: args: ["sh", "-c", "echo broken >&2; exit 3"]
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["bad.gen.yaml"]
+			artifact: path: "components/bad/bad.gen.yaml"
+			dependsOn: check: {}
+		}
+	}
+}
+-- fixtures/good.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "good"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "good.gen.yaml"
+			"resources": ConfigMap: good: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "good"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["good.gen.yaml"]
+			artifact: path: "components/good/good.gen.yaml"
+		}
+	}
+}

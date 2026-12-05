@@ -51,6 +51,44 @@ func (p *Platform) Load(v cue.Value) error {
 	return nil
 }
 
+// LoadDir loads the platform at leaf, relative to the cue module at root, with
+// tags.  It is the v1beta1 loader of the platform switch, and shares no code
+// with the v1alpha6 loader.
+//
+// A platform that is bottom fails with CUE's error and its positions, never
+// with an empty platform (rendering.md step 1).  LoadDir validates the whole
+// instance before it decodes the holos field, so an error anywhere in it
+// fails the load, also in a field holos does not export: such a field, read
+// by a guard or a comprehension, can otherwise make the platform select no
+// component.  Validation reports errors, not incomplete values.  The holos
+// field must exist and hold a v1beta1 Platform; the v1alpha5 fallback to the
+// root value, which decodes as an empty platform, does not apply.
+func (p *Platform) LoadDir(root, leaf string, tags []string) error {
+	v, err := component.BuildValue(root, leaf, tags, nil)
+	if err != nil {
+		return errors.Wrap(err)
+	}
+	// Hidden(true) extends the check to hidden fields, which Validate skips
+	// by default.
+	if err := v.Validate(cue.Hidden(true)); err != nil {
+		return errors.Wrap(err)
+	}
+	holos := v.LookupPath(cue.ParsePath("holos"))
+	if !holos.Exists() {
+		return errors.Format("%s: no holos field: a v1beta1 platform must define holos as its Platform resource", leaf)
+	}
+	if err := p.Load(holos); err != nil {
+		return errors.Wrap(err)
+	}
+	if kind := p.Platform.Kind; kind != "Platform" {
+		return errors.Format("%s: holos field has kind %q, want Platform", leaf, kind)
+	}
+	if version := p.Platform.APIVersion; version != "v1beta1" {
+		return errors.Format("%s: holos field has apiVersion %q, want v1beta1", leaf, version)
+	}
+	return nil
+}
+
 // ValidateComponentKey checks a key of the platform spec.components struct
 // against the component key rules of doc/design/v1beta1/schema.md D3: a key is
 // non-empty valid UTF-8 without control characters, and is not the reserved

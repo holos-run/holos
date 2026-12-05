@@ -40,13 +40,6 @@ type Component struct {
 	Root string
 	// Path represents the component path relative to Root.
 	Path string
-	// PlatformAPIVersion represents the api version of the platform holding the
-	// component.  Empty when the component renders on its own.
-	PlatformAPIVersion string
-	// ComponentKey represents the key of the component in the spec.components
-	// struct of a v1beta1 platform.  Empty when the component renders on its
-	// own or in an older platform.
-	ComponentKey string
 }
 
 // TypeMeta returns the [holos.TypeMeta] of the resource the component produces.
@@ -84,7 +77,7 @@ func (c *Component) TypeMeta(platformAPIVersion string) (tm holos.TypeMeta, err 
 
 // Render renders the component BuildPlan.
 func (c *Component) Render(ctx context.Context, writeTo string, stderr io.Writer, concurrency int, tagMap holos.TagMap) error {
-	tm, err := c.TypeMeta(c.PlatformAPIVersion)
+	tm, err := c.TypeMeta("")
 	if err != nil {
 		return errors.Format("could not discriminate component type: %w", err)
 	}
@@ -208,7 +201,6 @@ func (c *Component) renderBeta1(ctx context.Context, tm holos.TypeMeta, writeTo 
 	opts := holos.NewBuildOpts(c.Root, c.Path, writeTo, tempDir)
 	opts.Stderr = stderr
 	opts.Concurrency = concurrency
-	opts.ComponentKey = c.ComponentKey
 
 	log := logger.FromContext(ctx)
 	log.DebugContext(ctx, fmt.Sprintf("rendering %s kind %s version %s", c.Path, tm.Kind, tm.APIVersion), "kind", tm.Kind, "apiVersion", tm.APIVersion, "path", c.Path)
