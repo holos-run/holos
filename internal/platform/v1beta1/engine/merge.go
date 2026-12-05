@@ -48,7 +48,7 @@ type merger struct {
 }
 
 // merge builds one platform-wide graph from every unit (step 2) and adds the
-// shared vendor nodes (step 3).  It fails before any task runs on a bad task
+// chart pull tasks (step 3).  It fails before any task runs on a bad task
 // graph, a colliding final artifact path, an unknown or cyclic dependency.
 func (e *engine) merge(ctx context.Context, units []*unit) (*dag.Graph, error) {
 	m := &merger{
@@ -114,11 +114,17 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 	run := func(name string) dag.RunFunc {
 		env := v1beta1.TaskEnv{ID: id(name), OnWrite: u.recordWrite}
 		t := &task{id: id(name), name: name, unit: u, task: ts.Spec.Tasks[name], exported: u.exported[name]}
-		if t.task.Kind == "Helm" {
-			env.ChartDir = m.chartDir(u, id(name), t.task.Helm)
-			t.chartDir = env.ChartDir
+		if t.task.Kind != "Helm" {
+			return u.node(m.dedupe(t, ts.Runner(name, env)))
 		}
-		return u.node(m.dedupe(t, ts.Runner(name, env)))
+		dest := m.chartDir(u, id(name), t.task.Helm)
+		return u.node(func(ctx context.Context) error {
+			// The pull tasks are known once every component merged, so
+			// the chart directory is resolved when the task runs.
+			env.ChartDir = m.vendor.chartDir(t.id, dest)
+			t.chartDir = env.ChartDir
+			return m.dedupe(t, ts.Runner(name, env))(ctx)
+		})
 	}
 	if err := g.Schedule(m.graph, id, run); err != nil {
 		return errors.Format("component %s: %w", u.key, err)
@@ -186,12 +192,13 @@ func (m *merger) claim(id, key string, opaque bool) error {
 
 // chartDir resolves the chart directory of a Helm task, always the
 // component's vendor/<version>/<chart>.  A chart committed there needs no
-// pull and gets no vendor edge.  Any other chart is pulled by the shared
-// vendor node of its dedup key, which copies it there (rendering.md step 3).
+// pull and gets no pull task.  Any other chart is pulled by the pull task
+// h.Pull selects, shared or the Helm task's own, which copies it there
+// (rendering.md step 3, identity.md I10).
 func (m *merger) chartDir(u *unit, id string, h core.Helm) string {
 	dir := v1beta1.ComponentChartDir(u.opts, h)
 	if !exists(dir) {
-		m.vendor.add(id, h.Chart, dir)
+		m.vendor.add(id, h.Chart, h.Pull, dir)
 	}
 	return dir
 }

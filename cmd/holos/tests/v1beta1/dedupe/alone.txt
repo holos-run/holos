@@ -1,6 +1,9 @@
-# A Kustomize task shares a run only when its Kustomization passes the
-# allowlist of identity.md I6.  A failed shared run fails every task that
-# waits on it, and the render names the task that ran (rendering.md R8).
+# A Kustomize task with dedupe true shares a run only when its Kustomization
+# passes the allowlist of identity.md I6.  One that does not pass fails the
+# render unless it sets identity, which makes it share under that string.  A
+# Kustomize task with dedupe false, the default, runs alone.  A failed shared
+# run fails every task that waits on it, and the render names the task that
+# ran (rendering.md R8).
 
 mkdir $WORK/alone
 cd $WORK/alone
@@ -17,15 +20,35 @@ cp $WORK/fixtures/typemeta.yaml components/two/typemeta.yaml
 
 # Each component has resources, three Kustomize tasks and a sink of each:
 # 14 tasks.  two:resources reuses one:resources.  files: a resource named by
-# a key of files shares.  meta: buildMetadata is not in the allowlist.
-# undeclared: a resource path is not clean.
+# a key of files shares.  meta and undeclared leave dedupe false.
 exec holos render platform --concurrency 1 --log-level debug
 stderr -count=1 '^rendered platform: 14 tasks, 12 ran, 2 reused a run, in '
 stderr -count=1 'task two:files reused the run of task one:files'
-stderr 'task two:meta runs alone: kustomization field buildMetadata is not in the allowlist'
-stderr 'task two:undeclared runs alone: kustomization resources path "./resources.yaml" is not a clean relative path'
+stderr 'task two:meta runs alone: dedupe is false'
+stderr 'task two:undeclared runs alone: dedupe is false'
 ! stderr 'task two:meta reused'
 ! stderr 'task two:undeclared reused'
+
+# With dedupe true and no identity, a Kustomization that fails the allowlist
+# fails the render, naming the task.  meta: buildMetadata is not in the
+# allowlist.  undeclared: a resource path is not clean.
+cp $WORK/fixtures/dedupe.cue components/dedupe.cue
+! exec holos render platform --concurrency 1
+stderr 'task one:meta failed: dedupe is true, but kind Kustomize is not hermetic: kustomization field buildMetadata is not in the allowlist: set identity to share its run, or set dedupe to false'
+! stderr 'rendered platform'
+cp $WORK/fixtures/meta.cue components/meta.cue
+! exec holos render platform --concurrency 1
+stderr 'task one:undeclared failed: dedupe is true, but kind Kustomize is not hermetic: kustomization resources path "./resources.yaml" is not a clean relative path: set identity'
+
+# With an identity each shares a run under that string.
+cp $WORK/fixtures/undeclared.cue components/undeclared.cue
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 14 tasks, 10 ran, 4 reused a run, in '
+stderr -count=1 'task two:meta reused the run of task one:meta'
+stderr -count=1 'task two:undeclared reused the run of task one:undeclared'
+exec cat deploy/holos.manifest.json
+stdout -count=2 '"identity": "meta"'
+rm components/dedupe.cue components/meta.cue components/undeclared.cue
 
 # A shared run that fails fails the tasks that wait on it, and the render
 # names the task that ran.
@@ -74,6 +97,7 @@ import "github.com/holos-run/holos/api/core/v1beta1:core"
 			resources: {
 				kind:   "Resources"
 				output: "resources.yaml"
+				dedupe: true
 				"resources": ConfigMap: example: {
 					apiVersion: "v1"
 					kind:       "ConfigMap"
@@ -84,6 +108,7 @@ import "github.com/holos-run/holos/api/core/v1beta1:core"
 				kind: "Kustomize"
 				inputs: ["resources.yaml"]
 				output: "files.yaml"
+				dedupe: true
 				kustomize: {
 					kustomization: _kustomization & {
 						resources: ["resources.yaml", "extra/extra.yaml"]
@@ -139,6 +164,7 @@ package holos
 	kind: "Kustomize"
 	inputs: ["resources.yaml"]
 	output: "fail.yaml"
+	dedupe: true
 	kustomize: kustomization: {
 		apiVersion: "kustomize.config.k8s.io/v1beta1"
 		kind:       "Kustomization"
@@ -146,6 +172,21 @@ package holos
 		patches: [{path: "resources.yaml/missing.yaml"}]
 	}
 }
+-- fixtures/dedupe.cue --
+package holos
+
+#Tasks: TaskSet: spec: tasks: {
+	meta: dedupe:       true
+	undeclared: dedupe: true
+}
+-- fixtures/meta.cue --
+package holos
+
+#Tasks: TaskSet: spec: tasks: meta: identity: "meta"
+-- fixtures/undeclared.cue --
+package holos
+
+#Tasks: TaskSet: spec: tasks: undeclared: identity: "undeclared"
 -- fixtures/typemeta.cue --
 @extern(embed)
 package holos

@@ -1,7 +1,7 @@
-# Helm tasks with the same identity share one run of helm template
-# (identity.md I5): two components that render the same committed chart with
-# the same values run it once, and the other copies the output.  One
-# different value, or allowDuplicates, runs apart.  repository.auth and
+# Helm tasks with dedupe true and the same identity share one run of helm
+# template (identity.md I5): two components that render the same committed
+# chart with the same values run it once, and the other copies the output.
+# One different value, or dedupe false, runs apart.  repository.auth and
 # chart.repository are not part of the identity.  A later task of one
 # component does not change the output another component shares.  The bytes
 # are the ones holos render component writes for each component on its own.
@@ -42,13 +42,14 @@ cp $WORK/fixtures/typemeta.yaml components/valkey-rand/typemeta.yaml
 # Nine tasks: helm and deploy in each component, and the kustomize transform
 # of sessions.  sessions:helm has the identity of cache:helm, which sorts
 # first, so it waits and copies the output.  big has one different value and
-# rand sets allowDuplicates, so both run.
+# rand sets dedupe false, so both run.
 exec holos render platform --concurrency 1 --log-level debug
 stderr -count=1 '^rendered platform: 9 tasks, 8 ran, 1 reused a run, in '
 stderr -count=1 'reused the run'
 stderr -count=1 'task sessions:helm reused the run of task cache:helm'
-stderr 'task rand:helm runs alone: allowDuplicates is true'
-stderr 'task cache:deploy runs alone: kind Artifact always runs alone'
+stderr 'task rand:helm runs alone: dedupe is false'
+stderr 'task cache:deploy runs alone: dedupe is false'
+stderr 'task sessions:kustomize runs alone: dedupe is false'
 stderr -count=1 '^rendered cache in '
 stderr -count=1 '^rendered sessions in '
 cmp deploy/components/cache/valkey.gen.yaml $WORK/want/256mb.yaml
@@ -80,6 +81,27 @@ exec holos render platform --log-level debug
 stderr -count=1 '^rendered platform: 9 tasks, 9 ran, 0 reused a run, in '
 ! stderr 'reused the run'
 
+# A user identity makes two tasks with different values share one run of
+# helm template (identity.md I9): cache takes the output of big, which sorts
+# first.  sessions keeps its computed identity, which no other task has now,
+# so it runs.  The manifest records the user identity.
+rm deploy
+cp $WORK/fixtures/identity.cue components/valkey-cache/identity.cue
+cp $WORK/fixtures/identity.cue components/valkey-big/identity.cue
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 9 tasks, 8 ran, 1 reused a run, in '
+stderr -count=1 'task cache:helm reused the run of task big:helm'
+cmp deploy/components/cache/valkey.gen.yaml $WORK/want/512mb.yaml
+cmp deploy/components/big/valkey.gen.yaml $WORK/want/512mb.yaml
+exec cat deploy/holos.manifest.json
+stdout -count=2 '"identity": "valkey"'
+
+# allowDuplicates is gone, with no alias.  The schema is closed, so a task
+# that still sets it fails CUE validation.
+cp $WORK/fixtures/allow-duplicates.cue components/valkey-rand/allow-duplicates.cue
+! exec holos render platform
+stderr 'allowDuplicates: field not allowed'
+
 -- fixtures/platform/components.cue --
 package holos
 
@@ -107,7 +129,7 @@ package holos
 import "github.com/holos-run/holos/api/core/v1beta1:core"
 
 // #Valkey renders the committed valkey chart and writes it to the deploy
-// directory of the component Name.
+// directory of the component Name.  The helm task dedupes.
 #Valkey: {
 	Name:      string
 	MaxMemory: string
@@ -119,6 +141,7 @@ import "github.com/holos-run/holos/api/core/v1beta1:core"
 			helm: {
 				kind:   "Helm"
 				output: "helm.gen.yaml"
+				dedupe: bool | *true
 				helm: {
 					chart: {
 						name:    "valkey"
@@ -173,8 +196,16 @@ holos: (#Valkey & {Name: "big", MaxMemory: "512mb"}).TaskSet
 package holos
 
 holos: (#Valkey & {Name: "rand", MaxMemory: "256mb"}).TaskSet & {
-	spec: tasks: helm: allowDuplicates: true
+	spec: tasks: helm: dedupe: false
 }
+-- fixtures/allow-duplicates.cue --
+package holos
+
+holos: spec: tasks: helm: allowDuplicates: true
+-- fixtures/identity.cue --
+package holos
+
+holos: spec: tasks: helm: identity: "valkey"
 -- fixtures/typemeta.cue --
 @extern(embed)
 package holos

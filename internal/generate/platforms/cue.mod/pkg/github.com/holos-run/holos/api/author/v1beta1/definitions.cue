@@ -115,13 +115,17 @@ _TaskName: {
 		name:    string | *Name
 		release: string | *name
 	}
-	Values:          _
-	ValueFiles?:     _
-	EnableHooks:     _
-	Namespace?:      _
-	APIVersions?:    _
-	KubeVersion?:    _
-	AllowDuplicates: _
+	Values:       _
+	ValueFiles?:  _
+	EnableHooks:  _
+	Namespace?:   _
+	APIVersions?: _
+	KubeVersion?: _
+	Dedupe:       _
+	Identity?:    _
+	// The pull dedupes by default, so the components that read one chart
+	// pull and unpack it once.
+	Pull: dedupe: bool | *true
 
 	TaskSet: spec: tasks: {
 		let HelmOutput = "helm.gen.yaml"
@@ -129,8 +133,11 @@ _TaskName: {
 		helm: {
 			kind:   "Helm"
 			output: HelmOutput
-			if AllowDuplicates {
-				allowDuplicates: true
+			if Dedupe {
+				dedupe: true
+			}
+			if Identity != _|_ {
+				identity: Identity
 			}
 			"helm": core.#Helm & {
 				chart:  Chart
@@ -148,6 +155,7 @@ _TaskName: {
 				if KubeVersion != _|_ {
 					kubeVersion: KubeVersion
 				}
+				pull: Pull
 			}
 		}
 		resources: {

@@ -59,8 +59,9 @@ type ManifestEntry struct {
 	// Task is the canonical ID of the task that produced the file's bytes.
 	// Empty for an opaque node (F4).
 	Task string `json:"task,omitempty" yaml:"task,omitempty"`
-	// Identity is the identity of that task (identity.md I1).  Empty for an
-	// opaque node and for a task that runs alone (F4).
+	// Identity is the identity of that task (identity.md I1), or its user
+	// identity string (I9).  Empty for an opaque node and for a task that
+	// runs alone (F4).
 	Identity string `json:"identity,omitempty" yaml:"identity,omitempty"`
 }
 
@@ -153,7 +154,9 @@ node carries the component only.**
   name different tasks.  A file no task produced, one the component loaded
   from its own directory, names the sink.  `identity` is that
   task's identity, so the entries of files that came from one shared run
-  show the same identity.  A task that runs alone
+  show the same identity.  For a task that shares under a user identity
+  ([identity.md I9](identity.md#i9-a-user-identity)) it is that string as
+  written.  A task that runs alone
   ([identity.md I6](identity.md#i6-tasks-that-run-alone)) has no identity,
   and its entries carry `task` only.
 - **Opaque node.**  A v1alpha5 or v1alpha6 component has no tasks and no

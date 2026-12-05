@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -37,12 +38,54 @@ var optionsField = map[string]string{
 	"Join":      "join",
 }
 
-// identity returns the identity of the task, computed from the actual input
-// bytes when the task is dispatched (identity.md I5).  A task that runs alone
-// (I6) returns an [*identity.AloneError] saying why.
-func (t *task) identity() (string, error) {
-	if t.task.AllowDuplicates {
-		return "", identity.Alone("allowDuplicates is true")
+// identity returns the identity of the task, the one its manifest entries
+// record, and the key it shares a run under (identity.md I5, I9).  A task
+// shares a run only when dedupe is true.  With a user identity the key is
+// that string, namespaced by kind, so tasks of two kinds never share.
+// Without one holos computes the identity from the actual input bytes when
+// the task is dispatched, and the identity is the key.  A task that runs
+// alone (I6) returns an [*identity.AloneError] saying why.  A task that sets
+// dedupe but holos cannot hash, because it is not hermetic, returns a
+// [*notHermeticError].
+func (t *task) identity() (ident, key string, err error) {
+	if !t.task.Dedupe {
+		return "", "", identity.Alone("dedupe is false")
+	}
+	if t.task.Kind == "Artifact" {
+		return "", "", identity.Alone("kind Artifact always runs alone")
+	}
+	if user := t.task.Identity; user != "" {
+		return user, userKey(t.task.Kind, user), nil
+	}
+	ident, err = t.computed()
+	return ident, ident, err
+}
+
+// userKey returns the key a task with a user identity shares a run under:
+// the kind and the string, which a computed identity, 64 hex digits, never
+// equals.
+func userKey(kind, user string) string {
+	return "user\x00" + kind + "\x00" + user
+}
+
+// notHermeticError reports a task that sets dedupe without a user identity,
+// while holos cannot compute its identity because the task may read more
+// than its inputs (identity.md I6).  It fails the task.
+// The scheduler names the task when it reports the error.
+type notHermeticError struct {
+	kind   string
+	reason string
+}
+
+func (e *notHermeticError) Error() string {
+	return fmt.Sprintf("dedupe is true, but kind %s is not hermetic: %s: set identity to share its run, or set dedupe to false", e.kind, e.reason)
+}
+
+// computed returns the identity holos computes from the kind, the options
+// and the input digests of the task (identity.md I1 to I4).
+func (t *task) computed() (string, error) {
+	if t.task.Kind == "Command" {
+		return "", &notHermeticError{kind: t.task.Kind, reason: "a command may read any file and the network"}
 	}
 	field, ok := optionsField[t.task.Kind]
 	if !ok {
@@ -65,6 +108,9 @@ func (t *task) identity() (string, error) {
 		inputs, err = t.fileInput()
 	case "Kustomize":
 		if err := t.hermetic(options); err != nil {
+			if alone, ok := errAlone(err); ok {
+				return "", &notHermeticError{kind: t.task.Kind, reason: alone.Reason}
+			}
 			return "", err
 		}
 		inputs, err = t.storeInputs()
@@ -79,7 +125,8 @@ func (t *task) identity() (string, error) {
 
 // helmOptions returns the helm options without chart.version and
 // chart.repository, which the chart digest replaces; repository.auth may
-// hold a literal password (identity.md I3, I4).
+// hold a literal password (identity.md I3, I4).  It leaves out pull, which
+// configures the pull task, not the render (I10).
 func helmOptions(options any) (any, error) {
 	helm, ok := options.(map[string]any)
 	if !ok {
@@ -92,6 +139,8 @@ func helmOptions(options any) (any, error) {
 		delete(chart, "repository")
 		helm["chart"] = chart
 	}
+	// The pull is a task of its own, which does not change the render.
+	delete(helm, "pull")
 	return helm, nil
 }
 

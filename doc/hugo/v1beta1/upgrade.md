@@ -13,8 +13,9 @@ A v1beta1 platform renders in one `holos` process, as one graph of tasks.  A
 v1alpha5 or v1alpha6 platform starts one `holos render component` process for
 each component.  The v1beta1 render adds these features:
 
-- **Shared runs.**  Two tasks that do the same work run one time.  Each task
-  gets its own copy of the output.
+- **Shared runs.**  Two tasks that set `dedupe: true` and do the same work
+  run one time.  Each task gets its own copy of the output.  The components
+  that read one Helm chart pull and unpack it one time.
 - **A manifest.**  The render writes `holos.manifest.json` and
   `holos.manifest.json.sha256` at the root of the write-to directory.  The
   manifest lists each file that holos manages.
@@ -404,12 +405,14 @@ one artifact.  For v1beta1, distro adds `#HelmTasks` in
 		helm: {
 			kind:   "Helm"
 			output: "helm-output.yaml"
+			dedupe: true
 			"helm": {
 				"chart":       chart
 				"values":      values
 				"namespace":   namespace
 				"enableHooks": enableHooks
 				kubeVersion:   "v\(Cluster.kubernetesVersion)"
+				pull: dedupe:  true
 			}
 		}
 		if HasResources {
@@ -445,7 +448,10 @@ one artifact.  For v1beta1, distro adds `#HelmTasks` in
 }
 ```
 
-The `slice` task is a
+The `helm` task sets `dedupe: true`, so two clusters that render the chart
+with the same values run `helm template` one time, and `pull: dedupe: true`,
+so the components that read one chart pull and unpack it one time.  See
+[Shared task runs](#shared-task-runs).  The `slice` task is a
 [`Command`]({{< relref "./api/core.md#Command" >}}) that runs
 `holos kubectl-slice`.  It writes one file for each resource into a
 directory.  The `deploy` task is an
@@ -486,44 +492,130 @@ A component that fails a check stops the render.  See
 
 ## Shared task runs
 
-In one render, holos calculates an *identity* for each task.  The identity
-is a sha256 over the kind of the task, its options and the bytes of its
-inputs.  Tasks with the same identity share one run.  The task name, the
-component key and the output path are not part of the identity.  Holos keeps
-nothing between renders.
+A task shares its run only when it asks to.  Set `dedupe: true` on a task to
+share one run with every task of the same identity in the render.  The
+default is `false`: the task runs alone on its own inputs.
+
+In one render, holos calculates an *identity* for each task that sets
+`dedupe: true`.  The identity is a sha256 over the kind of the task, its
+options and the bytes of its inputs.  Tasks with the same identity share one
+run.  The task name, the component key and the output path are not part of
+the identity.  Holos keeps nothing between renders.
 
 A `Helm` task uses the digest of the chart contents, not the chart version
 or repository.
 
+```cue
+helm: {
+	kind:   "Helm"
+	output: "helm-output.yaml"
+	dedupe: true
+	helm: {...}
+}
+```
+
+The author `#Helm` wrapper has a `Dedupe` field for its `helm` task.  It is
+`false` by default.
+
 These tasks never share a run:
 
-- A `Command` task.  A command can read any file or the network.
+- A task with `dedupe: false`, the default.
 - An `Artifact` task.  Each one writes its own path.
-- A task with `allowDuplicates: true`.
-- A `Kustomize` task that can read more than its declared inputs.  Holos
-  allows a fixed list of Kustomization fields, with local paths only.  A
-  remote resource, a `../` path, `helmCharts`, a plugin field or an unknown
-  field makes the task run alone.
 - A v1alpha5 or v1alpha6 component.
 - Some rare cases: a `Helm` task whose chart holds a file that is not a
   regular file, such as a symlink, and a task whose options hold a number
   that holos cannot hash exactly, such as `1.0` or an integer larger than
   2^53.
 
+A `Command` task, and a `Kustomize` task that can read more than its
+declared inputs, are not hermetic, so holos cannot calculate their identity.
+A command can read any file or the network.  For a Kustomization, holos
+allows a fixed list of fields, with local paths only.  A remote resource, a
+`../` path, `helmCharts`, a plugin field or an unknown field makes the task
+not hermetic.  Such a task with `dedupe: true` and no `identity` fails the
+render:
+
+```text
+component x: task slice: dedupe is true, but kind Command is not hermetic: set identity to share its run, or set dedupe to false
+```
+
+Leave `dedupe` false on a `Command`, such as distro's `slice` task, which
+runs `holos kubectl-slice`.
+
+### Upgrade from v0.107.0
+
+holos v0.107.0 shared the run of every task with the same identity, unless
+the task set `allowDuplicates: true`.  The field `allowDuplicates` is gone,
+with no alias.  The schema is closed, so a platform that still sets it fails
+CUE validation.  Remove `allowDuplicates: true`, and set `dedupe: true` on
+each task that should share its run, such as a `Helm` task.  A task without
+`dedupe: true` now runs alone, so a render may count more runs than before.
+The bytes it writes do not change.
+
+### The chart pull
+
+When the chart of a `Helm` task is not committed in the component's
+`vendor/<version>/<chart>` directory, holos adds a pull task that pulls the
+chart, unpacks it and copies it there.  The pull task is not in the TaskSet.
+Its ID is `holos.internal:pull-<chart>-<digest>`.  Set it from CUE with the
+`pull` field of the helm options:
+
+```cue
+helm: {
+	kind:   "Helm"
+	output: "helm-output.yaml"
+	helm: {
+		chart: {...}
+		pull: dedupe: true
+	}
+}
+```
+
+- `pull: dedupe: true` shares one pull task among the `Helm` tasks that pull
+  the same repository URL, chart name and chart version.  The chart is pulled
+  and unpacked one time, into the chart cache, which later renders reuse.
+  This is recommended.  The author `#Helm` wrapper sets it by default.
+- `pull: dedupe: false`, the default of the core `Helm` type, gives each
+  `Helm` task a pull task of its own, which pulls and unpacks its own copy
+  in a temporary directory beside the chart cache, then removes it.
+
+The `helm template` render is a separate task with its own `dedupe`.  The
+pull and the render do not depend on each other's setting.
+
+### A user identity
+
+Set `identity` on a task to name it for dedupe in place of the identity
+that holos calculates.  This is an advanced control.  With `dedupe: true`,
+two tasks of the same kind with the same `identity` share one run, even if
+their inputs are different.  Build the string in CUE in any way, for example
+from the chart name and a digest of the values.  Tasks of different kinds
+never share a run, even with the same string.  The manifest records the
+string as the identity of the task's files.
+
+A `Command` task, or a `Kustomize` task that is not hermetic, can share a
+run only with `identity` set.
+
+The author `#Helm` wrapper has an `Identity` field for its `helm` task.
+
+The `pull` field takes an `identity` too.  With `pull: dedupe: true`, the
+`Helm` tasks with the same pull identity share one pull task, even for two
+different charts.  The pull uses the chart and the repository credentials
+of the task whose canonical ID sorts first, the owner, for every task that
+shares it.  Holos copies the chart into the vendor directory of each task
+that reads the same repository URL, chart name and version as the owner.  A
+task with another chart renders the owner's chart from the chart cache for
+that render, and holos writes nothing to its vendor directory, so a later
+render without the identity pulls its own chart.
+
+Without `dedupe: true`, `identity` has no effect.  Holos does not warn about
+it.
+
 ### Charts with random output
 
 Some charts make different output on each run.  They use template functions
 such as `randAlphaNum` or `genCA`.  If two tasks share a run of such a chart,
-the components get the same secret.  Set `allowDuplicates: true` on the task:
-
-```cue
-helm: {
-	kind:            "Helm"
-	output:          "helm-output.yaml"
-	allowDuplicates: true
-	helm: {...}
-}
-```
+the components get the same secret.  Leave `dedupe` false on the task.  The
+chart pull can still dedupe.
 
 ### Values that are different for each cluster
 
@@ -541,12 +633,12 @@ rendered platform: 246 tasks, 224 ran, 22 reused a run, in 24s
 ```
 
 The first number counts each task, one node for each v1alpha5 or v1alpha6
-component, and one node for each Helm chart that holos pulls.  To see which
-task uses which run, render with `--log-level debug`:
+component, and each pull task.  To see which task uses which run, render
+with `--log-level debug`:
 
 ```text
-task treasury:cert-manager:resources reused the run of task cartography:cert-manager:resources
-task marina:cert-manager:deploy runs alone: kind Artifact always runs alone
+task treasury:cert-manager:helm reused the run of task cartography:cert-manager:helm
+task marina:cert-manager:slice runs alone: dedupe is false
 ```
 
 ## The manifest and its sidecar

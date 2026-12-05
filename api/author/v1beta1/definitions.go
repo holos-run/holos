@@ -104,11 +104,20 @@ type Helm struct {
 	APIVersions []string `json:",omitempty"`
 	// KubeVersion represents the helm template --kube-version flag
 	KubeVersion string `json:",omitempty"`
-	// AllowDuplicates true: run the helm task alone and never share its
-	// output.  False by default, so the helm task shares its run with every
-	// task that has the same identity.  Set it for a chart whose output
-	// differs on each run, such as one that uses randAlphaNum or genCA.
-	AllowDuplicates bool `cue:"true | *false"`
+	// Dedupe true: the helm task shares one run of helm template with every
+	// task that has the same identity.  False by default, so the helm task
+	// runs alone.  Leave it false for a chart whose output differs on each
+	// run, such as one that uses randAlphaNum or genCA.
+	Dedupe bool `cue:"true | *false"`
+	// Identity names the helm task for dedupe in place of the identity holos
+	// computes.  With Dedupe true, the tasks with the same Identity share
+	// one run even if their inputs differ.  Empty by default.  Without
+	// Dedupe true it has no effect.
+	Identity string `json:",omitempty"`
+	// Pull represents the chart pull of the helm task.  Pull.Dedupe defaults
+	// to true here, so the components that read one chart pull and unpack it
+	// once.  Set it to false to give each component its own pull.
+	Pull core.Pull
 
 	// TaskSet represents the derived TaskSet produced for the holos render
 	// component command.

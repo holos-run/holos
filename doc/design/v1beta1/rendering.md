@@ -421,6 +421,15 @@ convention of the
 [README](README.md#normative-the-transparency-principle)) needs no pull:
 its `Helm` task gets no vendor edge and reads the committed chart.
 
+The vendor node is the pull task of
+[identity.md I10](identity.md#i10-the-chart-pull-is-a-task), which the
+`Helm` task's `helm.pull` controls.  The key above holds for
+`pull.dedupe: true`, which the author `#Helm` wrapper sets.  With
+`pull.identity` the Helm tasks with the same string share one pull task,
+with the chart and auth of the least canonical ID, and
+with `pull.dedupe: false`, the default of the core `Helm` type, each `Helm`
+task gets a pull task of its own.
+
 The shared pull is the step before the hash.  It dedupes the download only;
 the `helm template` render, and every other deterministic task, is shared
 by task identity at dispatch, which hashes the pulled or committed chart
@@ -693,7 +702,8 @@ left open or which the implementation forced:
 - **Task identity.**  `internal/identity` computes the identity of
   identity.md I1 to I4 with the JCS library `github.com/gowebpki/jcs`, and
   is the helper I8 names.  The engine wraps the run of each v1beta1 task
-  inside its own node with the memo of I5, so a task that takes another's
+  inside its own node with the memo of I5, which shares only the tasks with
+  `dedupe: true`, so a task that takes another's
   output still completes its node and its component.  The options are the
   JSON cue exports for each task when the component compiles.  The memo
   holds a copy of the output of the task that ran until the render ends,
