@@ -144,7 +144,7 @@ func (e *engine) load(u *unit, c holos.Component) error {
 	case "v1alpha6":
 		return e.loadAlpha6(u, tm, tags)
 	case "v1alpha5":
-		return e.loadAlpha5(u, tags)
+		return e.loadAlpha5(u, tm, tags)
 	default:
 		return errors.Format("unsupported version: %v", tm.APIVersion)
 	}
@@ -174,7 +174,7 @@ func (e *engine) loadTaskSet(u *unit, tm holos.TypeMeta, tags []string) error {
 		}
 	}
 	ts := &v1beta1.TaskSet{Opts: u.opts}
-	hv, err := loadValue(u, tags, tagVars, ts)
+	hv, err := loadValue(u, tm, tags, tagVars, ts)
 	if err != nil {
 		return err
 	}
@@ -215,7 +215,7 @@ func (e *engine) loadAlpha6(u *unit, tm holos.TypeMeta, tags []string) error {
 	}
 	e.hookLegacy(u)
 	bp := &v1alpha6.BuildPlan{Opts: u.opts}
-	if _, err := loadValue(u, append(tags, bcTags...), nil, bp); err != nil {
+	if _, err := loadValue(u, tm, append(tags, bcTags...), nil, bp); err != nil {
 		return err
 	}
 	u.buildPlan = bp
@@ -223,10 +223,10 @@ func (e *engine) loadAlpha6(u *unit, tm holos.TypeMeta, tags []string) error {
 }
 
 // loadAlpha5 loads a v1alpha5 component's BuildPlan for an opaque node.
-func (e *engine) loadAlpha5(u *unit, tags []string) error {
+func (e *engine) loadAlpha5(u *unit, tm holos.TypeMeta, tags []string) error {
 	e.hookLegacy(u)
 	bp := &v1alpha5.BuildPlan{Opts: u.opts}
-	if _, err := loadValue(u, tags, nil, bp); err != nil {
+	if _, err := loadValue(u, tm, tags, nil, bp); err != nil {
 		return err
 	}
 	u.buildPlan = bp
@@ -241,8 +241,13 @@ func (e *engine) hookLegacy(u *unit) {
 }
 
 // loadValue evaluates the component's cue instance with the lock-free loader
-// of the v1beta1 case, loads its holos field into bp and returns the field.
-func loadValue(u *unit, tags []string, tagVars map[string]load.TagVar, bp holos.BuildPlan) (cue.Value, error) {
+// of the v1beta1 case, checks the apiVersion and kind its holos field exports
+// against tm, the type meta that picked the loader, loads the field into bp
+// and returns it.  A v1beta1 TaskSet must match tm exactly
+// ([v1beta1.CheckTypeMeta]); a v1alpha5 or v1alpha6 opaque node refuses only a
+// v1beta1 TaskSet ([v1beta1.RejectTaskSet]), as holos render component does,
+// so a legacy component that renders today renders under the engine.
+func loadValue(u *unit, tm holos.TypeMeta, tags []string, tagVars map[string]load.TagVar, bp holos.BuildPlan) (cue.Value, error) {
 	v, err := v1beta1.BuildValue(u.opts.Root(), u.path, tags, tagVars)
 	if err != nil {
 		return cue.Value{}, errors.Format("could not load cue instance: %w", err)
@@ -250,6 +255,13 @@ func loadValue(u *unit, tags []string, tagVars map[string]load.TagVar, bp holos.
 	hv, err := v1beta1.HolosValue(v, u.path)
 	if err != nil {
 		return cue.Value{}, errors.Wrap(err)
+	}
+	check := v1beta1.RejectTaskSet
+	if tm.APIVersion == "v1beta1" {
+		check = v1beta1.CheckTypeMeta
+	}
+	if err := check(hv, tm, u.opts.Root(), u.path); err != nil {
+		return cue.Value{}, err
 	}
 	if err := bp.Load(hv); err != nil {
 		return cue.Value{}, errors.Wrap(err)

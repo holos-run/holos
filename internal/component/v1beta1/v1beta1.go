@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sync"
 
@@ -72,6 +73,12 @@ func (b *TaskSet) Load(v cue.Value) error {
 	// First validate the value to get better error messages
 	if err := v.Validate(cue.Concrete(true)); err != nil {
 		return err
+	}
+	// Decode drops a field core.TaskSet has no field for, and matches field
+	// names case-insensitively.  checkFields fails on both, by design, before
+	// Decode.
+	if err := checkFields(v, reflect.TypeOf(b.TaskSet), b.Opts.Root()); err != nil {
+		return errors.Format("component %s: %w", b.Opts.Leaf(), err)
 	}
 
 	if err := v.Decode(&b.TaskSet); err != nil {

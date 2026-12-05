@@ -1,0 +1,216 @@
+# holos picks a component's loader from typemeta.yaml.  The apiVersion and
+# kind the component exports must match it, or the render fails naming the
+# component, its typemeta.yaml and both values, through the v1beta1 platform
+# engine and through holos render component alike.  typemeta.cue here takes
+# the build context tag without embedding typemeta.yaml, so cue itself does
+# not catch the mismatch.
+
+cd $WORK
+exec holos init platform v1beta1 --force
+mkdir components/x
+cp fixtures/components.cue platform/components.cue
+cp fixtures/typemeta.cue components/x/typemeta.cue
+
+# typemeta.yaml says v1beta1 TaskSet; the cue exports a v1alpha6 BuildPlan.
+cp fixtures/beta1.yaml components/x/typemeta.yaml
+cp fixtures/buildplan.cue components/x/x.cue
+! exec holos render platform
+stderr 'could not compile component x: component components/x: components/x/typemeta.yaml declares apiVersion v1beta1 and kind TaskSet, but the component exports holos.apiVersion v1alpha6 \(.*\) and holos.kind BuildPlan \(.*\)'
+! exists deploy/components/x/x.gen.yaml
+! exec holos render component components/x
+stderr 'component components/x: components/x/typemeta.yaml declares apiVersion v1beta1 and kind TaskSet, but the component exports holos.apiVersion v1alpha6 \(.*\) and holos.kind BuildPlan \(.*\)'
+! exists deploy/components/x/x.gen.yaml
+
+# typemeta.yaml says v1alpha6 BuildPlan; the cue exports a v1beta1 TaskSet.
+cp fixtures/alpha6.yaml components/x/typemeta.yaml
+cp fixtures/taskset.cue components/x/x.cue
+! exec holos render platform
+stderr 'could not compile component x: component components/x: components/x/typemeta.yaml declares apiVersion v1alpha6 and kind BuildPlan, but the component exports holos.apiVersion v1beta1 \(components/x/x.cue:4:2\) and holos.kind TaskSet \(components/x/x.cue:5:2\)'
+! exists deploy/components/x/x.gen.yaml
+! exec holos render component components/x
+stderr 'component components/x: components/x/typemeta.yaml declares apiVersion v1alpha6 and kind BuildPlan, but the component exports holos.apiVersion v1beta1 \(components/x/x.cue:4:2\) and holos.kind TaskSet \(components/x/x.cue:5:2\)'
+! exists deploy/components/x/x.gen.yaml
+
+# No typemeta.yaml makes the component v1alpha5; a TaskSet fails too.
+rm components/x/typemeta.yaml
+! exec holos render platform
+stderr 'component components/x: components/x/typemeta.yaml is missing, so holos loads apiVersion v1alpha5 and kind BuildPlan, but the component exports holos.apiVersion v1beta1'
+! exec holos render component components/x
+stderr 'components/x/typemeta.yaml is missing, so holos loads apiVersion v1alpha5 and kind BuildPlan, but the component exports holos.apiVersion v1beta1'
+
+# A legacy component that renders today renders the same way through both
+# commands: with no typemeta.yaml, a v1alpha6 BuildPlan loads as v1alpha5.
+cp fixtures/buildplan.cue components/x/x.cue
+exec holos render platform
+stderr -count=1 '^rendered x'
+exists deploy/components/x/x.gen.yaml
+rm deploy
+exec holos render component components/x
+exists deploy/components/x/x.gen.yaml
+rm deploy
+
+# Under v1alpha6 typemeta, a plain struct exporting apiVersion v1beta1 with
+# kind BuildPlan is not a TaskSet: it renders as a v1alpha6 BuildPlan.
+cp fixtures/alpha6.yaml components/x/typemeta.yaml
+cp fixtures/beta1-buildplan.cue components/x/x.cue
+exec holos render platform
+stderr -count=1 '^rendered x'
+exists deploy/components/x/x.gen.yaml
+rm deploy
+exec holos render component components/x
+exists deploy/components/x/x.gen.yaml
+rm deploy
+
+# typemeta.yaml says v1beta1 TaskSet; the cue exports kind BuildPlan only.
+cp fixtures/beta1.yaml components/x/typemeta.yaml
+! exec holos render platform
+stderr 'could not compile component x: component components/x: components/x/typemeta.yaml declares kind TaskSet, but the component exports holos.kind BuildPlan \(components/x/x.cue:5:2\)'
+! exec holos render component components/x
+stderr 'component components/x: components/x/typemeta.yaml declares kind TaskSet, but the component exports holos.kind BuildPlan \(components/x/x.cue:5:2\)'
+
+# A field name that differs from a TaskSet field only in case fails with a
+# hint.
+cp fixtures/case.cue components/x/x.cue
+! exec holos render platform
+stderr 'component components/x: holos.Spec: unknown field "Spec" in TaskSet \(did you mean "spec"\?\) \(components/x/x.cue:6:2\)'
+
+# A v1beta1 TaskSet with a field core.TaskSet does not have fails rather than
+# dropping the field.
+cp fixtures/beta1.yaml components/x/typemeta.yaml
+cp fixtures/unknown.cue components/x/x.cue
+! exec holos render platform
+stderr 'could not compile component x: component components/x: holos.spec.artifacts: unknown field "artifacts" in TaskSetSpec \(components/x/x.cue:7:8\)'
+! exists deploy/components/x/x.gen.yaml
+! exec holos render component components/x
+stderr 'component components/x: holos.spec.artifacts: unknown field "artifacts" in TaskSetSpec \(components/x/x.cue:7:8\)'
+! exists deploy/components/x/x.gen.yaml
+
+# The same TaskSet without the unknown field renders.
+cp fixtures/taskset.cue components/x/x.cue
+exec holos render platform
+stderr -count=1 '^rendered x'
+exists deploy/components/x/x.gen.yaml
+rm deploy
+exec holos render component components/x
+exists deploy/components/x/x.gen.yaml
+
+-- fixtures/components.cue --
+package holos
+
+platform: components: x: {
+	name: "x"
+	path: "components/x"
+}
+-- fixtures/typemeta.cue --
+package holos
+
+import "encoding/json"
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/beta1.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/alpha6.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/buildplan.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "x"
+	spec: artifacts: [{
+		artifact: "components/x/x.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: x: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "x"
+			}
+		}]
+	}]
+}
+-- fixtures/taskset.cue --
+package holos
+
+holos: {
+	apiVersion: "v1beta1"
+	kind:       "TaskSet"
+	metadata: name: "x"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "x.gen.yaml"
+			"resources": ConfigMap: x: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "x"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["x.gen.yaml"]
+			artifact: path: "components/x/x.gen.yaml"
+		}
+	}
+}
+-- fixtures/unknown.cue --
+package holos
+
+holos: {
+	apiVersion: "v1beta1"
+	kind:       "TaskSet"
+	metadata: name: "x"
+	spec: artifacts: [{artifact: "components/x/x.gen.yaml"}]
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "x.gen.yaml"
+			"resources": ConfigMap: x: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "x"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["x.gen.yaml"]
+			artifact: path: "components/x/x.gen.yaml"
+		}
+	}
+}
+-- fixtures/beta1-buildplan.cue --
+package holos
+
+holos: {
+	apiVersion: "v1beta1"
+	kind:       "BuildPlan"
+	metadata: name: "x"
+	spec: artifacts: [{
+		artifact: "components/x/x.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: x: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "x"
+			}
+		}]
+	}]
+}
+-- fixtures/case.cue --
+package holos
+
+holos: {
+	apiVersion: "v1beta1"
+	kind:       "TaskSet"
+	Spec: tasks: {}
+	metadata: name: "x"
+}
