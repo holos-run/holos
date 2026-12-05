@@ -1,4 +1,6 @@
 Show BuildPlans produced from Platform.spec.components
 
-1. Selectors are applied to the Platform.spec.components list.
-2. Results are output in the same order as listed in the Platform spec.
+1. Selectors are applied to the Platform.spec.components list, or struct in a
+   v1beta1 platform.
+2. Results are output in the same order as listed in the Platform spec, or in
+   component key order in a v1beta1 platform.

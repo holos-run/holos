@@ -13,6 +13,7 @@ import (
 	v1beta1 "github.com/holos-run/holos/api/core/v1beta1"
 	"github.com/holos-run/holos/internal/cli/command"
 	"github.com/holos-run/holos/internal/compile"
+	componentv1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/platform"
@@ -99,6 +100,10 @@ func (s *showBuildPlans) Run(ctx context.Context, p *platform.Platform) error {
 			WriteTo:    s.cfg.WriteTo,
 			TempDir:    "${TMPDIR_PLACEHOLDER}",
 			Tags:       tags,
+		}
+		// Only a component of a v1beta1 platform has a component key.
+		if k, ok := c.(componentv1beta1.ComponentKeyer); ok && p.APIVersion() == "v1beta1" {
+			reqs[idx].ComponentKey = k.ComponentKey()
 		}
 	}
 

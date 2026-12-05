@@ -8,6 +8,13 @@ import (
 
 // Note: tags should have a reasonable default value for cue export.
 _Tags: {
+	// key is the component key, which names this component instance in the
+	// platform spec.components struct.  Unlike the component path, the key is
+	// unique within the platform.
+	// holos render platform sets it as a tag variable, so a platform that does
+	// not declare it still renders.
+	key: string | *"no-key" @tag(holos_component_key, type=string, var=holos_component_key)
+
 	// Standardized parameters
 	component: core.#Component & {
 		name: string | *"no-name" @tag(holos_component_name, type=string)

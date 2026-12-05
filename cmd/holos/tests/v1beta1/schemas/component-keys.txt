@@ -1,0 +1,266 @@
+# A v1beta1 platform keys its components by component key, so one component
+# path renders once per instance.  holos-run/distro keys each instance
+# <cluster>:<name>.
+
+# Start in an empty directory.
+cd $WORK
+
+# Generate the directory structure we're going to work in.
+exec holos init platform v1beta1 --force
+
+# The core platform keeps the component keys.
+exec holos show platform
+stdout -count=1 '^    east:app:$'
+stdout -count=1 '^    west:app:$'
+
+# Render both instances of components/app, each with its own parameters,
+# into its own directory.
+exec holos render platform
+stderr -count=1 '^rendered app for cluster east'
+stderr -count=1 '^rendered app for cluster west'
+stderr -count=1 '^rendered platform'
+cmp deploy/clusters/east/components/app/app.gen.yaml want/east/app.gen.yaml
+cmp deploy/clusters/west/components/app/app.gen.yaml want/west/app.gen.yaml
+
+# holos render component on its own has no key: the tag keeps its default,
+# and an explicit --inject still sets it.
+rm deploy
+exec holos render component --inject cluster=east --inject holos_component_name=app components/app
+grep 'key: no-key' deploy/clusters/east/components/app/app.gen.yaml
+exec holos render component --inject cluster=east --inject holos_component_name=app --inject holos_component_key=east:app components/app
+cmp deploy/clusters/east/components/app/app.gen.yaml want/east/app.gen.yaml
+
+# A label selector still selects one instance.
+rm deploy
+exec holos render platform --selector cluster=west
+stderr -count=1 '^rendered app for cluster west'
+! stderr 'rendered app for cluster east'
+! exists deploy/clusters/east/components/app/app.gen.yaml
+cmp deploy/clusters/west/components/app/app.gen.yaml want/west/app.gen.yaml
+
+# holos show buildplans injects the key too.
+exec holos show buildplans --selector cluster=west
+stdout -count=1 'key: west:app'
+! stdout 'east'
+
+# A platform whose CUE does not declare the holos_component_key tag, such as
+# one made before the tag, still renders: holos injects the key only into a
+# component that declares it.
+cp $WORK/fixtures/tags-without-key.cue tags.cue
+cp $WORK/fixtures/app-without-key.cue components/app/app.cue
+rm deploy
+exec holos render platform
+stderr -count=1 '^rendered app for cluster east'
+stderr -count=1 '^rendered app for cluster west'
+cmp deploy/clusters/east/components/app/app.gen.yaml want/east/app-without-key.gen.yaml
+exec holos show buildplans --selector cluster=east
+stdout 'cluster: east'
+
+# A key declared only in a file that @if(withkey) selects reaches the
+# component when --inject withkey selects the file, and its absence does not
+# break the render when the file is left out.
+cp $WORK/fixtures/withkey.cue withkey.cue
+cp $WORK/fixtures/nokey.cue nokey.cue
+cp $WORK/fixtures/app-if-key.cue components/app/app.cue
+rm deploy
+exec holos render platform --inject withkey
+cmp deploy/clusters/east/components/app/app.gen.yaml want/east/app.gen.yaml
+cmp deploy/clusters/west/components/app/app.gen.yaml want/west/app.gen.yaml
+rm deploy
+exec holos render platform
+cmp deploy/clusters/east/components/app/app.gen.yaml want/east/app-no-key.gen.yaml
+rm withkey.cue nokey.cue
+
+# The reserved key holos.internal is rejected at platform load.
+cp $WORK/fixtures/reserved.cue platform/bad.cue
+! exec holos render platform
+stderr 'invalid component key "holos.internal": reserved for holos'
+
+# A key holding a newline is rejected at platform load.
+cp $WORK/fixtures/newline.cue platform/bad.cue
+! exec holos show platform
+stderr 'invalid component key "east:app\\n": must not contain control character U\+000A'
+
+# An empty key is rejected at platform load.
+cp $WORK/fixtures/empty.cue platform/bad.cue
+! exec holos render platform
+stderr 'invalid component key "": must not be empty'
+
+-- platform/app.cue --
+package holos
+
+for CLUSTER in ["east", "west"] {
+	platform: components: "\(CLUSTER):app": {
+		name: "app"
+		path: "components/app"
+		parameters: cluster: CLUSTER
+		labels: cluster:     CLUSTER
+		annotations: "app.holos.run/description": "app for cluster \(CLUSTER)"
+	}
+}
+-- components/app/app.cue --
+package holos
+
+_cluster: string @tag(cluster)
+
+Component: #Kubernetes & {
+	OutputBaseDir: "clusters/\(_cluster)"
+	Resources: ConfigMap: app: {
+		apiVersion: "v1"
+		kind:       "ConfigMap"
+		metadata: name: "app"
+		data: {
+			cluster: _cluster
+			key:     _Tags.key
+		}
+	}
+}
+holos: Component.TaskSet
+-- components/app/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- components/app/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/tags-without-key.cue --
+package holos
+
+import (
+	"encoding/json"
+
+	"github.com/holos-run/holos/api/core/v1beta1:core"
+)
+
+// Note: tags should have a reasonable default value for cue export.
+_Tags: {
+	// Standardized parameters
+	component: core.#Component & {
+		name: string | *"no-name" @tag(holos_component_name, type=string)
+		path: string | *"no-path" @tag(holos_component_path, type=string)
+
+		_labels_json: string | *"" @tag(holos_component_labels, type=string)
+		_labels: {}
+		if _labels_json != "" {
+			_labels: json.Unmarshal(_labels_json)
+		}
+		for k, v in _labels {
+			labels: (k): v
+		}
+
+		_annotations_json: string | *"" @tag(holos_component_annotations, type=string)
+		_annotations: {}
+		if _annotations_json != "" {
+			_annotations: json.Unmarshal(_annotations_json)
+		}
+		for k, v in _annotations {
+			annotations: (k): v
+		}
+	}
+}
+-- fixtures/app-without-key.cue --
+package holos
+
+_cluster: string @tag(cluster)
+
+Component: #Kubernetes & {
+	OutputBaseDir: "clusters/\(_cluster)"
+	Resources: ConfigMap: app: {
+		apiVersion: "v1"
+		kind:       "ConfigMap"
+		metadata: name: "app"
+		data: cluster: _cluster
+	}
+}
+holos: Component.TaskSet
+-- fixtures/withkey.cue --
+@if(withkey)
+package holos
+
+_ifKey: string | *"no-key" @tag(holos_component_key, type=string, var=holos_component_key)
+-- fixtures/nokey.cue --
+@if(!withkey)
+package holos
+
+_ifKey: "none"
+-- fixtures/app-if-key.cue --
+package holos
+
+_cluster: string @tag(cluster)
+
+Component: #Kubernetes & {
+	OutputBaseDir: "clusters/\(_cluster)"
+	Resources: ConfigMap: app: {
+		apiVersion: "v1"
+		kind:       "ConfigMap"
+		metadata: name: "app"
+		data: {
+			cluster: _cluster
+			key:     _ifKey
+		}
+	}
+}
+holos: Component.TaskSet
+-- fixtures/reserved.cue --
+package holos
+
+platform: components: "holos.internal": {
+	name: "app"
+	path: "components/app"
+	parameters: cluster: "east"
+}
+-- fixtures/newline.cue --
+package holos
+
+platform: components: "east:app\n": {
+	name: "app"
+	path: "components/app"
+	parameters: cluster: "east"
+}
+-- fixtures/empty.cue --
+package holos
+
+platform: components: "": {
+	name: "app"
+	path: "components/app"
+	parameters: cluster: "east"
+}
+-- want/east/app.gen.yaml --
+apiVersion: v1
+data:
+  cluster: east
+  key: east:app
+kind: ConfigMap
+metadata:
+  name: app
+-- want/west/app.gen.yaml --
+apiVersion: v1
+data:
+  cluster: west
+  key: west:app
+kind: ConfigMap
+metadata:
+  name: app
+-- want/east/app-without-key.gen.yaml --
+apiVersion: v1
+data:
+  cluster: east
+kind: ConfigMap
+metadata:
+  name: app
+-- want/east/app-no-key.gen.yaml --
+apiVersion: v1
+data:
+  cluster: east
+  key: none
+kind: ConfigMap
+metadata:
+  name: app

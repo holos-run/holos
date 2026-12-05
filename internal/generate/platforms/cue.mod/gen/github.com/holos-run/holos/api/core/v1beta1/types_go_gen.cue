@@ -14,6 +14,8 @@ package core
 
 #ComponentPathTag: "holos_component_path"
 
+#ComponentKeyTag: "holos_component_key"
+
 #ComponentLabelsTag: "holos_component_labels"
 
 #ComponentAnnotationsTag: "holos_component_annotations"
@@ -409,8 +411,14 @@ package core
 // PlatformSpec represents the platform specification.
 #PlatformSpec: {
 
-	// Components represents a collection of holos components to manage.
-	components: [...#Component] @go(Components,[]Component)
+	// Components represents the holos components to manage, keyed by component
+	// key.  The key names one component instance and is unique within the
+	// platform, unlike the component name and path: a platform may list one
+	// component path many times, for example once per cluster with the key
+	// "<cluster>:<name>".  A key must be non-empty valid UTF-8 without control
+	// characters, must not be "holos.internal", and may contain colons and
+	// slashes.  Injected as the tag variable "holos_component_key".
+	components: {[string]: #Component} @go(Components,map[string]Component)
 }
 
 // Component represents the complete context necessary to produce a [TaskSet]
