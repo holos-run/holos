@@ -235,7 +235,7 @@ the mechanism end to end.
 
 **Timing.**  Written-then-failed is rejected.  Verification runs at a
 synthetic barrier node, `holos.internal:verify-resources` (under the
-reserved virtual component path of
+reserved virtual component key of
 [rendering.md R6](rendering.md#r6-shared-vendor-task-identity)), with an
 incoming edge from every producer of every `Artifact` sink's input and an
 outgoing edge to every `Artifact` sink.  This is
@@ -307,10 +307,12 @@ loader.**
   does must not break the round-trip, and must not bypass it either.
 - **CUE loading** — policy packages are built with `BuildInstance`
   (`internal/cue/cue.go`), the same loader every other holos evaluation
-  uses.  `BuildInstance` serializes on `cueMutex` (`cue.go` lines 26–27)
-  because CUE evaluation is not safe for concurrent use — and that is why
-  the load happens once, in the parent process, after the producer subgraph
-  completes: one evaluation, no contention, no compiler subprocess needed.
+  uses.  `BuildInstance` serializes on `cueMutex` (`cue.go` lines 26–27),
+  which holos added when CUE evaluation was not safe for concurrent use;
+  CUE v0.18 lifts that limit, and the platform DAG compiles in goroutines
+  ([rendering.md R9](rendering.md#r9-parallel-compile)).  The load still
+  happens once, in the parent process, after the producer subgraph
+  completes: one evaluation, no contention, no extra process.
 - **Memory** — the artifact store already holds every rendered artifact in
   memory (`MapStore`, `internal/artifact/artifact.go`); the decoded Go maps
   and the CUE value roughly triple resident manifest bytes during

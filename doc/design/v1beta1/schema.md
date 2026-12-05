@@ -7,9 +7,9 @@ and Validator concepts), and the first-class `Command` task kind for invoking
 external tools.  It is the design authority for Phase 1: the struct
 definitions below are transcribed into `api/core/v1beta1/types.go`, and the
 numbered design decisions
-([D1](#d1-edge-derivation)–[D5](#d5-open-and-closed-structs)) are cited by
+([D1](#d1-edge-derivation)–[D6](#d6-booleans-default-to-false)) are cited by
 later phases as `schema.md#d1-edge-derivation` and so on.  The properties
-fixed here — struct-keyed tasks, explicit dependency edges, component-path
+fixed here — struct-keyed tasks, explicit dependency edges, component
 namespacing — are what let [rendering.md](rendering.md) compose every
 component's TaskSet into one platform-wide DAG.
 
@@ -132,6 +132,11 @@ type Task struct {
 	// Output within one TaskSet.  The platform merge namespaces store paths
 	// by component, extending the rule platform-wide (rendering.md step 2).
 	Output FileOrDirectoryPath `json:"output,omitempty" yaml:"output,omitempty"`
+	// AllowDuplicates true: run this task alone and never share its output.
+	// False by default, so a task with the same identity as another shares
+	// its run (identity.md I5).  Set it for a chart whose output differs on
+	// each run, such as one that uses randAlphaNum or genCA (see D6).
+	AllowDuplicates bool `json:"allowDuplicates,omitempty" yaml:"allowDuplicates,omitempty"`
 
 	// Exactly one of the following, matching Kind:
 	Resources Resources `json:"resources,omitempty" yaml:"resources,omitempty"`
@@ -312,25 +317,63 @@ task and one `dependsOn` entry, as the worked example below demonstrates.
 ### D3: Task naming and namespacing
 
 **Decision: task names are unique within a component's TaskSet; the
-platform DAG namespaces tasks by component path with the canonical ID
-format `<component-path>:<task-name>`.**
+platform DAG namespaces tasks by component instance with the canonical ID
+format `<component>:<task-name>`, where `<component>` is the instance's key
+in the platform's `spec.components`.**
 
 Within one TaskSet, the struct key in `spec.tasks` is the task name — CUE
 guarantees uniqueness structurally.  Task names MUST match
 `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` (an RFC 1123 label: lowercase
 alphanumerics and interior hyphens — no colons, no slashes), enforced as a
 pattern constraint on the `tasks` struct key in the CUE schema and
-revalidated by the executor.  Component paths MUST NOT contain a colon,
-validated when the platform loads.  When Phase 2 merges all component
-TaskSets into one platform DAG, each task's canonical ID is its component's
-path relative to the platform root (as injected by `holos_component_path`),
-a colon, and the task name: `components/vault:helm`.  The two constraints
-above guarantee a canonical ID contains exactly one colon, so it parses
-unambiguously and never collides platform-wide (component paths are unique
-within a platform).  Bare keys in `dependsOn` resolve within the local
-TaskSet; a key containing a colon is a canonical ID referencing another
-component's task.  Phase 2 relies on this format for cross-component edges
-and log labels; Phase 1 uses only the local names.
+revalidated by the executor.  When Phase 2 merges all component TaskSets
+into one platform DAG, each task's canonical ID is its component instance's
+key, a colon, and the task name: `components/vault:helm` for an instance
+keyed by its path, or `east:vault:helm` for the instance `east:vault`.  A
+task name holds no colon, so a canonical ID splits unambiguously at its last
+colon, whatever the key holds.  Keys are unique within a platform, so
+canonical IDs never collide platform-wide.  Bare keys in `dependsOn` resolve
+within the local TaskSet; a key containing a colon is a canonical ID
+referencing another component's task.  Phase 2 relies on this format for
+cross-component edges and log labels; Phase 1 uses only the local names.
+
+**The component key, not the component path.**  As first written, this
+decision used the component path, relative to the platform root (as
+injected by `holos_component_path`), and assumed that paths are unique
+within a platform.  They are not.  A platform that renders a component on
+each cluster lists the same path once per cluster, usually with the same
+`name` and a different `clusterName` parameter; holos-run/distro does this,
+with an author-layer key of `<cluster>:<name>` for each instance.  The core
+`spec.components` is a list today, in v1alpha6 and in v1beta1
+(`PlatformSpec.Components []Component`, `api/core/v1beta1/types.go`
+line 376), and neither `name` nor `path` is unique in it.  The author
+layer's struct key is the only unique name, and the conversion to the core
+list (`spec: components: [for x in components {x}]`) drops it; a list index
+is not stable across renders.
+
+[use-case.md](use-case.md#u1-the-author-layer-and-the-flattening) already
+designs the v1beta1 author `#Platform` with `spec.components` as a struct,
+keyed by component path.  The change is in what keys it: the key is the
+instance key, not the path, and the core `PlatformSpec.Components` becomes
+`map[string]Component` with those keys, so the key survives into Go —
+design-inputs item 2 in the [README](README.md#design-inputs) names
+`Platform.spec.componets` as its example of a list to replace with a
+struct.  A site that lists each path once may use the path as the key, as
+the use case and the examples in these chapters do.
+
+A key MUST be non-empty valid UTF-8 with no control character and MUST NOT
+be `holos.internal`
+([rendering.md R6](rendering.md#r6-shared-vendor-task-identity)); it may
+hold colons and slashes, so distro's keys carry over.  Holos injects it
+into each component's evaluation as the CUE tag `holos_component_key`
+(`ComponentKeyTag`), beside `holos_component_path`, so a component or a
+shim can select its own instance.  The key namespaces canonical task IDs
+and store keys
+([rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)),
+names opaque nodes ([rendering-migration.md](rendering-migration.md)), and
+names the owner of each file in the manifest
+([manifest.md F4](manifest.md#f4-entries)).  A v1alpha6 platform keeps its
+list, and does not use the platform DAG.
 
 ### D4: Field naming
 
@@ -375,6 +418,33 @@ where the schema is intentionally untyped (`Kustomization`, `Values`,
 resource bodies), because typing them would couple holos to kubectl and
 chart versions.
 
+### D6: Booleans default to false
+
+**Decision: every new v1beta1 bool field and every new holos CLI flag of
+type bool defaults to false, so its zero value carries the default meaning.
+Name a bool so that false is the default behavior.**
+
+The rule applies to fields and flags added from v1beta1 on.  Existing flags
+are not renamed to meet it: `--quote` of the txtar command defaults to true
+(`internal/holos/config.go` line 67), and stays as it is.
+
+A Go bool's zero value is false, and a field left out of the TaskSet's JSON
+decodes to its zero value.  When false is the default, a missing field, a
+zero-valued struct and a flag not given all mean the same thing, and no code
+has to tell "unset" from "false".  The name follows from the default: the
+field that turns task sharing off is `allowDuplicates`, not `dedupe: true`
+or `rejectDuplicates`, because sharing is the default
+([identity.md I5](identity.md#i5-computed-at-dispatch-shared-by-a-singleflight)).
+`disabled`, `isStdoutOutput` and `enableHooks` already follow the rule.
+
+`allowDuplicates: true` is for a task whose output is not a function of its
+inputs.  A chart whose templates call `randAlphaNum` or `genCA` renders a
+new password or certificate authority on each run; with sharing, every
+component that renders the chart with the same values would get the same
+secret.  The field is on every task kind, and has no effect on the kinds
+that always run alone
+([identity.md I6](identity.md#i6-tasks-that-run-alone)).
+
 ## Execution: intra-component now, platform-wide next
 
 Phase 1 (HOL-1493) executes one component's TaskSet at a time: build the
@@ -392,8 +462,8 @@ tasks, which is why the schema fixes naming and edges the way it does.
 
 Struct-keyed tasks are what make TaskSets composable by unification.  The
 platform collects every component's TaskSet into one struct keyed by
-component path.  Two components and one mixin, in three separate CUE files,
-unify without any list-append conflict:
+component key, here equal to the component path.  Two components and one
+mixin, in three separate CUE files, unify without any list-append conflict:
 
 ```cue
 // components/vault/tasks.cue
@@ -455,7 +525,7 @@ TaskSets: "components/vault": spec: tasks: {
 
 The three files unify into one struct.  Both components define tasks named
 `helm` and `deploy` — no conflict, because the platform struct namespaces
-each TaskSet by component path ([D3](#d3-task-naming-and-namespacing)):
+each TaskSet by component key ([D3](#d3-task-naming-and-namespacing)):
 the platform DAG holds `components/vault:helm`, `components/vault:validate`,
 `components/vault:deploy`, `components/argocd:helm`, and
 `components/argocd:deploy`.  The mixin's `validate` task slots into vault's

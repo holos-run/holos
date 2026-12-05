@@ -18,8 +18,10 @@ must be split into additional sibling files and added to the document map.
 | -- | -- | -- | -- |
 | [README.md](README.md) | Document map, design inputs, layer model | complete | HOL-1501 |
 | [schema.md](schema.md) | TaskSet, Task, and first-class Command core schema | complete | HOL-1502 |
-| [rendering.md](rendering.md) | Compiler pool and the platform-wide DAG | complete | HOL-1503 |
+| [rendering.md](rendering.md) | Parallel compile and the platform-wide DAG | complete | HOL-1503 |
 | [rendering-migration.md](rendering-migration.md) | v1alpha5/v1alpha6 components in the platform DAG | complete | HOL-1503 |
+| [identity.md](identity.md) | Task identity and dedupe | complete | — |
+| [manifest.md](manifest.md) | The manifest of managed files, and pruning | complete | — |
 | [resources.md](resources.md) | Rendered-resource round-trip | complete | HOL-1504 |
 | [modules.md](modules.md) | CUE module packaging and distribution | complete | HOL-1505 |
 | [use-case.md](use-case.md) | Canonical management-cluster use case | complete | HOL-1506 |
@@ -252,9 +254,9 @@ criteria this document set covers at the design level.
 
 | # | Criterion (abridged) | Satisfied by |
 | -- | -- | -- |
-| HOL-1492 AC 1 | Design document exists at `doc/design/v1beta1/README.md`, split into sibling files where sections exceed ~400 lines | This README ([document map](#document-map)) and the six sibling chapters it indexes |
+| HOL-1492 AC 1 | Design document exists at `doc/design/v1beta1/README.md`, split into sibling files where sections exceed ~400 lines | This README ([document map](#document-map)) and the sibling chapters it indexes |
 | HOL-1492 AC 2 | Layer model Platform → Profile → Role → Component; Profile/Role are pure CUE conventions; the Go tooling knows only Platform → Component | README, [the layer model](#the-layer-model-platform--profile--role--component) and [the normative Go-tooling rule](#normative-the-go-tooling-knows-only-platform--component) |
-| HOL-1492 AC 3 | Deep technical explanation from a Platform: compiler pool, TaskSet collection, one platform-wide DAG, topological sort, concurrent execution, result organized by Profile, Role, Component | [rendering.md](rendering.md), the compiler protocol ([R1](rendering.md#r1-wire-framing)–[R5](rendering.md#r5-proto-toolchain)) and the platform-wide DAG ([steps 1–6](rendering.md#the-platform-wide-dag)) |
+| HOL-1492 AC 3 | Deep technical explanation from a Platform: compiler pool, TaskSet collection, one platform-wide DAG, topological sort, concurrent execution, result organized by Profile, Role, Component | [rendering.md](rendering.md), the parallel compile ([R9](rendering.md#r9-parallel-compile)) with the fallback compiler protocol ([R1](rendering.md#r1-wire-framing)–[R5](rendering.md#r5-proto-toolchain)), and the platform-wide DAG ([steps 1–6](rendering.md#the-platform-wide-dag)) |
 | HOL-1492 AC 4 | Canonical use case: `cilium-vxlan` Role, dependent `service-mesh` Role (Istio Ambient), `management-cluster` Profile, module trees, concrete `#Platform`/`#Profile`/`#Role`/`#Config` definitions, explicit inter-role dependency | [use-case.md](use-case.md), [the canonical target](use-case.md#the-canonical-target), [U1](use-case.md#u1-the-author-layer-and-the-flattening)–[U4](use-case.md#u4-the-inter-role-dependency-becomes-dag-edges) |
 | HOL-1492 AC 5 | Three-module composition at the Role layer (community + Security + SRE Observability) by unification, no overwrite semantics | [use-case.md U5](use-case.md#u5-three-module-composition-by-unification) |
 | HOL-1492 AC 6 | Role-layer transformation: Secret → ExternalSecret knockout without modifying the upstream module | [use-case.md U6](use-case.md#u6-the-secret--externalsecret-knockout) |

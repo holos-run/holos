@@ -1,0 +1,385 @@
+# Manifest: Managed Files and Pruning
+
+This chapter specifies `holos.manifest.json`, the file in which a render of
+a v1beta1 platform records every file that holos manages, and the pruning
+that uses it to remove the files a component no longer renders.  The
+manifest fixes its own bytes, so a unified diff of it is readable and its
+digest is reproducible, and a top-level `tree` digest covers the managed
+files.  The decisions
+([F1](#f1-location-and-header)–[F8](#f8-the-order-of-writes)) are cited as
+`manifest.md#f1-location-and-header` and so on.  The chapter builds on
+[rendering.md](rendering.md) (the sinks and
+[R8](rendering.md#r8-failure-semantics)'s atomic writes) and on
+[identity.md](identity.md) (the task identity that each entry records).
+
+## Before: no record of what holos wrote
+
+A render writes files under the write-to directory (`deploy` by default)
+and keeps no record of them.  A file that a component stops rendering, or
+the files of a component removed from the platform, stay on disk until
+someone deletes them, so repositories run `rm -rf` on part of the deploy
+tree before each render.  Nothing states which files holos owns, so no tool
+can verify a render without rendering again.
+
+## The manifest
+
+### F1: Location and header
+
+**Decision: holos writes `holos.manifest.json` at the root of the write-to
+directory.  It has `apiVersion: v1beta1` and `kind: Manifest`, then `tree`,
+then `entries`, and no holos version and no time.**
+
+The schema lives in `api/core/v1beta1`.  The definitions below are
+normative; their field order is the key order of the file
+([F2](#f2-byte-format)).
+
+```go
+// Manifest lists every file that holos manages under the write-to
+// directory.
+type Manifest struct {
+	// APIVersion represents the versioned schema of the resource.
+	APIVersion string `json:"apiVersion" yaml:"apiVersion" cue:"\"v1beta1\""`
+	// Kind represents the type of the resource.
+	Kind string `json:"kind" yaml:"kind" cue:"\"Manifest\""`
+	// Tree is the tree digest of the managed files (F5).
+	Tree string `json:"tree" yaml:"tree"`
+	// Entries lists one entry per managed file, sorted by path (F3).
+	Entries []ManifestEntry `json:"entries" yaml:"entries"`
+}
+
+// ManifestEntry represents one managed file.
+type ManifestEntry struct {
+	// Path is relative to the write-to directory (F3).
+	Path string `json:"path" yaml:"path"`
+	// Digest is an in-toto DigestSet of the file's bytes.
+	Digest Digest `json:"digest" yaml:"digest"`
+	// Component is the key of the component instance that rendered the
+	// file, as the platform's spec.components names it (schema.md D3).
+	Component string `json:"component" yaml:"component"`
+	// Task is the canonical ID of the task that produced the file's bytes.
+	// Empty for an opaque node (F4).
+	Task string `json:"task,omitempty" yaml:"task,omitempty"`
+	// Identity is the identity of that task (identity.md I1).  Empty for an
+	// opaque node and for a task that runs alone (F4).
+	Identity string `json:"identity,omitempty" yaml:"identity,omitempty"`
+}
+
+// Digest represents an in-toto DigestSet.
+type Digest struct {
+	// SHA256 is the lowercase hex sha256.
+	SHA256 string `json:"sha256" yaml:"sha256"`
+}
+```
+
+`apiVersion: v1beta1` has no API group, the same form as `TaskSet`, which is
+the holos convention.  The header holds no holos version and no time, so the
+bytes depend only on the managed files and the tasks that wrote them.  A
+holos upgrade that renders the same files writes the same manifest.
+
+The digest is always the DigestSet object `{"sha256": "<hex>"}`, never the
+`sha256:<hex>` string, so the two forms are never mixed.
+
+### F2: Byte format
+
+**Decision: the specification fixes the bytes of the pretty-printed file.**
+
+- UTF-8, with no byte order mark.
+- A two-space indent, one key per line, as Go's `json.Encoder` writes with
+  `SetIndent("", "  ")`.
+- The key order of [F1](#f1-location-and-header): `apiVersion`, `kind`,
+  `tree`, `entries`; and in each entry `path`, `digest`, `component`,
+  `task`, `identity`.  `task` and `identity` are left out when empty.
+- LF line endings, and one final newline.
+- Go string escaping with `SetEscapeHTML(false)`: `<`, `>` and `&` are
+  written as they are, while `"`, `\`, control characters, U+2028 and
+  U+2029 are escaped as `encoding/json` escapes them.  A path can hold none
+  of `\` and the control characters ([F3](#f3-paths)), so in a path only
+  `"`, U+2028 and U+2029 are escaped; other strings, such as a component
+  key, follow the general rule.
+- An empty manifest has `"entries": []`.
+
+The sidecar digest ([F6](#f6-sidecar-digest)) covers these exact bytes, so
+two implementations that follow this list agree on it.
+
+RFC 8785 (JCS) and TUF canonical JSON are not used.  Both give one line with
+no whitespace, so every change is a change to the whole file.  OCI and DSSE
+digest the exact bytes they store and never canonicalize; a fixed
+pretty-print format follows that practice and keeps diffs readable.  The
+task identity, which nobody diffs, does use JCS
+([identity.md I1](identity.md#i1-identity-encoding)).
+
+The manifest holds no digest of itself.  A digest over the whole file
+cannot be stored in that file, and a digest over part of the file is hard
+to check with standard tools.  The sidecar holds it instead.
+
+### F3: Paths
+
+**Decision: paths are relative to the write-to directory and use `/`, with
+no `./`, no `..` element and no leading `/`.  Entries are sorted by the raw
+bytes of their paths.  A path that contains a newline, a backslash or any
+other control character is an error.**
+
+A path `p` is valid UTF-8, equals `path.Clean(p)` (so it has no empty
+element, no `.` or `..` element and no trailing `/`), and passes
+`filepath.IsLocal` once converted with `filepath.FromSlash`.  It holds no
+`\`, no C0 control character (U+0000 to U+001F) and no DEL (U+007F).  Two
+entries with the same path are an error.  Sorting by raw bytes, as Go's
+`sort.Strings` does, gives one order on every platform and in every locale.
+
+The character rule keeps every tool in agreement.  A newline would break
+the line format of the tree digest ([F5](#f5-tree-digest)) and of the
+sidecar.  GNU `sha256sum` escapes a file name that holds a `\` or a
+newline, and prefixes its line with `\`, so its output would no longer be
+the tree lines.  `\` is a separator on Windows, and control characters
+reach the JSON as escapes that other tools decode differently.  A sink that
+would write such a path fails the render.
+
+`holos.manifest.json` and `holos.manifest.json.sha256` at the root are
+reserved: a sink that declares either path fails at graph build, naming
+its canonical ID.
+
+### F4: Entries
+
+**Decision: each managed file has one entry.  An entry of a v1beta1 task
+carries the canonical task ID and the task identity.  An entry of an opaque
+node carries the component only.**
+
+- **v1beta1.**  `task` is the canonical ID
+  ([D3](schema.md#d3-task-naming-and-namespacing)) of the task whose
+  output the `Artifact` sink wrote: the producer of the sink's input, not
+  the sink, which copies bytes and runs alone.  `identity` is that
+  task's identity, so the entries of files that came from one shared run
+  show the same identity.  A task that runs alone
+  ([identity.md I6](identity.md#i6-tasks-that-run-alone)) has no identity,
+  and its entries carry `task` only.
+- **Opaque node.**  A v1alpha5 or v1alpha6 component has no tasks and no
+  identity ([rendering-migration.md](rendering-migration.md)), so its
+  entries carry `path`, `digest` and `component`.  Holos hashes each file
+  the node wrote after the node finishes.
+- **Directory artifact.**  A sink that writes a directory gives one entry
+  for each regular file under it, each with the same `task` and `identity`.
+
+`component` is the key of the component instance in the platform's
+`spec.components` ([D3](schema.md#d3-task-naming-and-namespacing)), the
+same key that prefixes the canonical task ID.  It is not the component
+path: a platform that renders one component on several clusters lists the
+same path once per cluster, so only the key tells the instances apart.
+`--selector` is a label selector: it matches labels, and the keys of the
+instances it selects are what pruning compares with `component`
+([F7](#f7-pruning-rules)).  The file path already says where the file is.
+
+The identity changes whenever an input changes, even when the output bytes
+stay the same; it is kept anyway, because it is how a reader sees which
+files one run produced.
+
+### F5: Tree digest
+
+**Decision: `tree` is the lowercase hex sha256 over the lines
+`<hex>  <path>\n`, one for each entry, in entry order.**
+
+`<hex>` is the entry's `digest.sha256`, two spaces separate it from the
+path, and each line ends in LF.  This is the in-toto `dirHash` form: Go's
+`golang.org/x/mod/sumdb/dirhash` Hash1 computes the same sha256, but prints
+it as `h1:` and base64, so holos prints hex.  The manifest and its sidecar
+are not entries, so they are not part of the tree.  With no entries, the
+tree is the sha256 of no bytes,
+`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+
+The tree means "this set of files with this content".  It does not change
+when only the manifest's formatting, a task ID or an identity changes, and
+after a render of every component it can be computed again from disk with
+standard tools (see the [worked example](#worked-example)).  After a render
+with `--selector`, the entries of the other components are carried over
+from the previous manifest ([F7](#f7-pruning-rules)) and are not hashed
+again, so if one of those files was changed by hand, the tree describes
+the recorded content, not the disk.
+
+### F6: Sidecar digest
+
+**Decision: `holos.manifest.json.sha256` holds the sha256 of the exact
+manifest bytes, in the GNU `sha256sum` form
+`<lowercase hex>  holos.manifest.json\n`.**
+
+`sha256sum -c holos.manifest.json.sha256`, run in the write-to directory,
+checks it, and the SLSA generic generator can read it.  The sidecar means
+"these exact manifest bytes"; the tree means "these files".  Signing and
+attestation tools can use either: cosign can `sign-blob` or `attest-blob`
+the manifest, and an in-toto statement can name a `dirHash` subject or one
+subject for each entry.  SBOM, signing and attestation are not part of this
+design.
+
+## Pruning
+
+### F7: Pruning rules
+
+**Decision: after a render, holos deletes each file that the previous
+manifest lists for a selected component and that this render did not
+write, even when the file was changed by hand, with a warning.  The first
+render, with no previous manifest, prunes nothing.**
+
+Holos owns exactly the paths that a manifest listed.  The rules:
+
+1. **Read and check the previous manifest first.**  Before any task runs,
+   holos reads `holos.manifest.json` through an `os.OpenRoot` of the
+   write-to directory.  None means a first render: prune nothing.  The
+   file comes from disk, so holos does not trust it: each entry must pass
+   the rules of [F3](#f3-paths) again, `filepath.IsLocal` included, and
+   must not name the manifest or its sidecar.  A manifest that does not
+   parse, or an entry that breaks a rule, fails the render with the file
+   and the entry; deleting the manifest starts over from a first render.
+   A sidecar that does not match warns and changes nothing else.
+2. **Selected components only.**  The stale set is the entries whose
+   component key names a component instance selected in this render and
+   whose path this render did not write.  With no `--selector`, every
+   component is selected, so the files of a component removed from the
+   platform are stale.  With a selector, the entries of the other components
+   are left alone and carried into the new manifest as they are.  A path
+   that this render wrote belongs to its new writer, whatever the old entry
+   said.
+3. **Delete through the root, regular files only.**  A path in this
+   render's written set is never deleted.  For each stale path, holos
+   checks each parent element with `Lstat` through the `os.Root`, and
+   refuses the path with a warning, leaving it and dropping its entry, if
+   any parent is a symlink or not a directory; a missing parent means the
+   path is already gone.  Then holos calls `Lstat` on the path itself.  A
+   path that does not exist is skipped (ENOENT is ignored).  A path that is
+   not a regular file, such as a symlink or a directory, is left in place
+   with a warning, and holos stops owning it.  A regular file is read and
+   hashed: when its sha256 is not the recorded digest, holos warns that the
+   file was changed by hand and is being deleted, naming the path.  Then holos removes it.  Holos
+   never calls `RemoveAll`.
+4. **Remove emptied directories.**  After a delete, holos removes each
+   parent directory that is now empty, up to but not including the
+   write-to directory, and stops at the first one that is not empty.
+
+Deleting a file that was changed by hand loses the edit.  The gain is a
+clean tree: the deploy tree holds only what the platform renders, and the
+warning says what happened.
+
+### F8: The order of writes
+
+**Decision: only after every task succeeds does holos prune, then write the
+manifest, then the sidecar, each atomically.**
+
+Sinks write their artifacts atomically as each finishes
+([R8](rendering.md#r8-failure-semantics)).  When the last task succeeds,
+holos prunes ([F7](#f7-pruning-rules)), then writes the manifest, then the
+sidecar.  Each write materializes a temporary file under the write-to
+directory and renames it into place through the `os.Root`.
+
+A failed render prunes nothing and leaves the previous manifest, which
+still lists every path that holos owned, so the next render prunes what
+this one would have.  A crash between the manifest and the sidecar leaves a
+sidecar that does not match: `sha256sum -c` reports it, and the next render
+writes both again.
+
+## Worked example
+
+A platform renders `components/valkey` on two clusters, as the component
+instances `east:valkey` and `west:valkey`: one path, two keys.  Both render
+the `valkey` chart with the values of the [identity.md worked
+example](identity.md#worked-example-two-components-share-one-render), so
+their `helm` tasks have the same identity and `helm template` runs once.
+Each instance's `deploy` sink writes
+`clusters/<cluster>/components/valkey/valkey.gen.yaml`.  Both files hold the
+same bytes:
+
+```yaml
+---
+# Source: valkey/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey
+data:
+  maxmemory: "256mb"
+```
+
+A v1alpha6 component, instance `east:legacy`, is an opaque node and writes
+`clusters/east/components/legacy/legacy.gen.yaml`:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: legacy
+```
+
+The render writes `deploy/holos.manifest.json`:
+
+```json
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "af80da0e5fcde35aa364d065430149892487a2f71d7396adfcf7c042a9f40bae",
+  "entries": [
+    {
+      "path": "clusters/east/components/legacy/legacy.gen.yaml",
+      "digest": {
+        "sha256": "98030662fb34d155edfdd255f7102b9b150a5c7fdd2e8802e2301a9c77d1056c"
+      },
+      "component": "east:legacy"
+    },
+    {
+      "path": "clusters/east/components/valkey/valkey.gen.yaml",
+      "digest": {
+        "sha256": "b58fe32da957b7066543a116e065dc69ba1fe83ab23def14c24be4303df001d7"
+      },
+      "component": "east:valkey",
+      "task": "east:valkey:helm",
+      "identity": "c128b3717eef5746ef2a2f0f276d789a2eeab1d06019849bd768c966a080cc78"
+    },
+    {
+      "path": "clusters/west/components/valkey/valkey.gen.yaml",
+      "digest": {
+        "sha256": "b58fe32da957b7066543a116e065dc69ba1fe83ab23def14c24be4303df001d7"
+      },
+      "component": "west:valkey",
+      "task": "west:valkey:helm",
+      "identity": "c128b3717eef5746ef2a2f0f276d789a2eeab1d06019849bd768c966a080cc78"
+    }
+  ]
+}
+```
+
+The two valkey entries have the same identity, because one run produced
+both.  Their task IDs, `east:valkey:helm` and `west:valkey:helm`, split at
+the last colon into the component key and the task name (D3).  The legacy
+entry has no task and no identity.  The render then writes
+`deploy/holos.manifest.json.sha256`:
+
+```text
+a10f5fe38a276ddb55d4a9720f19c40e6fe15edd7d874bb8c02fff145e4c7aa3  holos.manifest.json
+```
+
+Both digests can be checked from the write-to directory with standard
+tools:
+
+```console
+$ cd deploy
+$ sha256sum -c holos.manifest.json.sha256
+holos.manifest.json: OK
+$ jq -j '.entries[].path + "\u0000"' holos.manifest.json | xargs -0 sha256sum | sha256sum
+af80da0e5fcde35aa364d065430149892487a2f71d7396adfcf7c042a9f40bae  -
+```
+
+The second command hashes the files in entry order, which `sha256sum`
+prints as the tree lines of [F5](#f5-tree-digest).
+
+If the next render drops `east:legacy` from the platform, its entry is
+stale: holos deletes `clusters/east/components/legacy/legacy.gen.yaml`,
+then the empty `clusters/east/components/legacy` directory, then writes a
+manifest with two entries.  With a `--selector` that selects only the
+`west` cluster's instances, the `east:legacy` entry is not stale, and the
+new manifest carries it unchanged.
+
+## Not in this chapter
+
+Separate work specifies:
+
+- a lock on the write-to directory, so two holos processes cannot prune and
+  write the manifest at the same time;
+- a `--no-prune` flag and the wording of the prune messages;
+- how to resolve a merge conflict on the manifest, and the risk of an
+  Argo CD Application that recurses into the write-to directory;
+- a CI check that runs `sha256sum -c` on the sidecar.
