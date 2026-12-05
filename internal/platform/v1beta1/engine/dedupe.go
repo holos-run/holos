@@ -72,6 +72,7 @@ func (e *engine) dedupe(t *task, run dag.RunFunc) dag.RunFunc {
 			}
 			return run(ctx)
 		}
+		e.recordIdentity(t.id, ident)
 
 		e.memo.mu.Lock()
 		r, ok := e.memo.runs[ident]

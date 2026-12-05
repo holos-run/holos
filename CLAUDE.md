@@ -25,7 +25,10 @@ the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
 adds one opaque node per v1alpha5 or v1alpha6 component and one shared vendor
 node per Helm chart, runs the graph, and writes Artifact sinks atomically.
 Tasks with the same identity (identity.md, `internal/identity`) share one run
-within a render; each gets its own copy of the output.  A
+within a render; each gets its own copy of the output.  After every task
+succeeded the engine writes `holos.manifest.json` and its sidecar at the root
+of the write-to directory (manifest.md, `internal/manifest`); `holos render
+component` and v1alpha5 or v1alpha6 platforms write none.  A
 v1alpha5 or v1alpha6 platform keeps one `holos render component` subprocess
 per component.  `holos render component` runs one v1beta1 component with
 `(*TaskSet).Build` on the same scheduler.

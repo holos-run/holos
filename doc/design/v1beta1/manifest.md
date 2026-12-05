@@ -147,7 +147,11 @@ node carries the component only.**
 - **v1beta1.**  `task` is the canonical ID
   ([D3](schema.md#d3-task-naming-and-namespacing)) of the task whose
   output the `Artifact` sink wrote: the producer of the sink's input, not
-  the sink, which copies bytes and runs alone.  `identity` is that
+  the sink, which copies bytes and runs alone.  Each file names its own
+  producer, the task whose output is the file's store path or a directory
+  above it, so the files of a directory input that several tasks built
+  name different tasks.  A file no task produced, one the component loaded
+  from its own directory, names the sink.  `identity` is that
   task's identity, so the entries of files that came from one shared run
   show the same identity.  A task that runs alone
   ([identity.md I6](identity.md#i6-tasks-that-run-alone)) has no identity,
@@ -157,7 +161,8 @@ node carries the component only.**
   entries carry `path`, `digest` and `component`.  Holos hashes each file
   the node wrote after the node finishes.
 - **Directory artifact.**  A sink that writes a directory gives one entry
-  for each regular file under it, each with the same `task` and `identity`.
+  for each regular file under it, each with the `task` and `identity` of
+  its own producer.
 
 `component` is the key of the component instance in the platform's
 `spec.components` ([D3](schema.md#d3-task-naming-and-namespacing)), the
@@ -372,6 +377,66 @@ then the empty `clusters/east/components/legacy` directory, then writes a
 manifest with two entries.  With a `--selector` that selects only the
 `west` cluster's instances, the `east:legacy` entry is not stale, and the
 new manifest carries it unchanged.
+
+## Implementation notes
+
+`internal/manifest` encodes, checks, reads and writes the manifest and its
+sidecar; the engine, `internal/platform/v1beta1/engine` (`manifest.go`),
+gathers the entries and decides what carries over.  These choices fill what
+the decisions leave open:
+
+- **Scope.**  Only `holos render platform` of a v1beta1 platform writes a
+  manifest.  `holos render component` writes none, and neither does a
+  v1alpha5 or v1alpha6 platform.  An empty platform, or a selector that
+  matches nothing, still writes one.
+- **Entries.**  A v1beta1 sink records its final path when it writes it.
+  After the render, holos hashes the file, or walks a directory artifact and
+  hashes each regular file under it.  The task of an entry is the producer
+  of the file's store path: the task whose output is that path or a
+  directory above it, so the files of a directory input built by several
+  tasks name each its own producer.  A sink whose input no task produced, a
+  file loaded from the component directory, names the sink, which runs
+  alone, so the entry has no identity.  The engine records each task's
+  identity when it computes it at dispatch.  An opaque node records each
+  file its store saves.
+- **Paths.**  A v1beta1 sink whose final path breaks F3, or names the
+  manifest or its sidecar or a path under them, fails at graph build,
+  naming its canonical ID.  A v1alpha5 or v1alpha6 component that declares
+  the manifest or its sidecar fails there too.  A file under a directory
+  artifact, or a file an opaque node wrote, is checked when the manifest is
+  built, after the tasks ran: a path that breaks F3 fails the render, and
+  writes no manifest.
+- **Previous manifest.**  It is read before the components compile.  Holos
+  decodes it strictly: an unknown field, a key that differs from its field
+  name in case, a key repeated in one object, data after the object,
+  another `apiVersion` or `kind`, an entry whose digest is not 64 lowercase
+  hex digits, an entry with no component, or an entry under the path of
+  another fails the render, like a broken path rule.  `holos.manifest.json`
+  rejects the same entries when it is built.  A missing sidecar, a sidecar
+  that does not match, and a `tree` that is not the digest of the entries
+  each warn.
+- **Replaced entries.**  A previous entry that this render replaced is
+  dropped, whatever its component: one at a path this render wrote, at or
+  under a directory artifact this render wrote or removed (an empty
+  directory input written in place), under a file this render wrote, or
+  above a file this render wrote.
+- **Selector.**  The components are a subset when `--selector` is given at
+  all.  A previous entry of a component not selected, and not replaced, is
+  carried over.
+- **Pruning.**  F7 is not implemented yet.  The engine computes the stale
+  entries and passes them to a prune step that deletes nothing and keeps
+  them: each stale file stays on disk and stays in the manifest, so the
+  pruning that lands later can still find and delete it.  A kept entry is
+  hashed again from disk, through an `os.Root` after the parent walk of F7
+  rule 3, so its digest is the file as it is now; an entry whose file is
+  gone, is no longer a regular file, or has a parent that is missing, a
+  file or a symlink, is dropped.  An info
+  line names each kept file and says that pruning is not implemented yet.
+  Once pruning lands, the step deletes the stale files and keeps none.
+- **Writes.**  Each file is written as `<name>.holos-new` through an
+  `os.Root`, synced, and renamed into place; then the write-to directory is
+  synced, best effort.  The two temporary names are reserved like the
+  manifest and its sidecar.
 
 ## Not in this chapter
 

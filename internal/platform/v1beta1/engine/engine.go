@@ -28,7 +28,10 @@
 //     allowDuplicates, Kustomize tasks that may read more than their inputs,
 //     and opaque nodes always run alone.
 //  5. Write.  Artifact sinks write atomically (R8); see
-//     [v1beta1.RecoverArtifact].
+//     [v1beta1.RecoverArtifact].  Once every task succeeded, holos writes
+//     holos.manifest.json and its sidecar holos.manifest.json.sha256 at the
+//     root of the write-to directory (manifest.md).  The previous manifest is
+//     read and checked before any task runs, and a failed render leaves it.
 //
 // A v1alpha6 platform does not use the engine.
 package engine
@@ -46,6 +49,7 @@ import (
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/logger"
+	"github.com/holos-run/holos/internal/manifest"
 	"github.com/holos-run/holos/internal/util"
 )
 
@@ -66,6 +70,12 @@ type Config struct {
 	// Stderr receives the standard error of the commands tasks run, one whole
 	// line at a time, each line prefixed with its component key.
 	Stderr io.Writer
+	// Subset is set when a selector chose the components, so they may be a
+	// subset of the platform: the previous manifest entries of the components
+	// not selected carry over into the new manifest (manifest.md F7).  When
+	// false every component of the platform is selected, and the previous
+	// entries of a component removed from the platform are stale.
+	Subset bool
 }
 
 // Render renders the components of a v1beta1 platform, selected and sorted
@@ -80,6 +90,9 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}, memo: newMemo()}
 	defer e.cleanup(ctx)
 
+	if err := e.readPrevious(ctx); err != nil {
+		return err
+	}
 	units, err := e.compile(ctx, components)
 	if err != nil {
 		return err
@@ -92,6 +105,9 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 		return err
 	}
 	if err := e.run(ctx, g, units); err != nil {
+		return err
+	}
+	if err := e.writeManifest(ctx, units); err != nil {
 		return err
 	}
 
@@ -138,8 +154,15 @@ type engine struct {
 	// (identity.md I5).
 	memo *memo
 
+	// previous is the manifest the render found before any task ran, nil
+	// for a first render (manifest.md F7).
+	previous *manifest.Previous
+
 	mu       sync.Mutex
 	tempDirs []string
+	// identities holds the identity of each v1beta1 task that has one, by
+	// canonical ID, for its manifest entries (manifest.md F4).
+	identities map[string]string
 }
 
 // trackTempDir registers a build temp directory for removal after the render.

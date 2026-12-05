@@ -47,7 +47,12 @@ stderr -count=1 '^rendered project'
 stderr -count=1 '^rendered planboard'
 stderr -count=1 '^rendered extra'
 stderr -count=1 '^rendered platform'
-exec diff -r $WORK/alpha6/deploy $WORK/beta1/deploy
+# The engine adds holos.manifest.json and its sidecar (manifest.md); the
+# rendered files are the same.
+exists deploy/holos.manifest.json
+exists deploy/holos.manifest.json.sha256
+! exists $WORK/alpha6/deploy/holos.manifest.json
+exec diff -r -x holos.manifest.json -x holos.manifest.json.sha256 $WORK/alpha6/deploy $WORK/beta1/deploy
 ! stdout .
 
 # Two components writing the same file fail the render, naming both.

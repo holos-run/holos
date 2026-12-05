@@ -23,6 +23,7 @@ Package core contains schemas for a [Platform](<#Platform>) and [TaskSet](<#Task
 - [type Command](<#Command>)
 - [type Component](<#Component>)
 - [type Dependency](<#Dependency>)
+- [type Digest](<#Digest>)
 - [type File](<#File>)
 - [type FileContent](<#FileContent>)
 - [type FileContentMap](<#FileContentMap>)
@@ -34,6 +35,8 @@ Package core contains schemas for a [Platform](<#Platform>) and [TaskSet](<#Task
 - [type Kind](<#Kind>)
 - [type Kustomization](<#Kustomization>)
 - [type Kustomize](<#Kustomize>)
+- [type Manifest](<#Manifest>)
+- [type ManifestEntry](<#ManifestEntry>)
 - [type Metadata](<#Metadata>)
 - [type Platform](<#Platform>)
 - [type PlatformSpec](<#PlatformSpec>)
@@ -260,6 +263,18 @@ Dependency represents one explicit ordering edge declared in [Task.DependsOn](<#
 type Dependency struct{}
 ```
 
+<a name="Digest"></a>
+## type [Digest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L459-L462>)
+
+Digest represents an in\-toto DigestSet.
+
+```go
+type Digest struct {
+    // SHA256 is the lowercase hex sha256.
+    SHA256 string `json:"sha256" yaml:"sha256"`
+}
+```
+
 <a name="File"></a>
 ## type [File](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L232-L235>)
 
@@ -384,6 +399,50 @@ type Kustomize struct {
     Kustomization Kustomization `json:"kustomization" yaml:"kustomization"`
     // Files holds file contents for kustomize, e.g. patch files.
     Files FileContentMap `json:"files,omitempty" yaml:"files,omitempty"`
+}
+```
+
+<a name="Manifest"></a>
+## type [Manifest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L427-L438>)
+
+Manifest lists every file that holos manages under the write\-to directory. holos render platform writes it as holos.manifest.json at the root of the write\-to directory after each successful render of a v1beta1 platform, with the sha256 of its exact bytes in holos.manifest.json.sha256. A failed render leaves the previous manifest. A v1alpha5 or v1alpha6 platform, and holos render component, write no manifest. See doc/design/v1beta1/manifest.md.
+
+```go
+type Manifest struct {
+    // APIVersion represents the versioned schema of the resource.
+    APIVersion string `json:"apiVersion" yaml:"apiVersion" cue:"\"v1beta1\""`
+    // Kind represents the type of the resource.
+    Kind string `json:"kind" yaml:"kind" cue:"\"Manifest\""`
+    // Tree is the tree digest of the managed files: the lowercase hex sha256
+    // over the lines "<hex>  <path>\n", one for each entry, in entry order.
+    Tree string `json:"tree" yaml:"tree"`
+    // Entries lists one entry per managed file, sorted by the raw bytes of the
+    // path.
+    Entries []ManifestEntry `json:"entries" yaml:"entries"`
+}
+```
+
+<a name="ManifestEntry"></a>
+## type [ManifestEntry](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L441-L456>)
+
+ManifestEntry represents one managed file.
+
+```go
+type ManifestEntry struct {
+    // Path is relative to the write-to directory, uses "/" and is in
+    // path.Clean form.  It holds no "\", no control character and no DEL.
+    Path string `json:"path" yaml:"path"`
+    // Digest is an in-toto DigestSet of the file's bytes.
+    Digest Digest `json:"digest" yaml:"digest"`
+    // Component is the key of the component instance that rendered the
+    // file, as the platform's spec.components names it.
+    Component string `json:"component" yaml:"component"`
+    // Task is the canonical ID of the task that produced the file's bytes.
+    // Empty for the opaque node of a v1alpha5 or v1alpha6 component.
+    Task string `json:"task,omitempty" yaml:"task,omitempty"`
+    // Identity is the identity of that task.  Empty for an opaque node and
+    // for a task that runs alone.
+    Identity string `json:"identity,omitempty" yaml:"identity,omitempty"`
 }
 ```
 

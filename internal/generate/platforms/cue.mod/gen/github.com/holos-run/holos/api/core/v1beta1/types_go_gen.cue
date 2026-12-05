@@ -454,3 +454,57 @@ package core
 	// `app.holos.run/description` to customize the log message of each TaskSet.
 	annotations?: {[string]: string} @go(Annotations,map[string]string)
 }
+
+// Manifest lists every file that holos manages under the write-to
+// directory.  holos render platform writes it as holos.manifest.json at the
+// root of the write-to directory after each successful render of a v1beta1
+// platform, with the sha256 of its exact bytes in holos.manifest.json.sha256.
+// A failed render leaves the previous manifest.  A v1alpha5 or v1alpha6
+// platform, and holos render component, write no manifest.  See
+// doc/design/v1beta1/manifest.md.
+#Manifest: {
+
+	// APIVersion represents the versioned schema of the resource.
+	apiVersion: string & "v1beta1" @go(APIVersion)
+
+	// Kind represents the type of the resource.
+	kind: string & "Manifest" @go(Kind)
+
+	// Tree is the tree digest of the managed files: the lowercase hex sha256
+	// over the lines "<hex>  <path>\n", one for each entry, in entry order.
+	tree: string @go(Tree)
+
+	// Entries lists one entry per managed file, sorted by the raw bytes of the
+	// path.
+	entries: [...#ManifestEntry] @go(Entries,[]ManifestEntry)
+}
+
+// ManifestEntry represents one managed file.
+#ManifestEntry: {
+
+	// Path is relative to the write-to directory, uses "/" and is in
+	// path.Clean form.  It holds no "\", no control character and no DEL.
+	path: string @go(Path)
+
+	// Digest is an in-toto DigestSet of the file's bytes.
+	digest: #Digest @go(Digest)
+
+	// Component is the key of the component instance that rendered the
+	// file, as the platform's spec.components names it.
+	component: string @go(Component)
+
+	// Task is the canonical ID of the task that produced the file's bytes.
+	// Empty for the opaque node of a v1alpha5 or v1alpha6 component.
+	task?: string @go(Task)
+
+	// Identity is the identity of that task.  Empty for an opaque node and
+	// for a task that runs alone.
+	identity?: string @go(Identity)
+}
+
+// Digest represents an in-toto DigestSet.
+#Digest: {
+
+	// SHA256 is the lowercase hex sha256.
+	sha256: string @go(SHA256)
+}

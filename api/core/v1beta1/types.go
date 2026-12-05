@@ -416,3 +416,47 @@ type Component struct {
 	// `app.holos.run/description` to customize the log message of each TaskSet.
 	Annotations map[string]string `json:"annotations,omitempty" yaml:"annotations,omitempty"`
 }
+
+// Manifest lists every file that holos manages under the write-to
+// directory.  holos render platform writes it as holos.manifest.json at the
+// root of the write-to directory after each successful render of a v1beta1
+// platform, with the sha256 of its exact bytes in holos.manifest.json.sha256.
+// A failed render leaves the previous manifest.  A v1alpha5 or v1alpha6
+// platform, and holos render component, write no manifest.  See
+// doc/design/v1beta1/manifest.md.
+type Manifest struct {
+	// APIVersion represents the versioned schema of the resource.
+	APIVersion string `json:"apiVersion" yaml:"apiVersion" cue:"\"v1beta1\""`
+	// Kind represents the type of the resource.
+	Kind string `json:"kind" yaml:"kind" cue:"\"Manifest\""`
+	// Tree is the tree digest of the managed files: the lowercase hex sha256
+	// over the lines "<hex>  <path>\n", one for each entry, in entry order.
+	Tree string `json:"tree" yaml:"tree"`
+	// Entries lists one entry per managed file, sorted by the raw bytes of the
+	// path.
+	Entries []ManifestEntry `json:"entries" yaml:"entries"`
+}
+
+// ManifestEntry represents one managed file.
+type ManifestEntry struct {
+	// Path is relative to the write-to directory, uses "/" and is in
+	// path.Clean form.  It holds no "\", no control character and no DEL.
+	Path string `json:"path" yaml:"path"`
+	// Digest is an in-toto DigestSet of the file's bytes.
+	Digest Digest `json:"digest" yaml:"digest"`
+	// Component is the key of the component instance that rendered the
+	// file, as the platform's spec.components names it.
+	Component string `json:"component" yaml:"component"`
+	// Task is the canonical ID of the task that produced the file's bytes.
+	// Empty for the opaque node of a v1alpha5 or v1alpha6 component.
+	Task string `json:"task,omitempty" yaml:"task,omitempty"`
+	// Identity is the identity of that task.  Empty for an opaque node and
+	// for a task that runs alone.
+	Identity string `json:"identity,omitempty" yaml:"identity,omitempty"`
+}
+
+// Digest represents an in-toto DigestSet.
+type Digest struct {
+	// SHA256 is the lowercase hex sha256.
+	SHA256 string `json:"sha256" yaml:"sha256"`
+}

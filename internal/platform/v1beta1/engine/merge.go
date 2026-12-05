@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/holos-run/holos/internal/dag"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/logger"
+	"github.com/holos-run/holos/internal/manifest"
 )
 
 // CanonicalID returns the canonical ID of a task, <component-key>:<task-name>
@@ -124,11 +126,39 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 	for name, targets := range g.External {
 		m.external[id(name)] = targets
 	}
+	u.outputs = make(map[string]string, len(ts.Spec.Tasks))
+	u.artifacts = make(map[string]sinkInfo, len(g.Sinks))
+	for _, name := range g.Names {
+		if output := ts.Spec.Tasks[name].Output; output != "" {
+			u.outputs[string(output)] = name
+		}
+	}
 	for _, path := range slices.Sorted(maps.Keys(g.Sinks)) {
-		if err := m.addSink(path, declarer{name: id(g.Sinks[path])}); err != nil {
+		name := g.Sinks[path]
+		if err := checkManifestPath(path, id(name)); err != nil {
 			return err
 		}
-		u.sinks = append(u.sinks, filepath.Join(u.opts.AbsWriteTo(), path))
+		if err := m.addSink(path, declarer{name: id(name)}); err != nil {
+			return err
+		}
+		dest := filepath.Join(u.opts.AbsWriteTo(), path)
+		u.sinks = append(u.sinks, dest)
+		u.artifacts[dest] = sinkInfo{id: id(name), input: string(ts.Spec.Tasks[name].Inputs[0])}
+	}
+	return nil
+}
+
+// checkManifestPath checks the final path of a v1beta1 sink, named by its
+// canonical ID, against the path rules of manifest.md F3: a path the
+// manifest cannot list, or the path of the manifest or its sidecar, fails
+// the render before any task runs.
+func checkManifestPath(p, id string) error {
+	slash := path.Clean(filepath.ToSlash(p))
+	if manifest.Reserved(slash) {
+		return errors.Format("task %s: artifact path %s: reserved for %s", id, p, manifest.Name)
+	}
+	if err := manifest.CheckPath(slash); err != nil {
+		return errors.Format("task %s: artifact %w", id, err)
 	}
 	return nil
 }
@@ -183,6 +213,9 @@ func (m *merger) addOpaque(u *unit) error {
 		return errors.Wrap(err)
 	}
 	for _, path := range declaredPaths(u.buildPlan) {
+		if manifest.Reserved(filepath.ToSlash(filepath.Clean(path))) {
+			return errors.Format("component %s: artifact path %s: reserved for %s", u.key, path, manifest.Name)
+		}
 		if err := m.addSink(path, declarer{name: "render component " + u.key, legacy: true}); err != nil {
 			return err
 		}
