@@ -1,0 +1,34 @@
+# A platform whose type meta says v1beta1 but whose CUE uses the v1alpha6
+# author #Platform has a list at spec.components.  A v1beta1 platform keys each
+# component by its component key (schema.md D3), so the load fails with a short
+# error that says what to do and gives CUE positions, and does not print the
+# list.
+
+mkdir $WORK/mixed
+cd $WORK/mixed
+exec holos init platform v1alpha6 --force
+cp $WORK/fixtures/typemeta.yaml platform/typemeta.yaml
+cp $WORK/fixtures/components.cue platform/components.cue
+! exec holos render platform
+stderr -count=2 'spec.components is a list, the v1alpha6 author #Platform shape; a v1beta1 platform keys each component by its component key \(schema.md D3\): import the author/v1beta1 #Platform'
+stderr 'api/author/v1alpha6/definitions.cue:\d+:\d+'
+stderr 'platform/platform.gen.cue:\d+:\d+'
+! stderr 'cilium'
+! stderr 'cannot use value'
+
+-- fixtures/typemeta.yaml --
+kind: Platform
+apiVersion: v1beta1
+-- fixtures/components.cue --
+package holos
+
+platform: components: {
+	cilium: {
+		name: "cilium"
+		path: "components/cilium"
+	}
+	podinfo: {
+		name: "podinfo"
+		path: "components/podinfo"
+	}
+}

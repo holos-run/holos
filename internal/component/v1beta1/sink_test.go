@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +76,9 @@ func TestOnceWithLockWaiterSeesFailure(t *testing.T) {
 	// Another holder has the lock and releases it without creating path.
 	lockDir := path + ".lock"
 	require.NoError(t, os.Mkdir(lockDir, 0o777))
-	go func() { _ = os.Remove(lockDir) }()
+	// Release only after the waiter has found the lock held: removed any
+	// sooner, the waiter takes the lock itself and calls fn.
+	time.AfterFunc(300*time.Millisecond, func() { _ = os.Remove(lockDir) })
 	err := onceWithLock(newTestLogger(), t.Context(), path, func() error {
 		t.Fatal("a waiter must not call fn")
 		return nil
