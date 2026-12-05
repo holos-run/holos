@@ -228,6 +228,28 @@ type Previous struct {
 	TreeMatches bool
 }
 
+// conflictAdvice says how to resolve a merge conflict on the manifest: render
+// once with each side's manifest, so each render prunes the files its side
+// lists.
+const conflictAdvice = "take " + Name + " and " + SidecarName + " from one side (git checkout --ours) and render, " +
+	"then take both from the other side (git checkout --theirs) and render again, " +
+	"so each render prunes the old files its side lists (see Merge conflicts in the v1beta1 upgrade guide); " +
+	deleteCaveat
+
+// deleteCaveat warns that deleting the manifest loses what it records.
+const deleteCaveat = "do not delete it: without it holos no longer prunes the old files it lists"
+
+// hasConflictMarkers reports whether data has a line that starts a git
+// conflict.
+func hasConflictMarkers(data []byte) bool {
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if bytes.HasPrefix(line, []byte("<<<<<<< ")) || bytes.Equal(line, []byte("=======")) || bytes.HasPrefix(line, []byte(">>>>>>> ")) {
+			return true
+		}
+	}
+	return false
+}
+
 // Read reads and checks the manifest in the write-to directory dir through
 // an [os.Root] (F7 rule 1).  It returns nil and no error when dir or the
 // manifest does not exist: a first render.  The file comes from disk, so it
@@ -253,7 +275,10 @@ func Read(dir string) (*Previous, error) {
 	}
 	m, err := Decode(data)
 	if err != nil {
-		return nil, errors.Format("previous manifest %s: %w; delete it to render as a first render", file, err)
+		if hasConflictMarkers(data) {
+			return nil, errors.Format("previous manifest %s has git conflict markers: %w; %s", file, err, conflictAdvice)
+		}
+		return nil, errors.Format("previous manifest %s: %w; restore it with git checkout and render again; %s", file, err, deleteCaveat)
 	}
 	sidecar, err := root.ReadFile(SidecarName)
 	return &Previous{

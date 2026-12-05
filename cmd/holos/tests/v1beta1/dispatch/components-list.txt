@@ -10,7 +10,7 @@ exec holos init platform v1alpha6 --force
 cp $WORK/fixtures/typemeta.yaml platform/typemeta.yaml
 cp $WORK/fixtures/components.cue platform/components.cue
 ! exec holos render platform
-stderr -count=1 'spec.components is a list, the v1alpha6 author #Platform shape; a v1beta1 platform keys each component by its component key \(schema.md D3\): import the author/v1beta1 #Platform'
+stderr -count=1 'spec.components is a list, the v1alpha6 author #Platform shape; a v1beta1 platform keys each component by its component key: import the author/v1beta1 #Platform \(see Import the v1beta1 author platform in the v1beta1 upgrade guide\)'
 stderr -count=1 '^spec.components is a list at:$'
 stderr 'api/author/v1alpha6/definitions.cue:\d+:\d+'
 stderr 'platform/platform.gen.cue:\d+:\d+'

@@ -342,5 +342,5 @@ func TestWarnNoTypeMeta(t *testing.T) {
 	})
 	out := logs.String()
 	assert.Equal(t, 1, strings.Count(out, "level=WARN"))
-	assert.Contains(t, out, "2 components have no typemeta.yaml: rendering as v1alpha5: components/a, components/c; add typemeta.yaml with apiVersion v1alpha5 to silence this")
+	assert.Contains(t, out, "2 components have no typemeta.yaml: rendering as v1alpha5: components/a, components/c; add typemeta.yaml with the component's apiVersion to silence this")
 }

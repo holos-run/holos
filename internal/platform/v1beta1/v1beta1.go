@@ -81,8 +81,8 @@ func truncate(s string, n int) string {
 
 // componentsListMsg explains a list-shaped spec.components.
 const componentsListMsg = "spec.components is a list, the v1alpha6 author #Platform shape; " +
-	"a v1beta1 platform keys each component by its component key (schema.md D3): " +
-	"import the author/v1beta1 #Platform"
+	"a v1beta1 platform keys each component by its component key: " +
+	"import the author/v1beta1 #Platform (see Import the v1beta1 author platform in the v1beta1 upgrade guide)"
 
 // checkComponentsShape fails when spec.components of the platform value v is
 // a list.  A list is the shape of the v1alpha6 author #Platform; a v1beta1

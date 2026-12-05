@@ -14,8 +14,9 @@ or fixed.  Make every docs change here.
 | `v1alpha5/` | v1alpha5    | `/docs/v1alpha5/` |
 | `v1beta1/`  | v1beta1     | not mounted yet  |
 
-`v1beta1/` holds only the generated API reference, so it is current when the
-v1beta1 docs are written.  No site mounts it yet.
+`v1beta1/` holds its root page `_index.md`, the upgrade guide `upgrade.md`
+and the generated API reference.  No site mounts it yet.  The release notes
+of each holos release are in `doc/releases/`, outside the Hugo tree.
 
 ## Layout
 

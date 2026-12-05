@@ -243,6 +243,25 @@ func TestReadWrite(t *testing.T) {
 		t.Errorf("previous: %+v", prev)
 	}
 
+	// A manifest that does not decode fails, and says not to delete it.
+	if err := os.WriteFile(filepath.Join(dir, Name), []byte("{"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir); err == nil || !strings.Contains(err.Error(), "restore it with git checkout") || !strings.Contains(err.Error(), "do not delete it") {
+		t.Errorf("bad manifest: %v", err)
+	}
+	// A manifest with git conflict markers says how to resolve the conflict.
+	conflict := "<<<<<<< HEAD\n" + exampleManifest + "=======\n" + exampleManifest + ">>>>>>> other\n"
+	if err := os.WriteFile(filepath.Join(dir, Name), []byte(conflict), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir); err == nil || !strings.Contains(err.Error(), "has git conflict markers") || !strings.Contains(err.Error(), "git checkout --ours") {
+		t.Errorf("conflict: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, Name), []byte(exampleManifest), 0o666); err != nil {
+		t.Fatal(err)
+	}
+
 	// A sidecar that does not match is reported, not an error.
 	if err := os.WriteFile(filepath.Join(dir, SidecarName), []byte("x\n"), 0o666); err != nil {
 		t.Fatal(err)

@@ -231,8 +231,14 @@ Holos owns exactly the paths that a manifest listed.  The rules:
    the rules of [F3](#f3-paths) again, `filepath.IsLocal` included, and
    must not name the manifest or its sidecar.  A manifest that does not
    parse, or an entry that breaks a rule, fails the render with the file
-   and the entry; deleting the manifest starts over from a first render.
-   A sidecar that does not match warns and changes nothing else.
+   and the entry.  Deleting the manifest starts over from a first render,
+   but holos then no longer prunes the stale files it listed, so the error
+   says to restore it with `git checkout` instead.  A manifest with Git
+   conflict markers is resolved with one render for each side: take both
+   manifest files from one side and render, then from the other side and
+   render again, so each render prunes the files its side lists.  The
+   error says so.  A sidecar that does not match warns and changes
+   nothing else.
 2. **Selected components only.**  The stale set is the entries whose
    component key names a component instance selected in this render and
    whose path this render did not write.  With no `--selector`, every
@@ -521,5 +527,6 @@ the decisions leave open:
 Separate work specifies:
 
 - how to resolve a merge conflict on the manifest, and the risk of an
-  Argo CD Application that recurses into the write-to directory;
+  Argo CD Application whose path is the write-to directory, which the
+  user guide `doc/hugo/v1beta1/upgrade.md` covers;
 - a CI check that runs `sha256sum -c` on the sidecar.
