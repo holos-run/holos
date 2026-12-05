@@ -650,7 +650,10 @@ left open or which the implementation forced:
   `<key>`", since it has no task ID (rendering-migration.md).  A key may hold
   a colon, so the engine rejects an opaque node ID equal to another
   component's canonical task ID, naming both components, and rejects a
-  `dependsOn` key that names an opaque node.
+  `dependsOn` key that names an opaque node.  Two opaque nodes may declare
+  the same or overlapping artifact paths, a directory they share; the
+  engine records each file an opaque node writes and fails the render when
+  two components write one file (rendering-migration.md).
 - **Chart cache and vendoring.**  The cache of R6 is outside the platform
   repository, at `holos/charts/<sha256 of the dedup key>/` under the user
   cache directory (`os.UserCacheDir`, which honors `XDG_CACHE_HOME`), so a

@@ -52,6 +52,30 @@ declares its final artifact paths (`spec.artifacts[].artifact` in
 declared paths into the platform-global final-artifact-path collision
 check of
 [rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)
-alongside v1beta1 `Artifact` sink paths, so a duplicate final path —
-legacy against legacy, or legacy against v1beta1 — fails the render before
-any task runs rather than racing to overwrite during execution.
+alongside v1beta1 `Artifact` sink paths, so a final path a v1beta1 sink
+declares that a legacy component also declares, or that lies under or over
+one a legacy component declares, fails the render before any task runs
+rather than racing to overwrite during execution.
+
+A declared legacy path is not exclusive against another legacy path.  A
+v1alpha6 directory artifact writes the files of its store under the
+directory without removing what is already there, so legacy components
+share a directory: in holos-run/distro, `project` writes a kubectl-slice
+directory artifact `projects/<claim>`, and `product-planboard` writes its
+RequestAuthentication and AuthorizationPolicy files into the same
+directory.  `holos render component` subprocesses render both into one
+directory, and so does the engine: two or more legacy components may
+declare the same or overlapping paths.  A real collision is caught per file
+instead.  The engine gives each opaque node an artifact store whose `Save`
+into the write-to directory, the only write a v1alpha5 or v1alpha6 build
+makes there, lists the files the artifact writes, claims each one for the
+component in a platform-wide record of the render, then delegates to the
+store's own `Save`, so the bytes, modes and errors are those of 0.106.0.  A
+claim fails the render, naming both components and a colliding file, when
+another component already wrote the file in the render, wrote a file at a
+path the artifact needs as a directory, or wrote a file under a path the
+artifact writes as a file; the second component then writes none of that
+artifact's files.  A component writing one file twice, from two artifacts
+of its own store, is not a collision.  The files claimed are the component's written list, the record
+its `holos.manifest.json` entries come from
+([manifest.md F4](manifest.md#f4-entries)).

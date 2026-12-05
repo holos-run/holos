@@ -42,20 +42,23 @@ type unit struct {
 
 	mu sync.Mutex
 	// written records the absolute final path of every artifact the
-	// component's sinks wrote.  It is the seam for holos.manifest.json and
+	// component wrote: the path of each v1beta1 Artifact sink, and each
+	// file an opaque node wrote.  It is the seam for holos.manifest.json and
 	// pruning (manifest.md F4, F7).
 	written []string
 }
 
-// Written returns the absolute final paths the component's sinks wrote,
-// sorted.
+// Written returns the absolute final paths the component wrote, sorted, each
+// once.
 func (u *unit) Written() []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return slices.Sorted(slices.Values(u.written))
+	return slices.Compact(slices.Sorted(slices.Values(u.written)))
 }
 
-// recordWrite records a final artifact path written by a sink.
+// recordWrite records a final artifact path written by a sink or a file
+// written by an opaque node.  An opaque node that saves a file twice records
+// it twice; [unit.Written] removes the duplicates.
 func (u *unit) recordWrite(path string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()

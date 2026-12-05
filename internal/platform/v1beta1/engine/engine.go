@@ -13,7 +13,9 @@
 //     a dependsOn key holding a colon becomes a cross-component edge (step 2,
 //     schema.md D3).  A BuildPlan becomes one opaque node named by its
 //     component key.  Every final artifact path, a BuildPlan's declared paths
-//     included, joins one platform-wide collision check.
+//     included, joins one platform-wide collision check.  Two or
+//     more BuildPlans may share a declared path, and a file two of them
+//     write fails the render as it is written.
 //  3. Vendor.  Helm tasks sharing (repository url, chart name, chart
 //     version) share one vendor node under the reserved component key
 //     holos.internal (step 3, R6).
@@ -91,6 +93,10 @@ type engine struct {
 	cfg Config
 	// stderrMu serializes whole lines written to cfg.Stderr by components.
 	stderrMu *sync.Mutex
+
+	// written records the component that wrote each final artifact file of
+	// an opaque node.
+	written writtenFiles
 
 	mu       sync.Mutex
 	tempDirs []string

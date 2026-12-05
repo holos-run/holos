@@ -1,0 +1,228 @@
+# v1alpha6 components may share an artifact directory, as holos-run/distro's
+# project and product-planboard do: each writes its own files into it.  The
+# engine renders them exactly as the holos render component subprocesses of
+# a v1alpha6 platform do (rendering-migration.md).  Two opaque nodes writing
+# the same file fail the render, naming both and the file.
+
+# The subprocess path: a v1alpha6 platform.
+mkdir $WORK/alpha6
+cd $WORK/alpha6
+exec holos init platform v1alpha6 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/project components/planboard components/extra
+cp $WORK/fixtures/project.cue components/project/buildplan.cue
+cp $WORK/fixtures/planboard.cue components/planboard/buildplan.cue
+cp $WORK/fixtures/extra.cue components/extra/buildplan.cue
+cp $WORK/fixtures/typemeta.cue components/project/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/project/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/planboard/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/planboard/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/extra/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/extra/typemeta.yaml
+exec holos render platform
+stderr -count=1 '^rendered platform'
+cmp deploy/clusters/c/projects/x/namespace-x.yaml $WORK/want/namespace-x.yaml
+cmp deploy/clusters/c/projects/x/serviceaccount-x.yaml $WORK/want/serviceaccount-x.yaml
+cmp deploy/clusters/c/projects/x/requestauthentication-x.yaml $WORK/want/requestauthentication-x.yaml
+cmp deploy/clusters/c/projects/x/authorizationpolicy-x.yaml $WORK/want/authorizationpolicy-x.yaml
+cmp deploy/clusters/c/projects/x/extra.gen.yaml $WORK/want/extra.gen.yaml
+
+# The engine: the same components in a v1beta1 platform.
+mkdir $WORK/beta1
+cd $WORK/beta1
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/project components/planboard components/extra
+cp $WORK/fixtures/project.cue components/project/buildplan.cue
+cp $WORK/fixtures/planboard.cue components/planboard/buildplan.cue
+cp $WORK/fixtures/extra.cue components/extra/buildplan.cue
+cp $WORK/fixtures/typemeta.cue components/project/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/project/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/planboard/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/planboard/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/extra/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/extra/typemeta.yaml
+exec holos render platform
+stderr -count=1 '^rendered project'
+stderr -count=1 '^rendered planboard'
+stderr -count=1 '^rendered extra'
+stderr -count=1 '^rendered platform'
+exec diff -r $WORK/alpha6/deploy $WORK/beta1/deploy
+! stdout .
+
+# Two components writing the same file fail the render, naming both.
+cp $WORK/fixtures/collide.cue components/planboard/collide.cue
+rm deploy
+! exec holos render platform
+stderr 'artifact file clusters/c/projects/x/namespace-x.yaml: written by render component planboard and render component project'
+! stderr 'rendered platform'
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	project: {
+		name: "project"
+		path: "components/project"
+	}
+	planboard: {
+		name: "planboard"
+		path: "components/planboard"
+	}
+	extra: {
+		name: "extra"
+		path: "components/extra"
+	}
+}
+-- fixtures/project.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+// A kubectl-slice directory artifact, as distro's #ResourcesArtifact.
+holos: core.#BuildPlan & {
+	metadata: name: "project"
+	spec: artifacts: [{
+		artifact: "clusters/c/projects/x"
+		generators: [{
+			kind:   "Resources"
+			output: "project.yaml"
+			resources: {
+				Namespace: x: {
+					apiVersion: "v1"
+					kind:       "Namespace"
+					metadata: name: "x"
+				}
+				ServiceAccount: x: {
+					apiVersion: "v1"
+					kind:       "ServiceAccount"
+					metadata: name:      "x"
+					metadata: namespace: "x"
+				}
+			}
+		}]
+		transformers: [{
+			kind: "Command"
+			inputs: ["project.yaml"]
+			output: artifact
+			command: args: ["holos", "kubectl-slice", "-f", "\(holos.buildContext.tempDir)/project.yaml", "-o", "\(holos.buildContext.tempDir)/\(artifact)"]
+		}]
+	}]
+}
+-- fixtures/planboard.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+// A second kubectl-slice directory artifact into the same directory.
+holos: core.#BuildPlan & {
+	metadata: name: "planboard"
+	spec: artifacts: [{
+		artifact: "clusters/c/projects/x"
+		generators: [{
+			kind:   "Resources"
+			output: "planboard.yaml"
+			resources: {
+				RequestAuthentication: x: {
+					apiVersion: "security.istio.io/v1"
+					kind:       "RequestAuthentication"
+					metadata: name:      "x"
+					metadata: namespace: "x"
+				}
+				AuthorizationPolicy: x: {
+					apiVersion: "security.istio.io/v1"
+					kind:       "AuthorizationPolicy"
+					metadata: name:      "x"
+					metadata: namespace: "x"
+				}
+			}
+		}]
+		transformers: [{
+			kind: "Command"
+			inputs: ["planboard.yaml"]
+			output: artifact
+			command: args: ["holos", "kubectl-slice", "-f", "\(holos.buildContext.tempDir)/planboard.yaml", "-o", "\(holos.buildContext.tempDir)/\(artifact)"]
+		}]
+	}]
+}
+-- fixtures/extra.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+// A file artifact under the shared directory.
+holos: core.#BuildPlan & {
+	metadata: name: "extra"
+	spec: artifacts: [{
+		artifact: "clusters/c/projects/x/extra.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: extra: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name:      "extra"
+				metadata: namespace: "x"
+			}
+		}]
+	}]
+}
+-- fixtures/collide.cue --
+package holos
+
+// planboard also slices a Namespace x into the shared directory, the file
+// project writes.
+holos: spec: artifacts: [{
+	generators: [{
+		resources: Namespace: x: {
+			apiVersion: "v1"
+			kind:       "Namespace"
+			metadata: name: "x"
+			metadata: labels: owner: "planboard"
+		}
+	}]
+}]
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- want/namespace-x.yaml --
+apiVersion: v1
+kind: Namespace
+metadata:
+    name: x
+-- want/serviceaccount-x.yaml --
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    name: x
+    namespace: x
+-- want/requestauthentication-x.yaml --
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+    name: x
+    namespace: x
+-- want/authorizationpolicy-x.yaml --
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+    name: x
+    namespace: x
+-- want/extra.gen.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+    name: extra
+    namespace: x

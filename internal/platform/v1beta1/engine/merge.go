@@ -28,8 +28,9 @@ func CanonicalID(key, task string) string {
 type merger struct {
 	graph *dag.Graph
 	// sinks maps each final artifact path, relative to the write-to
-	// directory, to the node declaring it.
-	sinks map[string]string
+	// directory, to the nodes declaring it: one v1beta1 sink, or any number
+	// of opaque nodes.
+	sinks map[string][]declarer
 	// external holds the canonical dependsOn targets of each task, by the
 	// task's canonical ID.
 	external map[string][]string
@@ -47,7 +48,7 @@ type merger struct {
 func (e *engine) merge(ctx context.Context, units []*unit) (*dag.Graph, error) {
 	m := &merger{
 		graph:    dag.New(),
-		sinks:    make(map[string]string),
+		sinks:    make(map[string][]declarer),
 		external: make(map[string][]string),
 		owners:   make(map[string]string),
 		opaque:   make(map[string]bool),
@@ -118,7 +119,7 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 		m.external[id(name)] = targets
 	}
 	for _, path := range slices.Sorted(maps.Keys(g.Sinks)) {
-		if err := m.addSink(path, id(g.Sinks[path])); err != nil {
+		if err := m.addSink(path, declarer{name: id(g.Sinks[path])}); err != nil {
 			return err
 		}
 		u.sinks = append(u.sinks, filepath.Join(u.opts.AbsWriteTo(), path))
@@ -162,7 +163,10 @@ func (m *merger) chartDir(u *unit, id string, h core.Helm) string {
 // addOpaque adds a v1alpha5 or v1alpha6 component as one opaque node named by
 // its component key, which builds its BuildPlan in-process
 // (rendering-migration.md).  The node has no task ID.  The BuildPlan's
-// declared final artifact paths join the platform-wide collision check.
+// declared final artifact paths join the platform-wide collision check
+// against v1beta1 sinks.  They are not exclusive against another opaque
+// node's: v1alpha6 components share a directory artifact, and a file both
+// write fails the render when the second writes it (see [writtenFiles]).
 func (m *merger) addOpaque(u *unit) error {
 	id := u.key
 	u.disabled = disabled(u.buildPlan)
@@ -173,7 +177,7 @@ func (m *merger) addOpaque(u *unit) error {
 		return errors.Wrap(err)
 	}
 	for _, path := range declaredPaths(u.buildPlan) {
-		if err := m.addSink(path, "render component "+u.key); err != nil {
+		if err := m.addSink(path, declarer{name: "render component " + u.key, legacy: true}); err != nil {
 			return err
 		}
 	}
@@ -211,20 +215,39 @@ func declaredPaths(bp any) []string {
 	return slices.DeleteFunc(paths, func(p string) bool { return p == "" })
 }
 
+// declarer is a node declaring a final artifact path: a v1beta1 Artifact
+// sink, by canonical task ID, or the opaque node of a v1alpha5 or v1alpha6
+// component.
+type declarer struct {
+	name string
+	// legacy is set for an opaque node.
+	legacy bool
+}
+
+// exclusive reports whether two declarations of one path, or of a path and
+// a path under it, collide.  Two or more opaque nodes may share a path:
+// their files are checked as they are written instead.
+func exclusive(a, b declarer) bool {
+	return !a.legacy || !b.legacy
+}
+
 // addSink enters a final artifact path into the platform-wide check: final
-// paths are not namespaced, so two sinks declaring one path is an error
-// naming both (rendering.md step 2).
-func (m *merger) addSink(path, owner string) error {
+// paths are not namespaced, so a v1beta1 sink declaring a path another node
+// declares is an error naming both (rendering.md step 2).
+func (m *merger) addSink(path string, d declarer) error {
 	path = filepath.Clean(path)
-	if prev, ok := m.sinks[path]; ok {
-		return errors.Format("duplicate artifact path %s: declared by %s and %s", path, prev, owner)
+	for _, prev := range m.sinks[path] {
+		if exclusive(prev, d) {
+			return errors.Format("duplicate artifact path %s: declared by %s and %s", path, prev.name, d.name)
+		}
 	}
-	m.sinks[path] = owner
+	m.sinks[path] = append(m.sinks[path], d)
 	return nil
 }
 
 // checkSinks rejects a final artifact path under another: a directory sink
 // and a file sink under it would write the same file nondeterministically.
+// Two opaque nodes may declare overlapping paths.
 func (m *merger) checkSinks() error {
 	paths := slices.Sorted(maps.Keys(m.sinks))
 	for idx, path := range paths {
@@ -236,7 +259,13 @@ func (m *merger) checkSinks() error {
 			if !strings.HasPrefix(other, path+"/") {
 				continue
 			}
-			return errors.Format("artifact path %s declared by %s overlaps artifact path %s declared by %s", other, m.sinks[other], path, m.sinks[path])
+			for _, a := range m.sinks[path] {
+				for _, b := range m.sinks[other] {
+					if exclusive(a, b) {
+						return errors.Format("artifact path %s declared by %s overlaps artifact path %s declared by %s", other, b.name, path, a.name)
+					}
+				}
+			}
 		}
 	}
 	return nil
