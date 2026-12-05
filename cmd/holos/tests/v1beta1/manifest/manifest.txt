@@ -3,11 +3,12 @@
 # platform (manifest.md F1 to F8).
 #
 # The platform renders one v1beta1 component on two clusters, east:web and
-# west:web, whose config tasks have one identity and share one run; a
-# directory artifact of two tasks; a task with allowDuplicates, which runs
-# alone and has no identity; and a v1alpha6 component, east:legacy, an opaque
-# node whose entry carries its component only.  Later renders prune the files
-# the previous manifest lists that a render no longer writes (F7).
+# west:web, whose config tasks set dedupe, have one identity and share one
+# run; a directory artifact of two tasks; a task with dedupe false, the
+# default, which runs alone and has no identity; and a v1alpha6 component,
+# east:legacy, an opaque node whose entry carries its component only.  Later
+# renders prune the files the previous manifest lists that a render no longer
+# writes (F7).
 
 mkdir $WORK/platform
 cd $WORK/platform
@@ -327,6 +328,7 @@ holos: core.#TaskSet & {
 		config: {
 			kind:   "Resources"
 			output: "config.yaml"
+			dedupe: true
 			resources: ConfigMap: web: {
 				apiVersion: "v1"
 				kind:       "ConfigMap"
@@ -349,6 +351,7 @@ if _cluster == "east" {
 		a: {
 			kind:   "Resources"
 			output: "bundle/a.yaml"
+			dedupe: true
 			resources: ConfigMap: a: {
 				apiVersion: "v1"
 				kind:       "ConfigMap"
@@ -358,6 +361,7 @@ if _cluster == "east" {
 		b: {
 			kind:   "Resources"
 			output: "bundle/b.yaml"
+			dedupe: true
 			resources: ConfigMap: b: {
 				apiVersion: "v1"
 				kind:       "ConfigMap"
@@ -390,9 +394,8 @@ if _cluster == "east" && _bundle == "file" {
 if _cluster == "east" && _alone {
 	holos: spec: tasks: {
 		alone: {
-			kind:            "Resources"
-			output:          "alone.yaml"
-			allowDuplicates: true
+			kind:   "Resources"
+			output: "alone.yaml"
 			resources: ConfigMap: alone: {
 				apiVersion: "v1"
 				kind:       "ConfigMap"

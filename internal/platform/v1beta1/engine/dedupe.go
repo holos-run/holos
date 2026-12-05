@@ -13,7 +13,8 @@ import (
 )
 
 // memo shares one run among the tasks of a render that have the same
-// identity (identity.md I5).  It keeps each run until the render ends, so a
+// identity (identity.md I5), keyed by the computed identity or by the kind
+// and user identity (I9).  It keeps each run until the render ends, so a
 // task dispatched after a run finished still finds it: a singleflight in the
 // general sense, not golang.org/x/sync/singleflight, which forgets a key when
 // its call returns.
@@ -52,9 +53,11 @@ func (e *engine) dispatch(ctx context.Context, _ string, run dag.RunFunc) error 
 }
 
 // dedupe returns the run of a v1beta1 task that shares one run among the
-// tasks with its identity (identity.md I5).  The identity is computed when
-// the task runs, from the actual input bytes, after the chart pull.  A task
-// that runs alone (I6) runs as before.
+// tasks with its identity (identity.md I5).  A task shares only when dedupe
+// is true.  The identity is a user string, or computed when the task runs,
+// from the actual input bytes, after the chart pull.  A task that runs alone
+// (I6) runs as before.  A task that sets dedupe but is not hermetic, with no
+// user identity, fails.
 //
 // The run must get a context that is cancelled on the first error of the
 // render, as [dag.Graph.Run] gives it: a task that waits on a failed run
@@ -63,8 +66,12 @@ func (e *engine) dispatch(ctx context.Context, _ string, run dag.RunFunc) error 
 func (e *engine) dedupe(t *task, run dag.RunFunc) dag.RunFunc {
 	return func(ctx context.Context) error {
 		log := logger.FromContext(ctx)
-		ident, err := t.identity()
+		ident, key, err := t.identity()
 		if err != nil {
+			var notHermetic *notHermeticError
+			if errors.As(err, &notHermetic) {
+				return err
+			}
 			if alone, ok := errAlone(err); ok {
 				log.DebugContext(ctx, fmt.Sprintf("task %s runs alone: %s", t.id, alone.Reason), "task", t.id)
 			} else {
@@ -75,10 +82,10 @@ func (e *engine) dedupe(t *task, run dag.RunFunc) dag.RunFunc {
 		e.recordIdentity(t.id, ident)
 
 		e.memo.mu.Lock()
-		r, ok := e.memo.runs[ident]
+		r, ok := e.memo.runs[key]
 		if !ok {
 			r = &sharedRun{owner: t.id, done: make(chan struct{})}
-			e.memo.runs[ident] = r
+			e.memo.runs[key] = r
 		}
 		e.memo.mu.Unlock()
 

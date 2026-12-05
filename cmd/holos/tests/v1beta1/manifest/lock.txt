@@ -67,6 +67,7 @@ holos: core.#TaskSet & {
 		config: {
 			kind:   "Resources"
 			output: "config.yaml"
+			dedupe: true
 			resources: ConfigMap: web: {
 				apiVersion: "v1"
 				kind:       "ConfigMap"

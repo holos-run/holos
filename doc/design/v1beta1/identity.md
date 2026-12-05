@@ -2,11 +2,12 @@
 
 This chapter specifies the identity of a v1beta1 task, and how the
 platform-wide DAG of [rendering.md](rendering.md) uses it to run tasks with
-the same inputs once.  Two tasks with the same identity give the same
-output, so one run serves both: a Helm chart that three components render
-with the same values runs `helm template` once.  One different value gives a
-different identity, and thus two runs.  The decisions
-([I1](#i1-identity-encoding)–[I8](#i8-relation-to-workflow-tasks)) are cited
+the same inputs once.  A task shares its run only when it sets
+`dedupe: true`.  Two tasks with the same identity give the same output, so
+one run serves both: a Helm chart that three components render with the
+same values and `dedupe: true` runs `helm template` once.  One different
+value gives a different identity, and thus two runs.  The decisions
+([I1](#i1-identity-encoding)–[I10](#i10-the-chart-pull-is-a-task)) are cited
 as `identity.md#i1-identity-encoding` and so on.  The chapter builds on
 [schema.md](schema.md) decision [D3](schema.md#d3-task-naming-and-namespacing)
 (canonical task IDs) and on [rendering.md](rendering.md) steps 2 to 4.
@@ -127,7 +128,10 @@ other file that is not a regular file makes its task run alone
 
 **Decision: options are the kind-specific config object as the JSON export
 of the component's CUE value holds it, decoded with `UseNumber`.  A `Helm`
-task's options leave out `chart.version` and `chart.repository`.**
+task's options leave out `chart.version`, `chart.repository` and `pull`.**
+
+`pull` configures the chart pull task ([I10](#i10-the-chart-pull-is-a-task)),
+not the render, so two `Helm` tasks that differ only in it share a run.
 
 Options come from the JSON that CUE exports for the TaskSet, not from the
 Go structs it decodes into, so a field that CUE did not export is absent
@@ -151,10 +155,18 @@ says which number did.  No two distinct option texts give one identity.
 
 ### I5: Computed at dispatch, shared by a singleflight
 
-**Decision: holos computes a task's identity when it dispatches the task,
-from the actual input bytes, after the chart pull.  A memo keyed by the
-identity, kept for the whole render, shares one run among the tasks that
-have it.**
+**Decision: a task shares its run only when it sets `dedupe: true`.  Holos
+computes the identity of such a task when it dispatches the task, from the
+actual input bytes, after the chart pull.  A memo keyed by the identity,
+kept for the whole render, shares one run among the tasks that have it.**
+
+`dedupe` defaults to false
+([schema.md D6](schema.md#d6-booleans-default-to-false)): a task runs on its
+own inputs unless it asks to share.  This reverses v0.107.0, which shared
+every task with the same identity unless it set `allowDuplicates: true`.
+The old field is removed with no alias, so a platform that still sets it
+fails CUE validation.  A task with dedupe false logs
+`task <id> runs alone: dedupe is false` at debug level.
 
 The memo is a singleflight in the general sense, not
 `golang.org/x/sync/singleflight`, which forgets a key as soon as its call
@@ -162,8 +174,13 @@ returns: a task dispatched after a run has finished must still find it.
 
 ```mermaid
 flowchart TB
-  ready[Task is ready] --> skip{Kind or field says run alone? I6}
-  skip -->|yes| run[Run the task]
+  ready[Task is ready] --> dedupe{dedupe true?}
+  dedupe -->|no| run[Run the task]
+  dedupe -->|yes| user{identity set? I9}
+  user -->|yes| seen
+  user -->|no| skip{Kind says run alone? I6}
+  skip -->|Artifact| run
+  skip -->|Command, or Kustomize not hermetic| fail[Fail the task]
   skip -->|no| hash[Hash kind, options and input digests]
   hash -->|chart or number rule, I3 and I4| run
   hash --> seen{Same identity running or done?}
@@ -172,15 +189,18 @@ flowchart TB
 ```
 
 1. A worker pops the task from the ready queue
-   ([R7](rendering.md#r7-deterministic-ordering)).  If its kind or fields
-   make it run alone ([I6](#i6-tasks-that-run-alone): `Command`,
-   `Artifact`, `allowDuplicates`, or a Kustomization that fails the check),
-   the worker runs it as before.
+   ([R7](rendering.md#r7-deterministic-ordering)).  If it does not set
+   `dedupe: true`, or it is an `Artifact` sink, the worker runs it as
+   before.  If it sets `identity`, that string, namespaced by kind, is its
+   key ([I9](#i9-a-user-identity)), and step 2 is skipped.  A `Command`, or
+   a Kustomization that fails the check of [I6](#i6-tasks-that-run-alone),
+   with no `identity` fails.
 2. Holos reads the input bytes and computes the identity.  The store inputs
    exist, because their producers are predecessors.  The chart is on disk,
-   because the shared vendor task of
+   because the pull task of
    [step 3](rendering.md#step-3-deduplicate-helm-chart-vendoring) is a
-   predecessor of every `Helm` task that pulls; the pull stays the step
+   predecessor of every `Helm` task that pulls
+   ([I10](#i10-the-chart-pull-is-a-task)); the pull stays the step
    before the hash.  Two cases are found only here, while hashing: a chart
    with a file that is not regular ([I3](#i3-the-chart-digest)) and a
    number not in its JCS form ([I4](#i4-options)).  Either stops the hash,
@@ -212,12 +232,23 @@ and the time.
 
 ### I6: Tasks that run alone
 
-**Decision: `Command` tasks, `Artifact` sinks, `Kustomize` tasks that are
-not provably hermetic, and tasks with `allowDuplicates: true` never share a
-run.**
+**Decision: tasks with `dedupe` false, the default, and `Artifact` sinks
+never share a run.  `Command` tasks and `Kustomize` tasks that are not
+provably hermetic share a run only under a user identity
+([I9](#i9-a-user-identity)): with `dedupe: true` and no `identity` they
+fail the render, naming the task.**
 
+- **`dedupe` false** is the default
+  ([schema.md D6](schema.md#d6-booleans-default-to-false)).  Charts that
+  use `randAlphaNum` or `genCA` give different output on each run, and
+  sharing would make the output of several components the same, so they
+  leave it false.
 - **`Command`** is not hermetic.  It runs any program, which can read any
-  file and the network.
+  file and the network.  Holos cannot hash what it reads.  A `Command` with
+  `dedupe: true` and no `identity` fails before any task runs, in the
+  per-kind check that `holos render component` runs too.  A `Command`
+  transformer such as distro's `kubectl-slice` task leaves `dedupe` false:
+  it must run on its inputs.
 - **`Kustomize`** shares a run only when holos can see that it reads
   nothing but its declared inputs and `files`.  The check is an allowlist:
   - Every top-level field of the Kustomization is one of `apiVersion`,
@@ -235,15 +266,13 @@ run.**
     relative path: no scheme, no `//`, no `..` element and no leading `/`.
     Inline patch content is not a path.
 
-  Anything else runs alone: a remote `resources:` or `components:` entry
-  (an `https://` or git URL), a `../` path, `helmCharts`, the plugin
+  Anything else is not hermetic: a remote `resources:` or `components:`
+  entry (an `https://` or git URL), a `../` path, `helmCharts`, the plugin
   fields `generators`, `transformers` and `validators`, `openapi`,
   `configurations`, and any field not in the list, including fields that
-  later kustomize releases add.
-- **`allowDuplicates: true`** is the author's opt-out
-  ([schema.md D6](schema.md#d6-booleans-default-to-false)).  Charts that
-  use `randAlphaNum` or `genCA` give different output on each run, and
-  sharing would make the output of several components the same.
+  later kustomize releases add.  The check reads the store, so a
+  Kustomization that fails it with `dedupe: true` and no `identity` fails
+  when it is dispatched.
 - **`Artifact`** sinks write platform-global paths, which step 2 keeps
   unique, so there is nothing to share.
 
@@ -253,7 +282,8 @@ its JCS form.
 
 A task that runs alone has no identity.  Its manifest entries carry the
 canonical task ID and no identity
-([manifest.md F4](manifest.md#f4-entries)).
+([manifest.md F4](manifest.md#f4-entries)).  A task with a user identity
+that shares records that string.
 
 ### I7: One render only
 
@@ -296,13 +326,91 @@ it, because a Temporal workflow ID names the history of one task, and a
 build with side effects must not attach to another task's run.  A workflow
 ID is thus the task path joined with the identity.
 
+### I9: A user identity
+
+**Decision: every task has an `identity` string.  With `dedupe: true`, a
+non-empty `identity` is the task's dedupe key in place of the computed
+identity, namespaced by kind.  The manifest records the string.**
+
+The user can build the string in any way, for example in CUE from a chart
+name and a digest of the values.  It is an advanced control: two tasks of
+one kind with the same string share one run, even if their inputs are
+different, and holos reads none of their inputs to check.  The memo key is
+the kind and the string, so a `Command` and a `Helm` task with the same
+string never share, and no user string can equal a computed identity.
+
+- A `Command`, or a `Kustomize` task that is not hermetic
+  ([I6](#i6-tasks-that-run-alone)), can share a run only with an
+  `identity`, since holos cannot compute one.
+- An `Artifact` sink runs alone with or without one.
+- An `identity` without `dedupe: true` is valid and has no effect, and
+  holos does not warn about it.  Later features over the graph, such as a
+  move to KRO, can use it to name a task.
+- The manifest entries of the task's files record the string as written,
+  not the namespaced key ([manifest.md F4](manifest.md#f4-entries)).
+
+### I10: The chart pull is a task
+
+**Decision: the pull and unpack of a chart is a task of the platform graph,
+`holos.internal:pull-<chart>-<digest>`, with the same `dedupe` and
+`identity` fields as every other task.  Holos makes it from a `Helm` task,
+and it is not in the TaskSet.  The user sets it from CUE in
+`helm.pull: {dedupe: bool, identity: string}`.**
+
+Most of the value of dedupe is in the chart pull: many components read the
+same chart, and holos should unpack it once.  The pull task runs only for a
+`Helm` task whose chart is not committed in its component's
+`vendor/<version>/<chart>` directory
+([rendering.md step 3](rendering.md#step-3-deduplicate-helm-chart-vendoring)).
+
+- **`pull.dedupe: true`** shares one pull task among the `Helm` tasks of the
+  platform with the same chart key `(repository.url, chart.name,
+  chart.version)`, as [R6](rendering.md#r6-shared-vendor-task-identity)
+  names it.  The task pulls into the user's chart cache, under the sha256
+  of the key, unless the chart is there, then copies the chart into each
+  consumer's vendor directory.  The `Helm` tasks that share a key must
+  declare the same repository auth.
+- **`pull.dedupe: true` with `pull.identity`** shares one pull task among
+  the `Helm` tasks with the same string, even for two charts.  The task
+  with the least canonical ID owns the pull: its chart and its repository
+  auth are used for every task that shares it.  The pull goes through the
+  chart cache of the owner's chart key, and copies the chart into the vendor
+  directory of each task with the owner's chart key.  A task with another
+  chart key reads the owner's chart from the cache for this render, and
+  holos writes nothing to its vendor directory: that directory is where a
+  committed chart of the task's own key lives, and holos would read the
+  owner's chart there on every later render, with or without the identity.
+  The node name digests the string, with a prefix of its own, so it never
+  equals the node of a chart key.
+- **`pull.dedupe: false`** gives the `Helm` task a pull task of its own,
+  named by a digest of the `Helm` task's canonical ID.  It pulls and
+  unpacks its own copy in a new directory under `holos/charts-tmp`, beside
+  the chart cache and not from the cached chart, copies it into the vendor
+  directory, and removes the new directory.  It logs
+  `task <id> runs alone: dedupe is false` at debug level.
+
+Every pull task copies a chart into a vendor directory through a new
+directory of its own beside it, `<chart>.holos-new-<random>`, which it
+renames into place once the copy is whole.  Instances of one component path
+share one vendor directory, so several pull tasks may copy to it at once:
+the first rename wins, and the others remove their copy.
+
+The core `Helm` type defaults `pull.dedupe` to false, as every bool
+([schema.md D6](schema.md#d6-booleans-default-to-false)).  The author
+`#Helm` wrapper sets it to true, and the docs recommend true.  The
+`helm template` render stays a separate task with its own `dedupe`, which
+defaults to false: the render writes only its output, not the chart
+directory, so it has no unpack to share.  `pull` is not part of the
+render's identity ([I4](#i4-options)).  A pull task writes no artifact, so
+it has no manifest entry.
+
 ## Worked example: two components share one render
 
 The instances `components/valkey-cache` and `components/valkey-sessions`,
 each keyed by its path
 ([D3](schema.md#d3-task-naming-and-namespacing)), both render the
 `valkey` chart at 1.4.0, with release `valkey`, namespace `valkey` and the
-same values: `maxmemory: "256mb"`.  The chart holds two files, each ending
+same values: `maxmemory: "256mb"`.  Both `helm` tasks set `dedupe: true`.  The chart holds two files, each ending
 in one newline.  `Chart.yaml`:
 
 ```yaml

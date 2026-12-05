@@ -132,11 +132,15 @@ type Task struct {
 	// Output within one TaskSet.  The platform merge namespaces store paths
 	// by component, extending the rule platform-wide (rendering.md step 2).
 	Output FileOrDirectoryPath `json:"output,omitempty" yaml:"output,omitempty"`
-	// AllowDuplicates true: run this task alone and never share its output.
-	// False by default, so a task with the same identity as another shares
-	// its run (identity.md I5).  Set it for a chart whose output differs on
-	// each run, such as one that uses randAlphaNum or genCA (see D6).
-	AllowDuplicates bool `json:"allowDuplicates,omitempty" yaml:"allowDuplicates,omitempty"`
+	// Dedupe true: share one run with every task of the same identity in
+	// the render, and copy its output (identity.md I5).  False by default,
+	// so the task runs alone on its own inputs (see D6).  A Command, or a
+	// Kustomize task holos cannot prove hermetic, may set it only with
+	// Identity (identity.md I6).
+	Dedupe bool `json:"dedupe,omitempty" yaml:"dedupe,omitempty"`
+	// Identity names the task for dedupe in place of the computed identity
+	// (identity.md I9).  Without Dedupe true it has no effect.
+	Identity string `json:"identity,omitempty" yaml:"identity,omitempty"`
 
 	// Exactly one of the following, matching Kind:
 	Resources Resources `json:"resources,omitempty" yaml:"resources,omitempty"`
@@ -447,18 +451,25 @@ A Go bool's zero value is false, and a field left out of the TaskSet's JSON
 decodes to its zero value.  When false is the default, a missing field, a
 zero-valued struct and a flag not given all mean the same thing, and no code
 has to tell "unset" from "false".  The name follows from the default: the
-field that turns task sharing off is `allowDuplicates`, not `dedupe: true`
-or `rejectDuplicates`, because sharing is the default
+field that turns task sharing on is `dedupe`, because a task runs alone
+unless it asks to share
 ([identity.md I5](identity.md#i5-computed-at-dispatch-shared-by-a-singleflight)).
 `disabled`, `isStdoutOutput` and `enableHooks` already follow the rule.
 
-`allowDuplicates: true` is for a task whose output is not a function of its
-inputs.  A chart whose templates call `randAlphaNum` or `genCA` renders a
-new password or certificate authority on each run; with sharing, every
-component that renders the chart with the same values would get the same
-secret.  The field is on every task kind, and has no effect on the kinds
-that always run alone
-([identity.md I6](identity.md#i6-tasks-that-run-alone)).
+v0.107.0 shared by default and named the opt-out `allowDuplicates`.  The
+sense is turned around and the old field is removed with no alias: a task
+runs on its own inputs unless it sets `dedupe: true`.  Leave `dedupe` false
+on a task whose output is not a function of its inputs.  A chart whose
+templates call `randAlphaNum` or `genCA` renders a new password or
+certificate authority on each run; with sharing, every component that
+renders the chart with the same values would get the same secret.  The field
+is on every task kind, and has no effect on an `Artifact` sink, which always
+runs alone ([identity.md I6](identity.md#i6-tasks-that-run-alone)).
+
+The chart pull of a `Helm` task has a `dedupe` of its own,
+`helm.pull.dedupe` ([identity.md I10](identity.md#i10-the-chart-pull-is-a-task)).
+It also defaults to false in the core schema.  The author `#Helm` wrapper
+sets it to true, the recommended value.
 
 ## Execution: intra-component now, platform-wide next
 

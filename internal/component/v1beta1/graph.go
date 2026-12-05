@@ -366,6 +366,11 @@ func validateTask(name string, task core.Task) error {
 				return errors.Format("task %s: command stdin %s must be one of the task inputs", name, stdin)
 			}
 		}
+		// A command is not hermetic, so holos cannot compute its identity
+		// (identity.md I6).  It shares a run only under a user identity.
+		if task.Dedupe && task.Identity == "" {
+			return errors.Format("task %s: dedupe is true, but kind Command is not hermetic: set identity to share its run, or set dedupe to false", name)
+		}
 	case "Artifact":
 		if len(task.Inputs) != 1 {
 			return errors.Format("task %s: kind Artifact requires exactly one input", name)

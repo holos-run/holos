@@ -16,17 +16,21 @@
 //     included, joins one platform-wide collision check.  Two or
 //     more BuildPlans may share a declared path, and a file two of them
 //     write fails the render as it is written.
-//  3. Vendor.  Helm tasks sharing (repository url, chart name, chart
-//     version) share one vendor node under the reserved component key
-//     holos.internal (step 3, R6).
+//  3. Vendor.  Each Helm task whose chart is not committed gets a pull task
+//     under the reserved component key holos.internal (step 3, R6).  Helm
+//     tasks with helm.pull.dedupe true share the pull task of (repository
+//     url, chart name, chart version), or of helm.pull.identity when set;
+//     with dedupe false each has its own (identity.md I10).
 //  4. Run.  The graph runs with Kahn's algorithm over a min-heap ready queue
 //     by canonical ID, at most Config.Concurrency nodes at a time, failing
-//     fast with the failed node's ID (step 4, R7, R8).  When a task runs,
-//     its identity is computed from its kind, options and input bytes, and
-//     the tasks with one identity share one run, each getting a copy of the
-//     output (identity.md).  Command tasks, Artifact sinks, tasks with
-//     allowDuplicates, Kustomize tasks that may read more than their inputs,
-//     and opaque nodes always run alone.
+//     fast with the failed node's ID (step 4, R7, R8).  A task with dedupe
+//     true shares one run with the tasks of its identity, each getting a
+//     copy of the output (identity.md).  The identity is the task's user
+//     identity, namespaced by kind, or else computed from its kind, options
+//     and input bytes when it runs.  Tasks with dedupe false, Artifact
+//     sinks, tasks holos cannot hash, and opaque nodes run alone.  A Command
+//     or a Kustomize task that may read more than its inputs fails when it
+//     sets dedupe without identity.
 //  5. Write.  Artifact sinks write atomically (R8); see
 //     [v1beta1.RecoverArtifact].  The previous manifest is read and checked
 //     after the components compile and before any task runs.  Once every

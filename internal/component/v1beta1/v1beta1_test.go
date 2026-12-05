@@ -856,6 +856,15 @@ func TestValidateTask(t *testing.T) {
 			errText: "must be one of the task inputs",
 		},
 		{
+			name: "CommandDedupeWithoutIdentity",
+			task: core.Task{
+				Kind:    "Command",
+				Dedupe:  true,
+				Command: core.Command{Args: []string{"true"}},
+			},
+			errText: "task valid-name: dedupe is true, but kind Command is not hermetic: set identity",
+		},
+		{
 			name:    "ArtifactTwoInputs",
 			task:    core.Task{Kind: "Artifact", Inputs: []core.FileOrDirectoryPath{"a.yaml", "b.yaml"}},
 			errText: "exactly one input",
@@ -879,6 +888,16 @@ func TestValidateTask(t *testing.T) {
 
 	t.Run("Valid", func(t *testing.T) {
 		err := validateTask("valid-name", core.Task{Kind: "Resources", Output: "a.yaml"})
+		assert.NoError(t, err)
+	})
+
+	t.Run("CommandDedupeWithIdentity", func(t *testing.T) {
+		err := validateTask("valid-name", core.Task{
+			Kind:     "Command",
+			Dedupe:   true,
+			Identity: "slice",
+			Command:  core.Command{Args: []string{"true"}},
+		})
 		assert.NoError(t, err)
 	})
 }

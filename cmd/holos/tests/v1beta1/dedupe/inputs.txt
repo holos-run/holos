@@ -1,8 +1,10 @@
 # The identity of a task holds each input as a pair of name and digest
 # (identity.md I2).  File tasks that read values.yaml with different bytes do
 # not share; with the same bytes they do.  Kustomize tasks with the same
-# input bytes under swapped names do not share.  Command tasks always run
-# alone (I6).  The bytes match each component rendered on its own.
+# input bytes under swapped names do not share.  Each of these tasks sets
+# dedupe true.  Command tasks run alone by default; one that sets dedupe
+# without identity fails the render, and with identity it shares (I6).  The
+# bytes match each component rendered on its own.
 
 mkdir $WORK/inputs
 cd $WORK/inputs
@@ -47,7 +49,7 @@ stderr -count=1 'task three:kustomize reused the run of task one:kustomize'
 ! stderr 'task two:kustomize reused'
 stderr -count=1 'task three:join reused the run of task one:join'
 ! stderr 'task two:join reused'
-stderr 'task two:command runs alone: kind Command always runs alone'
+stderr 'task two:command runs alone: dedupe is false'
 ! stderr 'command reused'
 stderr -count=1 'task two:a reused the run of task one:b'
 stderr -count=1 'task two:b reused the run of task one:a'
@@ -72,6 +74,24 @@ cmp platform-deploy/components/three/join.yaml platform-deploy/components/one/jo
 ! cmp platform-deploy/components/two/join.yaml platform-deploy/components/one/join.yaml
 cmp platform-deploy/components/one/kustomize.yaml $WORK/want/kustomize.yaml
 cmp platform-deploy/components/two/kustomize.yaml $WORK/want/kustomize.yaml
+
+# A Command that sets dedupe without identity fails before any task runs,
+# naming the task.  holos render component checks it too.
+rm deploy
+cp $WORK/fixtures/command-dedupe.cue components/command-dedupe.cue
+! exec holos render platform
+stderr 'task command: dedupe is true, but kind Command is not hermetic: set identity to share its run, or set dedupe to false'
+! stderr 'rendered platform'
+! exec holos render component components/one
+stderr 'task command: dedupe is true, but kind Command is not hermetic'
+
+# With identity the commands share one run.
+cp $WORK/fixtures/command-identity.cue components/command-identity.cue
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 30 tasks, 21 ran, 9 reused a run, in '
+stderr -count=1 'task three:command reused the run of task one:command'
+stderr -count=1 'task two:command reused the run of task one:command'
+cmp deploy/components/two/command.yaml platform-deploy/components/two/command.yaml
 
 -- fixtures/platform/components.cue --
 package holos
@@ -114,6 +134,9 @@ _blue: ConfigMap: blue: {
 	TaskSet: core.#TaskSet & {
 		metadata: name: Name
 		spec: tasks: {
+			for name in ["values", "a", "b", "kustomize", "join"] {
+				(name): dedupe: true
+			}
 			values: {
 				kind:   "File"
 				output: "values.gen.yaml"
@@ -185,6 +208,14 @@ _blue: ConfigMap: blue: {
 		}
 	}
 }
+-- fixtures/command-dedupe.cue --
+package holos
+
+#Inputs: TaskSet: spec: tasks: command: dedupe: true
+-- fixtures/command-identity.cue --
+package holos
+
+#Inputs: TaskSet: spec: tasks: command: identity: "echo-hello"
 -- fixtures/one.cue --
 package holos
 

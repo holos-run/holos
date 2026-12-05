@@ -1,0 +1,147 @@
+# The chart pull is a task of the platform graph (identity.md I10).  The
+# author #Helm wrapper sets helm.pull.dedupe true, so the components that read
+# one chart share one pull task, which takes the chart from the chart cache
+# and copies it into each component's vendor directory.  A Helm task with
+# pull.dedupe false gets a pull task of its own, which pulls and unpacks its
+# own copy, not from the cache.  Helm tasks with one pull identity share one
+# pull task even for two charts.  Nothing listens on 127.0.0.1:1, so a pull
+# that misses the cache fails at once.  internal/platform/v1beta1/engine
+# TestPullDedupeFalse covers a pull with dedupe false that succeeds.
+
+env XDG_CACHE_HOME=$WORK/cache
+mkdir $WORK/pull
+cd $WORK/pull
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/a components/b components/c
+cp $WORK/fixtures/valkey.cue components/a/valkey.cue
+cp $WORK/fixtures/valkey.cue components/b/valkey.cue
+cp $WORK/fixtures/valkey.cue components/c/valkey.cue
+cp $WORK/fixtures/typemeta.cue components/a/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/a/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/b/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/b/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/c/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/c/typemeta.yaml
+
+# Seed the chart cache under the SHA-256 of the chart key
+# "http://127.0.0.1:1\nvalkey\n1.4.0".
+mkdir $WORK/cache/holos/charts/ef674895d840b9bdceefe7f00f7bc170be1ef96f90fc058640c0a17103079f00/valkey/templates
+cp $WORK/fixtures/chart/Chart.yaml $WORK/cache/holos/charts/ef674895d840b9bdceefe7f00f7bc170be1ef96f90fc058640c0a17103079f00/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml $WORK/cache/holos/charts/ef674895d840b9bdceefe7f00f7bc170be1ef96f90fc058640c0a17103079f00/valkey/templates/configmap.yaml
+
+# One shared pull task and four tasks of each component: 13 tasks.
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 13 tasks, 13 ran, 0 reused a run, in '
+! stderr 'task holos.internal:pull-\S+ runs alone'
+exists components/a/vendor/1.4.0/valkey/Chart.yaml
+exists components/b/vendor/1.4.0/valkey/Chart.yaml
+exists components/c/vendor/1.4.0/valkey/Chart.yaml
+cmp deploy/components/a/a.gen.yaml deploy/components/c/c.gen.yaml
+
+# With pull.dedupe false, c pulls its own copy, which misses the cache.  a
+# and b hold their chart now, so they need no pull.
+rm components/c/vendor
+cp $WORK/fixtures/pull-alone.cue components/c/pull.cue
+exec holos show buildplans
+stdout -count=2 '^\s+dedupe: true$'
+! exec holos render platform --concurrency 1 --log-level debug
+stderr 'task holos.internal:pull-valkey-[0-9a-f]{12} runs alone: dedupe is false'
+stderr 'task holos.internal:pull-valkey-[0-9a-f]{12} failed: .*127.0.0.1:1'
+! exists components/c/vendor/1.4.0/valkey
+# The failed pull removed its temporary directory.
+exec find $WORK/cache/holos/charts-tmp -mindepth 1
+! stdout .
+rm components/c/pull.cue
+
+# a and b share one pull under one pull identity, though b reads another
+# chart version.  a has the least canonical ID, so the pull takes its chart
+# and credentials, from the cache.  b renders the owner's chart from the
+# cache, and nothing is written to b's vendor directory, which holds the
+# committed chart of 9.9.9 only.  c shares the pull task of its chart key.
+# Two pull tasks: 14 tasks.
+rm components/a/vendor components/b/vendor
+cp $WORK/fixtures/pull-identity.cue components/a/pull.cue
+cp $WORK/fixtures/pull-identity.cue components/b/pull.cue
+cp $WORK/fixtures/version.cue components/b/version.cue
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 14 tasks, 14 ran, 0 reused a run, in '
+exists components/a/vendor/1.4.0/valkey/Chart.yaml
+! exists components/b/vendor/9.9.9
+! stderr 'task holos.internal:pull-\S+ runs alone'
+cmp deploy/components/b/b.gen.yaml deploy/components/a/a.gen.yaml
+exists components/c/vendor/1.4.0/valkey/Chart.yaml
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	a: {
+		name: "a"
+		path: "components/a"
+	}
+	b: {
+		name: "b"
+		path: "components/b"
+	}
+	c: {
+		name: "c"
+		path: "components/c"
+	}
+}
+-- fixtures/valkey.cue --
+package holos
+
+Component: #Helm & {
+	Chart: {
+		name:    "valkey"
+		version: string | *"1.4.0"
+		release: "valkey"
+		repository: {
+			name: "local"
+			url:  "http://127.0.0.1:1"
+		}
+	}
+	Namespace: "valkey"
+	Values: maxmemory: "256mb"
+}
+
+holos: Component.TaskSet
+-- fixtures/pull-alone.cue --
+package holos
+
+Component: Pull: dedupe: false
+-- fixtures/pull-identity.cue --
+package holos
+
+Component: Pull: identity: "valkey"
+-- fixtures/version.cue --
+package holos
+
+Component: Chart: version: "9.9.9"
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/chart/Chart.yaml --
+apiVersion: v2
+name: valkey
+version: 1.4.0
+-- fixtures/chart/configmap.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+data:
+  maxmemory: {{ .Values.maxmemory | quote }}

@@ -1,6 +1,7 @@
-# The author #Helm wrapper sets allowDuplicates on its helm task when
-# AllowDuplicates is true, so two components that render the same chart with
-# the same values each run helm template.  The tasks after it still share.
+# The author #Helm wrapper leaves Dedupe false, so two components that
+# render the same chart with the same values each run helm template.  The
+# wrapper sets helm.pull.dedupe true.  With Dedupe true the helm tasks share
+# one run.  The other tasks of the wrapper do not dedupe.
 
 mkdir $WORK/author
 cd $WORK/author
@@ -18,18 +19,39 @@ cp $WORK/fixtures/typemeta.yaml components/a/typemeta.yaml
 cp $WORK/fixtures/typemeta.cue components/b/typemeta.cue
 cp $WORK/fixtures/typemeta.yaml components/b/typemeta.yaml
 
+# Only the pull of each helm task dedupes.
 exec holos show buildplans
-stdout -count=2 'allowDuplicates: true'
+stdout -count=2 '^\s+pull:$'
+stdout -count=2 '^\s+dedupe: true$'
 
-# Each component has helm, resources, kustomize and deploy: 8 tasks.  Both
-# helm tasks run alone; b:resources and b:kustomize reuse the runs of a.
+# Each component has helm, resources, kustomize and deploy: 8 tasks.  Every
+# task runs alone.
 exec holos render platform --concurrency 1 --log-level debug
-stderr -count=1 '^rendered platform: 8 tasks, 6 ran, 2 reused a run, in '
-stderr 'task a:helm runs alone: allowDuplicates is true'
-stderr 'task b:helm runs alone: allowDuplicates is true'
-! stderr 'task b:helm reused'
-stderr -count=1 'task b:kustomize reused the run of task a:kustomize'
+stderr -count=1 '^rendered platform: 8 tasks, 8 ran, 0 reused a run, in '
+stderr 'task a:helm runs alone: dedupe is false'
+stderr 'task b:helm runs alone: dedupe is false'
+stderr 'task b:kustomize runs alone: dedupe is false'
+! stderr 'reused the run'
 cmp deploy/components/a/a.gen.yaml deploy/components/b/b.gen.yaml
+
+# With Dedupe true b:helm reuses the run of a:helm.
+cp $WORK/fixtures/dedupe.cue components/a/dedupe.cue
+cp $WORK/fixtures/dedupe.cue components/b/dedupe.cue
+exec holos show buildplans
+stdout -count=4 '^\s+dedupe: true$'
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 8 tasks, 7 ran, 1 reused a run, in '
+stderr -count=1 'task b:helm reused the run of task a:helm'
+stderr 'task b:kustomize runs alone: dedupe is false'
+cmp deploy/components/a/a.gen.yaml deploy/components/b/b.gen.yaml
+
+# Identity sets the user identity of the helm task.
+cp $WORK/fixtures/identity.cue components/a/identity.cue
+cp $WORK/fixtures/identity.cue components/b/identity.cue
+exec holos show buildplans
+stdout -count=2 '^\s+identity: valkey-256mb$'
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 'task b:helm reused the run of task a:helm'
 
 -- fixtures/platform/components.cue --
 package holos
@@ -55,10 +77,17 @@ Component: #Helm & {
 	}
 	Namespace: "valkey"
 	Values: maxmemory: "256mb"
-	AllowDuplicates: true
 }
 
 holos: Component.TaskSet
+-- fixtures/dedupe.cue --
+package holos
+
+Component: Dedupe: true
+-- fixtures/identity.cue --
+package holos
+
+Component: Identity: "valkey-256mb"
 -- fixtures/typemeta.cue --
 @extern(embed)
 package holos

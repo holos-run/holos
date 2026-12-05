@@ -4,7 +4,7 @@ linkTitle: v1beta1
 description: Documentation of the holos command line tool for the v1beta1 API.
 ---
 v1beta1 renders a platform in one process, as one graph of tasks.  Tasks that
-do the same work share one run.  The render records the files it writes in
+set `dedupe: true` and do the same work share one run.  The render records the files it writes in
 `holos.manifest.json` and deletes the files it no longer writes.
 
 - Read the [upgrade guide]({{< relref "./upgrade.md" >}}) to move a v1alpha5

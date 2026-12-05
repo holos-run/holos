@@ -22,10 +22,11 @@ validators.
 platform DAG engine, `internal/platform/v1beta1/engine` (rendering.md Phase 2):
 it compiles every component in a goroutine with its own `cue.Context`, merges
 the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
-adds one opaque node per v1alpha5 or v1alpha6 component and one shared vendor
-node per Helm chart, runs the graph, and writes Artifact sinks atomically.
-Tasks with the same identity (identity.md, `internal/identity`) share one run
-within a render; each gets its own copy of the output.  After every task
+adds one opaque node per v1alpha5 or v1alpha6 component and the chart pull
+tasks (one per chart with `helm.pull.dedupe`, else one per Helm task), runs
+the graph, and writes Artifact sinks atomically.  Tasks with `dedupe: true`
+and the same identity (identity.md, `internal/identity`) share one run within
+a render; each gets its own copy of the output.  After every task
 succeeded the engine prunes the files the previous manifest lists for a
 selected component that the render did not write (manifest.md F7), then
 writes `holos.manifest.json` and its sidecar at the root of the write-to
@@ -189,7 +190,7 @@ See `cmd/holos/tests/v1beta1/schemas/render.txt` for the full example.
 4. CUE formatting: Always run `cue fmt` on CUE files
 5. Go formatting: Always run `go fmt` on go files
 6. Develop against v1beta1 packages.  Leave v1alpha5 and v1alpha6 unchanged.
-7. Booleans: A Go bool field or CLI flag defaults to false, so its zero value must carry the default meaning.  Name a bool so that false is the default behavior, such as `allowDuplicates`, not `rejectDuplicates`.
+7. Booleans: A Go bool field or CLI flag defaults to false, so its zero value must carry the default meaning.  Name a bool so that false is the default behavior, such as `dedupe`, which is opt-in: a task runs alone unless it sets `dedupe: true`.
 8. Commits: Use the package name as the first word in the commit, lower case.  Commit without asking permission.  Always commit with `git commit -s`, so each commit has the DCO sign-off that the required `dco / dco` check looks for.  Always run `make lint` and `make test` before committing.
 
 ## Version Management

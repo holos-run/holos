@@ -158,11 +158,20 @@ package core
 	// extending the rule platform-wide.
 	output?: #FileOrDirectoryPath @go(Output)
 
-	// AllowDuplicates true: run this task alone and never share its output.
-	// False by default, so a task with the same identity as another shares
-	// its run (identity.md I5).  Set it for a chart whose output differs on
-	// each run, such as one that uses randAlphaNum or genCA (see D6).
-	allowDuplicates?: bool @go(AllowDuplicates)
+	// Dedupe true: share one run with every task of the same identity in the
+	// render, and copy its output (identity.md I5).  False by default, so the
+	// task runs alone on its own inputs.  Leave it false for a chart whose
+	// output differs on each run, such as one that uses randAlphaNum or genCA,
+	// and for a Command, which is not hermetic.  A Command, or a Kustomize task
+	// holos cannot prove hermetic, may set it only with Identity (I6).
+	dedupe?: bool @go(Dedupe)
+
+	// Identity names the task for dedupe in place of the identity holos
+	// computes from its kind, options and input digests (identity.md I9).
+	// With Dedupe true, two tasks of the same kind with the same Identity
+	// share one run even if their inputs differ.  Empty by default: holos
+	// computes the identity.  Without Dedupe true it has no effect.
+	identity?: string @go(Identity)
 
 	// Resources task config.  Ignored unless kind is Resources.
 	resources?: #Resources @go(Resources)
@@ -272,6 +281,33 @@ package core
 
 	// KubeVersion represents the helm template --kube-version flag
 	kubeVersion?: string @go(KubeVersion)
+
+	// Pull represents the chart pull and unpack that holos runs before the
+	// helm template render when the chart is not committed in the component's
+	// vendor directory.  The pull is a task of the platform graph with its own
+	// dedupe and identity, apart from those of the render.
+	pull?: #Pull @go(Pull)
+}
+
+// Pull represents the chart pull of a [Helm] task (identity.md I10).  Holos
+// makes the pull task from the Helm task; it is not in the TaskSet.
+#Pull: {
+
+	// Dedupe true: share one pull and unpack of the chart with every Helm task
+	// of the platform that pulls the same chart, keyed by repository url,
+	// chart name and chart version.  False by default, so each Helm task
+	// pulls and unpacks its own copy.  The author Helm wrapper sets it to
+	// true, which is recommended.
+	dedupe?: bool @go(Dedupe)
+
+	// Identity names the pull for dedupe in place of the chart key.  With
+	// Dedupe true, the Helm tasks with the same Identity share one pull, even
+	// if their charts differ.  The pull uses the chart and the repository
+	// credentials of the one with the least canonical ID for all of them.  A
+	// Helm task of another chart reads that chart from the chart cache, and
+	// holos writes nothing to its vendor directory.  Without Dedupe true it
+	// has no effect.
+	identity?: string @go(Identity)
 }
 
 // ValueFile represents one Helm value file produced from CUE.
@@ -497,8 +533,9 @@ package core
 	// Empty for the opaque node of a v1alpha5 or v1alpha6 component.
 	task?: string @go(Task)
 
-	// Identity is the identity of that task.  Empty for an opaque node and
-	// for a task that runs alone.
+	// Identity is the identity of that task: the identity holos computed, or
+	// the task's own Identity string when it set one.  Empty for an opaque
+	// node and for a task that runs alone.
 	identity?: string @go(Identity)
 }
 
