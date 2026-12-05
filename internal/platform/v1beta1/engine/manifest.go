@@ -103,8 +103,15 @@ func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 		return surface(err)
 	}
 	carried, stale := e.carryOver(components, written, dirs)
-	kept, pruned := e.prune(ctx, dir, written, carried, stale)
-	e.pruned = pruned
+	var kept []core.ManifestEntry
+	if e.cfg.NoPrune {
+		kept = keepStale(ctx, dir, written, carried, stale)
+		e.keptStale = len(kept)
+	} else {
+		var pruned int
+		kept, pruned = e.prune(ctx, dir, written, carried, stale)
+		e.pruned = pruned
+	}
 	m, err := manifest.New(slices.Concat(written, carried, kept))
 	if err != nil {
 		return surface(errors.Format("could not write %s: %w", filepath.Join(dir, manifest.Name), err))
@@ -116,7 +123,10 @@ func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 	if err := manifest.Write(dir, data); err != nil {
 		return surface(err)
 	}
-	logger.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("wrote %s: %d entries, tree %s", filepath.Join(dir, manifest.Name), len(m.Entries), m.Tree), "entries", len(m.Entries), "tree", m.Tree)
+	// The info line names the manifest relative to the platform root, like
+	// the --write-to flag, to keep it short.
+	file := filepath.Join(dir, manifest.Name)
+	logger.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("wrote %s: %d entries, tree %s", filepath.Join(e.cfg.WriteTo, manifest.Name), len(m.Entries), m.Tree), "path", file, "entries", len(m.Entries), "tree", m.Tree)
 	return nil
 }
 
@@ -137,7 +147,7 @@ func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 // with a warning, so holos still owns it and the next render tries again: a
 // prune error never fails the render.
 //
-// A --no-prune render would skip this step and keep every stale entry.
+// A --no-prune render skips this step: see [keepStale].
 func (e *engine) prune(ctx context.Context, dir string, written, carried, stale []core.ManifestEntry) ([]core.ManifestEntry, int) {
 	if len(stale) == 0 {
 		return nil, 0
@@ -173,6 +183,117 @@ func (e *engine) prune(ctx context.Context, dir string, written, carried, stale 
 		}
 	}
 	return kept, pruned
+}
+
+// keepStale returns the stale entries a --no-prune render keeps in the new
+// manifest, so the next render without the flag prunes their files.  It
+// deletes nothing.  Each stale file is checked through an [os.Root] of the
+// write-to directory with the parent walk of F7 rule 3, as [pruneFile] does,
+// and an entry is dropped where pruning would drop it: its file is gone,
+// with a debug line; it is another name of a file this render owns, with an
+// info line naming both; or its parent is a symlink or not a directory, or
+// it is not a regular file, with a warning.  An emptied directory of a gone
+// file stays.  A kept entry is re-hashed from disk, the truth of the file
+// now; a file whose digest is not the recorded one warns now, since the next
+// prune finds the new digest and does not warn again.  A file that cannot be
+// checked keeps its entry as it was, with a warning.
+func keepStale(ctx context.Context, dir string, written, carried, stale []core.ManifestEntry) []core.ManifestEntry {
+	if len(stale) == 0 {
+		return nil
+	}
+	log := logger.FromContext(ctx)
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		log.WarnContext(ctx, fmt.Sprintf("could not check %d stale files in %s: %v; holos keeps their entries", len(stale), dir, err), "path", dir)
+		return stale
+	}
+	defer root.Close()
+	owned, err := ownedBy(root, written, carried)
+	if err != nil {
+		log.WarnContext(ctx, fmt.Sprintf("could not check %d stale files in %s: %v; holos keeps their entries", len(stale), dir, err), "path", dir)
+		return stale
+	}
+	kept := make([]core.ManifestEntry, 0, len(stale))
+	for _, entry := range stale {
+		file := filepath.Join(dir, filepath.FromSlash(entry.Path))
+		drop := func(reason string) {
+			log.WarnContext(ctx, fmt.Sprintf("dropped stale file %s of component %s: %s; holos no longer manages it", file, entry.Component, reason), "path", file, "component", entry.Component)
+		}
+		keep := func(err error) {
+			log.WarnContext(ctx, fmt.Sprintf("could not check stale file %s of component %s: %v; holos keeps its entry", file, entry.Component, err), "path", file, "component", entry.Component)
+			kept = append(kept, entry)
+		}
+		fi, reason, err := walkStale(root, entry.Path)
+		switch {
+		case err != nil:
+			keep(err)
+			continue
+		case reason != "":
+			drop(reason)
+			continue
+		case fi == nil:
+			log.DebugContext(ctx, fmt.Sprintf("dropped stale entry %s of component %s: the file is gone", file, entry.Component), "path", file, "component", entry.Component)
+			continue
+		}
+		if owner, ok := owned.has(entry.Path, fi); ok {
+			ownerFile := filepath.Join(dir, filepath.FromSlash(owner))
+			log.InfoContext(ctx, fmt.Sprintf("dropped stale entry %s of component %s: it is another name of %s, which holos manages", file, entry.Component, ownerFile), "path", file, "component", entry.Component, "owner", ownerFile)
+			continue
+		}
+		if !fi.Mode().IsRegular() {
+			drop("not a regular file")
+			continue
+		}
+		digest, err := rootDigest(root, entry.Path)
+		if err != nil {
+			keep(err)
+			continue
+		}
+		if digest != entry.Digest.SHA256 {
+			log.WarnContext(ctx, fmt.Sprintf("kept stale file %s of component %s, which was changed by hand: sha256 %s, recorded %s; the next render without --no-prune deletes it", file, entry.Component, digest, entry.Digest.SHA256), "path", file, "component", entry.Component, "sha256", digest, "recorded", entry.Digest.SHA256)
+		} else {
+			log.InfoContext(ctx, fmt.Sprintf("kept stale file %s of component %s: --no-prune", file, entry.Component), "path", file, "component", entry.Component)
+		}
+		entry.Digest = core.Digest{SHA256: digest}
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
+// walkStale walks the slash-separated stale path p in root, the parent walk
+// of F7 rule 3, and returns the [os.Root.Lstat] of p.  It returns a reason
+// to refuse the path when a parent is a symlink or not a directory, and a
+// nil FileInfo with no reason when the path is gone.  An error means the
+// path could not be checked.
+func walkStale(root *os.Root, p string) (fs.FileInfo, string, error) {
+	gone := func(err error) bool {
+		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	}
+	elems := strings.Split(p, "/")
+	for idx := 1; idx < len(elems); idx++ {
+		parent := strings.Join(elems[:idx], "/")
+		fi, err := root.Lstat(parent)
+		if gone(err) {
+			return nil, "", nil
+		} else if err != nil {
+			return nil, "", err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Sprintf("its parent %s is a symlink", parent), nil
+		}
+		if !fi.IsDir() {
+			return nil, fmt.Sprintf("its parent %s is not a directory", parent), nil
+		}
+	}
+	fi, err := root.Lstat(p)
+	if gone(err) {
+		return nil, "", nil
+	} else if err != nil {
+		return nil, "", err
+	}
+	return fi, "", nil
 }
 
 // ownedFiles holds the files a render owns after its tasks ran, by identity
@@ -279,37 +400,21 @@ func pruneFile(ctx context.Context, root *os.Root, dir string, owned *ownedFiles
 		refuse("reserved for the manifest")
 		return false, nil
 	}
-	gone := func(err error) bool {
-		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
-	}
 	elems := strings.Split(p, "/")
 	alreadyGone := func() (bool, error) {
 		log.DebugContext(ctx, fmt.Sprintf("stale file %s of component %s is already gone", file, entry.Component), "path", file, "component", entry.Component)
 		removeEmptyParents(ctx, root, dir, elems)
 		return false, nil
 	}
-	for idx := 1; idx < len(elems); idx++ {
-		parent := strings.Join(elems[:idx], "/")
-		fi, err := root.Lstat(parent)
-		if gone(err) {
-			return alreadyGone()
-		} else if err != nil {
-			return false, err
-		}
-		if fi.Mode()&fs.ModeSymlink != 0 {
-			refuse(fmt.Sprintf("its parent %s is a symlink", parent))
-			return false, nil
-		}
-		if !fi.IsDir() {
-			refuse(fmt.Sprintf("its parent %s is not a directory", parent))
-			return false, nil
-		}
-	}
-	fi, err := root.Lstat(p)
-	if gone(err) {
-		return alreadyGone()
-	} else if err != nil {
+	fi, reason, err := walkStale(root, p)
+	switch {
+	case err != nil:
 		return false, err
+	case reason != "":
+		refuse(reason)
+		return false, nil
+	case fi == nil:
+		return alreadyGone()
 	}
 	if owner, ok := owned.has(p, fi); ok {
 		ownerFile := filepath.Join(dir, filepath.FromSlash(owner))

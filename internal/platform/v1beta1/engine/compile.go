@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"cuelang.org/go/cue"
@@ -17,6 +20,7 @@ import (
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/identity"
+	"github.com/holos-run/holos/internal/logger"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -27,7 +31,9 @@ const platformAPIVersion = "v1beta1"
 // at most Config.Concurrency at a time (R9).  components is sorted by
 // component key.  A failure skips the components after it in that order that
 // have not started, never one before it, so the error reported is always the
-// one of the smallest component key that fails, whatever the timing.
+// one of the smallest component key that fails, whatever the timing.  The
+// components without typemeta.yaml among those that compiled, or failed to,
+// get one warning before any compile error returns.
 func (e *engine) compile(ctx context.Context, components []holos.Component) ([]*unit, error) {
 	units := make([]*unit, len(components))
 	errs := make([]error, len(components))
@@ -58,12 +64,40 @@ func (e *engine) compile(ctx context.Context, components []holos.Component) ([]*
 		})
 	}
 	_ = eg.Wait()
+	// Warn before any compile error, which the user fixes first, so the
+	// warning is not hidden until then.
+	warnNoTypeMeta(ctx, units)
 	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
 	}
 	return units, nil
+}
+
+// warnNoTypeMeta logs one warning naming, sorted, the path of every
+// component that has no typemeta.yaml and so renders as v1alpha5.  Component
+// instances sharing a path are named once.
+func warnNoTypeMeta(ctx context.Context, units []*unit) {
+	var paths []string
+	for _, u := range units {
+		if u != nil && u.noTypeMeta {
+			paths = append(paths, u.path)
+		}
+	}
+	slices.Sort(paths)
+	paths = slices.Compact(paths)
+	const fix = "add " + holos.TypeMetaFile + " with apiVersion v1alpha5 to silence this"
+	var msg string
+	switch len(paths) {
+	case 0:
+		return
+	case 1:
+		msg = fmt.Sprintf("%s: no %s: rendering as v1alpha5; %s", paths[0], holos.TypeMetaFile, fix)
+	default:
+		msg = fmt.Sprintf("%d components have no %s: rendering as v1alpha5: %s; %s", len(paths), holos.TypeMetaFile, strings.Join(paths, ", "), fix)
+	}
+	logger.FromContext(ctx).WarnContext(ctx, msg, "paths", paths)
 }
 
 // compileOne compiles one component into a unit.
@@ -77,7 +111,9 @@ func (e *engine) compileOne(c holos.Component) (*unit, error) {
 		return nil, surface(errors.Format("could not compile component %s: %w", com.Key, err))
 	}
 	if err := e.load(u, c); err != nil {
-		return nil, surface(annotate("could not compile component "+u.key, err))
+		// The unit goes back with the error so the render still warns
+		// about a missing typemeta.yaml.
+		return u, surface(annotate("could not compile component "+u.key, err))
 	}
 	return u, nil
 }
@@ -130,10 +166,13 @@ func (e *engine) tags(c holos.Component) ([]string, error) {
 // load discriminates the component's api version and loads its TaskSet or
 // BuildPlan.  Each version has its own case.
 func (e *engine) load(u *unit, c holos.Component) error {
-	tm, err := (&component.Component{Root: e.cfg.Root, Path: u.path}).TypeMeta(platformAPIVersion)
+	// A missing file reads as v1alpha5.  The render warns once for every
+	// component without one ([warnNoTypeMeta]).
+	tm, missing, err := (&component.Component{Root: e.cfg.Root, Path: u.path}).LoadTypeMeta(platformAPIVersion)
 	if err != nil {
 		return errors.Format("could not discriminate component type: %w", err)
 	}
+	u.noTypeMeta = missing
 	tags, err := e.tags(c)
 	if err != nil {
 		return err

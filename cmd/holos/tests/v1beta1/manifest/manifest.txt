@@ -99,8 +99,43 @@ cmp deploy/holos.manifest.json $WORK/first.json
 cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/alone.yaml
 cp $WORK/fixtures/drop.cue components/web/drop.cue
 exec holos render platform
-stderr -count=1 'pruned stale file .*clusters/east/web/alone.yaml of component east:web, which was changed by hand: sha256 df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6, recorded aae5635bceb31f74108634da434f8131d48e398e88327e47edd99e2551ed3933; recover it with git checkout'
+stderr -count=1 '^warning: pruned stale file .*clusters/east/web/alone.yaml of component east:web, which was changed by hand: sha256 df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6, recorded aae5635bceb31f74108634da434f8131d48e398e88327e47edd99e2551ed3933; recover it with git checkout$'
 ! exists deploy/clusters/east/web/alone.yaml
+cmp deploy/holos.manifest.json $WORK/drop.json
+rm components/web/drop.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# --no-prune keeps a stale file on disk and its entry in the manifest, so the
+# next render without the flag prunes it.
+cp $WORK/fixtures/drop.cue components/web/drop.cue
+exec holos render platform --no-prune
+stderr -count=1 '^kept stale file .*clusters/east/web/alone.yaml of component east:web: --no-prune$'
+stderr -count=1 '^rendered platform: .*, kept 1 stale file \(--no-prune\), in '
+! stderr 'pruned'
+exists deploy/clusters/east/web/alone.yaml
+cmp deploy/holos.manifest.json $WORK/first.json
+exec holos render platform
+stderr -count=1 'pruned stale file .*clusters/east/web/alone.yaml of component east:web$'
+stderr -count=1 '^rendered platform: .*, pruned 1 stale file, in '
+! exists deploy/clusters/east/web/alone.yaml
+cmp deploy/holos.manifest.json $WORK/drop.json
+rm components/web/drop.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A stale file changed by hand that --no-prune keeps warns now with both
+# digests: the kept entry records the new digest, so the next prune does not
+# warn again.  A kept stale file that is gone drops its entry.
+cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/alone.yaml
+cp $WORK/fixtures/drop.cue components/web/drop.cue
+exec holos render platform --no-prune
+stderr -count=1 '^warning: kept stale file .*clusters/east/web/alone.yaml of component east:web, which was changed by hand: sha256 df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6, recorded aae5635bceb31f74108634da434f8131d48e398e88327e47edd99e2551ed3933; the next render without --no-prune deletes it$'
+grep 'df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6' deploy/holos.manifest.json
+rm deploy/clusters/east/web/alone.yaml
+exec holos render platform --no-prune
+! stderr 'kept stale file'
+! stderr 'kept 1 stale file'
 cmp deploy/holos.manifest.json $WORK/drop.json
 rm components/web/drop.cue
 exec holos render platform

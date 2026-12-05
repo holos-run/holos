@@ -29,10 +29,17 @@ func (h *ConsoleHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return level >= h.opts.Level.Level()
 }
 
+// Handle prints the message alone.  A warning is prefixed with "warning: " so
+// it does not read like an info line.  An error is printed as it is: the
+// command fails with it, and it often starts with "error at".
 func (h *ConsoleHandler) Handle(ctx context.Context, r slog.Record) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_, err := fmt.Fprintln(h.out, r.Message)
+	msg := r.Message
+	if r.Level >= slog.LevelWarn && r.Level < slog.LevelError {
+		msg = "warning: " + msg
+	}
+	_, err := fmt.Fprintln(h.out, msg)
 	return err
 }
 

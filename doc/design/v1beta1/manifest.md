@@ -455,7 +455,34 @@ the decisions leave open:
   and the next render tries again, and goes on to write the manifest.  An
   info line names each pruned file, a debug line each removed directory,
   and the render's summary line counts the pruned files when there are
-  any.
+  any: `rendered platform: N tasks, M ran, K reused a run, pruned 2 stale
+  files, in 1.2s`.  The hand-edit warning is one line:
+  `pruned stale file <path> of component <key>, which was changed by hand:
+  sha256 <now>, recorded <manifest>; recover it with git checkout`.
+- **`--no-prune`.**  `holos render platform --no-prune` skips pruning for
+  one render; the flag defaults to false.  Holos deletes nothing, and the
+  new manifest keeps every stale entry, so the next render without the
+  flag prunes those files.  Each stale path is checked through the
+  `os.Root` with the parent walk of F7 rule 3, and an entry is dropped
+  where pruning would drop it: a file that is gone with a debug line, a
+  file that is another name of a file this render owns with an info line
+  naming both, and a path under a parent that is a symlink or not a
+  directory, or that is not a regular file, with a warning that gives the
+  reason.  `--no-prune` removes no directory, so the directories a gone
+  entry left empty stay in place.  A kept entry is re-hashed
+  from disk, so the manifest records the file as it is now.  A kept file
+  whose digest is not the recorded one warns at once, with both digests and
+  `the next render without --no-prune deletes it`, because the next prune
+  sees the new digest and does not warn again.  A file that cannot be
+  checked keeps its entry unchanged, with a warning.  An info line names
+  each kept file, and the summary line counts them: `kept 1 stale file
+  (--no-prune)`.  A v1alpha5 or v1alpha6 platform prunes nothing, so it
+  ignores the flag with a debug line.
+- **Messages.**  At info level the render names the manifest it wrote,
+  relative to the platform root: `wrote deploy/holos.manifest.json: 4176
+  entries, tree <hex>`.  The console log format, the default, prints each
+  warning with the prefix `warning: `, so it does not read like an info
+  line; the `text` and `json` formats carry the level as before.
 - **Writes.**  Each file is written as `<name>.holos-new` through an
   `os.Root`, synced, and renamed into place; then the write-to directory is
   synced, best effort.  The two temporary names are reserved like the
@@ -493,7 +520,6 @@ the decisions leave open:
 
 Separate work specifies:
 
-- a `--no-prune` flag and the wording of the prune messages;
 - how to resolve a merge conflict on the manifest, and the risk of an
   Argo CD Application that recurses into the write-to directory;
 - a CI check that runs `sha256sum -c` on the sidecar.

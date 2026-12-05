@@ -1,0 +1,9 @@
+# holos render platform --help explains the summary line, how to see the
+# per-task reuse lines, and the --no-prune flag.
+
+exec holos render platform --help
+stdout 'rendered platform: N tasks, M ran, K reused a run'
+stdout 'Run with --log-level debug'
+stdout 'task <component>:<task> reused the run of task <component>:<task>'
+stdout -count=1 '--no-prune.* +keep the stale files of a v1beta1 platform for this render; the next render prunes them'
+stdout 'ignores --no-prune'

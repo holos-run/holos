@@ -33,8 +33,9 @@
 //     task succeeded, holos deletes the files the previous manifest lists for
 //     a selected component that this render did not write (F7), then writes
 //     holos.manifest.json and its sidecar holos.manifest.json.sha256 at the
-//     root of the write-to directory (manifest.md).  A failed render prunes
-//     nothing and leaves the previous manifest.
+//     root of the write-to directory (manifest.md).  With Config.NoPrune
+//     holos deletes nothing and the new manifest keeps the stale entries.
+//     A failed render prunes nothing and leaves the previous manifest.
 //
 // After the components compiled, the render takes an exclusive lock on the
 // write-to directory ([manifest.Lock]) and holds it from before it reads the
@@ -86,6 +87,10 @@ type Config struct {
 	// disabled component is selected either way, and writes nothing, so
 	// its previous entries are stale too.
 	Subset bool
+	// NoPrune skips pruning for this render: the stale files stay on disk
+	// and the new manifest keeps their entries, so the next render without
+	// it prunes them (manifest.md, Pruning).
+	NoPrune bool
 	// LockTimeout bounds the wait for another holos process to release the
 	// lock on the write-to directory.  Values below 1 mean
 	// [manifest.LockTimeout].
@@ -149,8 +154,14 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	case e.pruned > 1:
 		msg += fmt.Sprintf(", pruned %d stale files", e.pruned)
 	}
+	switch {
+	case e.keptStale == 1:
+		msg += ", kept 1 stale file (--no-prune)"
+	case e.keptStale > 1:
+		msg += fmt.Sprintf(", kept %d stale files (--no-prune)", e.keptStale)
+	}
 	msg += fmt.Sprintf(", in %s", duration)
-	logger.FromContext(ctx).InfoContext(ctx, msg, "tasks", tasks, "ran", ran, "reused", reused, "pruned", e.pruned, "duration", duration)
+	logger.FromContext(ctx).InfoContext(ctx, msg, "tasks", tasks, "ran", ran, "reused", reused, "pruned", e.pruned, "kept", e.keptStale, "duration", duration)
 	return nil
 }
 
@@ -193,6 +204,8 @@ type engine struct {
 	previous *manifest.Previous
 	// pruned counts the stale files the render deleted (manifest.md F7).
 	pruned int
+	// keptStale counts the stale files a --no-prune render kept.
+	keptStale int
 
 	mu       sync.Mutex
 	tempDirs []string
