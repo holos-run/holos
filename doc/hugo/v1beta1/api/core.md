@@ -86,7 +86,7 @@ const ComponentPathTag string = "holos_component_path"
 ```
 
 <a name="Artifact"></a>
-## type [Artifact](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L206-L211>)
+## type [Artifact](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L211-L216>)
 
 Artifact represents the sink [Task](<#Task>) kind. It writes its single input from the artifact store to the final artifact path once every task it depends on has completed successfully.
 
@@ -100,7 +100,7 @@ type Artifact struct {
 ```
 
 <a name="Auth"></a>
-## type [Auth](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L291-L294>)
+## type [Auth](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L296-L299>)
 
 Auth represents environment variable names containing auth credentials.
 
@@ -112,7 +112,7 @@ type Auth struct {
 ```
 
 <a name="AuthSource"></a>
-## type [AuthSource](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L297-L300>)
+## type [AuthSource](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L302-L305>)
 
 AuthSource represents a source for the value of an [Auth](<#Auth>) field.
 
@@ -184,7 +184,7 @@ type BuildContext struct {
 ```
 
 <a name="Chart"></a>
-## type [Chart](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L268-L277>)
+## type [Chart](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L273-L282>)
 
 Chart represents a [Helm](<#Helm>) Chart.
 
@@ -202,7 +202,7 @@ type Chart struct {
 ```
 
 <a name="Command"></a>
-## type [Command](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L190-L201>)
+## type [Command](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L195-L206>)
 
 Command represents a [Task](<#Task>) implemented by executing a user\-defined system command. Command is a first\-class Task kind in v1beta1. Commands execute with the working directory set to the platform root.
 
@@ -224,7 +224,7 @@ type Command struct {
 ```
 
 <a name="Component"></a>
-## type [Component](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L394-L413>)
+## type [Component](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L399-L418>)
 
 Component represents the complete context necessary to produce a [TaskSet](<#TaskSet>) from a path containing parameterized CUE configuration.
 
@@ -252,7 +252,7 @@ type Component struct {
 ```
 
 <a name="Dependency"></a>
-## type [Dependency](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L182>)
+## type [Dependency](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L187>)
 
 Dependency represents one explicit ordering edge declared in [Task.DependsOn](<#Task>). It is deliberately empty — the edge is the struct key — so future fields \(for example an optional edge\) may be added without breaking composition.
 
@@ -261,7 +261,7 @@ type Dependency struct{}
 ```
 
 <a name="File"></a>
-## type [File](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L227-L230>)
+## type [File](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L232-L235>)
 
 File represents a simple single file copy [Task](<#Task>). Useful with a [Kustomize](<#Kustomize>) task to process plain manifest files stored in the component directory. Multiple File tasks may be used to transform multiple resources.
 
@@ -273,7 +273,7 @@ type File struct {
 ```
 
 <a name="FileContent"></a>
-## type [FileContent](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L337>)
+## type [FileContent](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L342>)
 
 FileContent represents file contents.
 
@@ -282,7 +282,7 @@ type FileContent string
 ```
 
 <a name="FileContentMap"></a>
-## type [FileContentMap](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L328>)
+## type [FileContentMap](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L333>)
 
 FileContentMap represents a mapping of file paths to file contents.
 
@@ -291,7 +291,7 @@ type FileContentMap map[FilePath]FileContent
 ```
 
 <a name="FileOrDirectoryPath"></a>
-## type [FileOrDirectoryPath](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L334>)
+## type [FileOrDirectoryPath](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L339>)
 
 FileOrDirectoryPath represents a file or a directory path.
 
@@ -300,7 +300,7 @@ type FileOrDirectoryPath string
 ```
 
 <a name="FilePath"></a>
-## type [FilePath](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L331>)
+## type [FilePath](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L336>)
 
 FilePath represents a file path.
 
@@ -309,7 +309,7 @@ type FilePath string
 ```
 
 <a name="Helm"></a>
-## type [Helm](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L233-L251>)
+## type [Helm](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L238-L256>)
 
 Helm represents a [Task](<#Task>) that renders a helm [Chart](<#Chart>).
 
@@ -336,7 +336,7 @@ type Helm struct {
 ```
 
 <a name="InternalLabel"></a>
-## type [InternalLabel](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L343>)
+## type [InternalLabel](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L348>)
 
 InternalLabel is an arbitrary unique identifier internal to holos itself. The holos cli is expected to never write a InternalLabel value to rendered output files, therefore use a InternalLabel when the identifier must be unique and internal. Defined as a type for clarity and type checking.
 
@@ -345,7 +345,7 @@ type InternalLabel string
 ```
 
 <a name="Join"></a>
-## type [Join](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L308-L310>)
+## type [Join](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L313-L315>)
 
 Join represents a [Task](<#Task>) using [bytes.Join](<https://pkg.go.dev/bytes#Join>) to concatenate multiple inputs into one output with a separator. Useful for combining output from [Helm](<#Helm>) and [Resources](<#Resources>) tasks together into one output when [Kustomize](<#Kustomize>) is otherwise unnecessary.
 
@@ -356,7 +356,7 @@ type Join struct {
 ```
 
 <a name="Kind"></a>
-## type [Kind](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L346>)
+## type [Kind](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L351>)
 
 Kind is a discriminator. Defined as a type for clarity and type checking.
 
@@ -365,7 +365,7 @@ type Kind string
 ```
 
 <a name="Kustomization"></a>
-## type [Kustomization](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L325>)
+## type [Kustomization](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L330>)
 
 Kustomization represents a kustomization.yaml file for use with the [Kustomize](<#Kustomize>) [Task](<#Task>). Untyped to avoid tightly coupling holos to kubectl versions which was a problem for the Flux maintainers. Type checking is expected to happen in CUE against the kubectl version the user prefers.
 
@@ -374,7 +374,7 @@ type Kustomization map[string]any
 ```
 
 <a name="Kustomize"></a>
-## type [Kustomize](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L314-L319>)
+## type [Kustomize](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L319-L324>)
 
 Kustomize represents a kustomization [Task](<#Task>) to patch and transform prior task outputs.
 
@@ -388,7 +388,7 @@ type Kustomize struct {
 ```
 
 <a name="Metadata"></a>
-## type [Metadata](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L349-L358>)
+## type [Metadata](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L354-L363>)
 
 Metadata represents data about the resource such as the Name.
 
@@ -406,7 +406,7 @@ type Metadata struct {
 ```
 
 <a name="Platform"></a>
-## type [Platform](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L368-L378>)
+## type [Platform](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L373-L383>)
 
 Platform represents a platform to manage. A Platform specifies a [Component](<#Component>) collection and integrates the components together into a holistic platform. Holos iterates over the [Component](<#Component>) collection producing a [TaskSet](<#TaskSet>) for each, which holos then executes to render manifests.
 
@@ -431,7 +431,7 @@ type Platform struct {
 ```
 
 <a name="PlatformSpec"></a>
-## type [PlatformSpec](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L381-L390>)
+## type [PlatformSpec](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L386-L395>)
 
 PlatformSpec represents the platform specification.
 
@@ -449,7 +449,7 @@ type PlatformSpec struct {
 ```
 
 <a name="Repository"></a>
-## type [Repository](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L284-L288>)
+## type [Repository](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L289-L293>)
 
 Repository represents a [Helm](<#Helm>) [Chart](<#Chart>) repository.
 
@@ -464,7 +464,7 @@ type Repository struct {
 ```
 
 <a name="Resource"></a>
-## type [Resource](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L214>)
+## type [Resource](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L219>)
 
 Resource represents one kubernetes api object.
 
@@ -473,7 +473,7 @@ type Resource map[string]any
 ```
 
 <a name="Resources"></a>
-## type [Resources](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L222>)
+## type [Resources](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L227>)
 
 Resources represents Kubernetes resources. Most commonly used to mix resources into the [TaskSet](<#TaskSet>) generated from CUE, but may be generated from elsewhere. Resources are stored as a two level struct. The top level key is the Kind of resource, e.g. Namespace or Deployment. The second level key is an arbitrary [InternalLabel](<#InternalLabel>). The third level is a map\[string\]any representing the [Resource](<#Resource>).
 
@@ -482,7 +482,7 @@ type Resources map[Kind]map[InternalLabel]Resource
 ```
 
 <a name="Task"></a>
-## type [Task](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L147-L176>)
+## type [Task](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L147-L181>)
 
 Task represents one unit of work in a [TaskSet](<#TaskSet>). Task unifies the v1alpha6 Generator, Transformer, and Validator concepts. A task declares the artifact\-store paths it consumes and produces; the executor derives DAG edges from those declarations.
 
@@ -514,6 +514,11 @@ type Task struct {
     // one TaskSet.  The platform merge namespaces store paths by component,
     // extending the rule platform-wide.
     Output FileOrDirectoryPath `json:"output,omitempty" yaml:"output,omitempty"`
+    // AllowDuplicates true: run this task alone and never share its output.
+    // False by default, so a task with the same identity as another shares
+    // its run (identity.md I5).  Set it for a chart whose output differs on
+    // each run, such as one that uses randAlphaNum or genCA (see D6).
+    AllowDuplicates bool `json:"allowDuplicates,omitempty" yaml:"allowDuplicates,omitempty"`
     // Resources task config.  Ignored unless kind is Resources.
     Resources Resources `json:"resources,omitempty" yaml:"resources,omitempty"`
     // Helm task config.  Ignored unless kind is Helm.
@@ -570,7 +575,7 @@ type TaskSetSpec struct {
 ```
 
 <a name="ValueFile"></a>
-## type [ValueFile](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L254-L262>)
+## type [ValueFile](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L259-L267>)
 
 ValueFile represents one Helm value file produced from CUE.
 
@@ -587,7 +592,7 @@ type ValueFile struct {
 ```
 
 <a name="Values"></a>
-## type [Values](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L265>)
+## type [Values](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L270>)
 
 Values represents [Helm](<#Helm>) Chart values generated from CUE.
 

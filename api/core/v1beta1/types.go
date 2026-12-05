@@ -159,6 +159,11 @@ type Task struct {
 	// one TaskSet.  The platform merge namespaces store paths by component,
 	// extending the rule platform-wide.
 	Output FileOrDirectoryPath `json:"output,omitempty" yaml:"output,omitempty"`
+	// AllowDuplicates true: run this task alone and never share its output.
+	// False by default, so a task with the same identity as another shares
+	// its run (identity.md I5).  Set it for a chart whose output differs on
+	// each run, such as one that uses randAlphaNum or genCA (see D6).
+	AllowDuplicates bool `json:"allowDuplicates,omitempty" yaml:"allowDuplicates,omitempty"`
 	// Resources task config.  Ignored unless kind is Resources.
 	Resources Resources `json:"resources,omitempty" yaml:"resources,omitempty"`
 	// Helm task config.  Ignored unless kind is Helm.

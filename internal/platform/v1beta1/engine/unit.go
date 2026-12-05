@@ -22,10 +22,18 @@ type unit struct {
 	describe string
 	opts     holos.BuildOpts
 	stderr   *lineWriter
-	start    time.Time
+
+	// startOnce sets start when the first of the unit's nodes runs, so the
+	// time the unit reports is its own work, not the shared compile phase or
+	// the wait for a worker.
+	startOnce sync.Once
+	start     time.Time
 
 	// taskSet is set for a v1beta1 component.
 	taskSet *v1beta1.TaskSet
+	// exported holds the JSON cue exported for each task of taskSet, by task
+	// name, decoded with UseNumber (identity.md I4).
+	exported map[string]map[string]any
 	// buildPlan is set for a v1alpha5 or v1alpha6 component, an opaque node.
 	buildPlan holos.BuildPlan
 
@@ -71,6 +79,7 @@ func (u *unit) node(run dag.RunFunc) dag.RunFunc {
 	u.nodes++
 	u.remaining.Add(1)
 	return func(ctx context.Context) error {
+		u.startOnce.Do(func() { u.start = time.Now() })
 		if err := run(ctx); err != nil {
 			return err
 		}
@@ -82,10 +91,11 @@ func (u *unit) node(run dag.RunFunc) dag.RunFunc {
 }
 
 // finish flushes the unit's stderr and logs that the component rendered,
-// unless it is disabled.
+// unless it is disabled or has no nodes: a component that ran nothing is not
+// reported rendered.
 func (u *unit) finish(ctx context.Context) {
 	u.stderr.Flush()
-	if u.disabled {
+	if u.disabled || u.start.IsZero() {
 		return
 	}
 	duration := time.Since(u.start)

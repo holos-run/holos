@@ -23,7 +23,9 @@ platform DAG engine, `internal/platform/v1beta1/engine` (rendering.md Phase 2):
 it compiles every component in a goroutine with its own `cue.Context`, merges
 the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
 adds one opaque node per v1alpha5 or v1alpha6 component and one shared vendor
-node per Helm chart, runs the graph, and writes Artifact sinks atomically.  A
+node per Helm chart, runs the graph, and writes Artifact sinks atomically.
+Tasks with the same identity (identity.md, `internal/identity`) share one run
+within a render; each gets its own copy of the output.  A
 v1alpha5 or v1alpha6 platform keeps one `holos render component` subprocess
 per component.  `holos render component` runs one v1beta1 component with
 `(*TaskSet).Build` on the same scheduler.

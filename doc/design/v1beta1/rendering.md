@@ -683,7 +683,41 @@ left open or which the implementation forced:
   the size of the platform, not only with `--concurrency`.
 - **Output.**  Each component's command stderr goes to the parent's stderr
   one whole line at a time, prefixed with its component key.  A disabled
-  component is not reported rendered.
+  component, or one with no tasks, is not reported rendered.  The time in
+  "rendered `<component>` in `<duration>`" starts when the component's
+  first node runs, so it is
+  the component's own work, not the compile phase every component shares.
+  The render ends with one line, `rendered platform: <n> tasks, <m> ran,
+  <k> reused a run, in <duration>`, where `<n>` counts every node of the
+  graph, vendor and opaque nodes included, and `<m>` is `<n>` less `<k>`.
+- **Task identity.**  `internal/identity` computes the identity of
+  identity.md I1 to I4 with the JCS library `github.com/gowebpki/jcs`, and
+  is the helper I8 names.  The engine wraps the run of each v1beta1 task
+  inside its own node with the memo of I5, so a task that takes another's
+  output still completes its node and its component.  The options are the
+  JSON cue exports for each task when the component compiles.  The memo
+  holds a copy of the output of the task that ran until the render ends,
+  and each task that shares the run gets a copy of its own, so a shared
+  output costs one extra copy of its bytes for the render, on top of the
+  memory note above.  The Kustomize check of I6 is
+  stricter than written, which costs a share, never correctness:
+  - an entry of `resources`, `components` or `crds` must name a file, a
+    store file that is a declared input or under one, or a key of `files`.
+    kustomize reads a directory entry as a kustomization root, and a name
+    shaped like `github.com/org/repo` as a git remote;
+  - an input or `files` key that holds a kustomization file of its own
+    (`kustomization.yaml`, `kustomization.yml` or `Kustomization`, in any
+    case) runs alone, since kustomize reads its fields unchecked;
+  - a `files` key that is not a clean relative path runs alone;
+  - a generator's `env` is checked as a path, as `files` and `envs` are;
+  - a path holding `?` or `\` runs alone.
+
+  An entry of `patchesStrategicMerge` that holds a newline is inline patch
+  content.
+- **Resources order.**  A `Resources` task writes its resources sorted by
+  kind, then by label, so its output bytes, and the identity of each task
+  that reads them, are the same on each run.  It followed map iteration
+  order before.  v1alpha5 and v1alpha6 are unchanged.
 
 ## Migration
 

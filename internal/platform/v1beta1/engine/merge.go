@@ -40,6 +40,9 @@ type merger struct {
 	// opaque holds the IDs of opaque nodes, which have no task ID.
 	opaque map[string]bool
 	vendor *vendors
+	// dedupe wraps the run of a v1beta1 task, so it shares one run with the
+	// tasks of the same identity.
+	dedupe func(*task, dag.RunFunc) dag.RunFunc
 }
 
 // merge builds one platform-wide graph from every unit (step 2) and adds the
@@ -53,6 +56,7 @@ func (e *engine) merge(ctx context.Context, units []*unit) (*dag.Graph, error) {
 		owners:   make(map[string]string),
 		opaque:   make(map[string]bool),
 		vendor:   newVendors(),
+		dedupe:   e.dedupe,
 	}
 	for _, u := range units {
 		var err error
@@ -107,10 +111,12 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 	}
 	run := func(name string) dag.RunFunc {
 		env := v1beta1.TaskEnv{ID: id(name), OnWrite: u.recordWrite}
-		if task := ts.Spec.Tasks[name]; task.Kind == "Helm" {
-			env.ChartDir = m.chartDir(u, id(name), task.Helm)
+		t := &task{id: id(name), name: name, unit: u, task: ts.Spec.Tasks[name], exported: u.exported[name]}
+		if t.task.Kind == "Helm" {
+			env.ChartDir = m.chartDir(u, id(name), t.task.Helm)
+			t.chartDir = env.ChartDir
 		}
-		return u.node(ts.Runner(name, env))
+		return u.node(m.dedupe(t, ts.Runner(name, env)))
 	}
 	if err := g.Schedule(m.graph, id, run); err != nil {
 		return errors.Format("component %s: %w", u.key, err)

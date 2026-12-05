@@ -1,0 +1,230 @@
+# Helm tasks with the same identity share one run of helm template
+# (identity.md I5): two components that render the same committed chart with
+# the same values run it once, and the other copies the output.  One
+# different value, or allowDuplicates, runs apart.  repository.auth and
+# chart.repository are not part of the identity.  A later task of one
+# component does not change the output another component shares.  The bytes
+# are the ones holos render component writes for each component on its own.
+
+mkdir $WORK/dedupe
+cd $WORK/dedupe
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/valkey-cache components/valkey-sessions components/valkey-big components/valkey-rand
+cp $WORK/fixtures/valkey.cue components/valkey.cue
+cp $WORK/fixtures/cache.cue components/valkey-cache/taskset.cue
+cp $WORK/fixtures/sessions.cue components/valkey-sessions/taskset.cue
+cp $WORK/fixtures/big.cue components/valkey-big/taskset.cue
+cp $WORK/fixtures/rand.cue components/valkey-rand/taskset.cue
+
+# Each component commits the chart in its vendor directory, so no pull runs.
+mkdir components/valkey-cache/vendor/1.4.0/valkey/templates
+mkdir components/valkey-sessions/vendor/1.4.0/valkey/templates
+mkdir components/valkey-big/vendor/1.4.0/valkey/templates
+mkdir components/valkey-rand/vendor/1.4.0/valkey/templates
+cp $WORK/fixtures/chart/Chart.yaml components/valkey-cache/vendor/1.4.0/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml components/valkey-cache/vendor/1.4.0/valkey/templates/configmap.yaml
+cp $WORK/fixtures/chart/Chart.yaml components/valkey-sessions/vendor/1.4.0/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml components/valkey-sessions/vendor/1.4.0/valkey/templates/configmap.yaml
+cp $WORK/fixtures/chart/Chart.yaml components/valkey-big/vendor/1.4.0/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml components/valkey-big/vendor/1.4.0/valkey/templates/configmap.yaml
+cp $WORK/fixtures/chart/Chart.yaml components/valkey-rand/vendor/1.4.0/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml components/valkey-rand/vendor/1.4.0/valkey/templates/configmap.yaml
+cp $WORK/fixtures/typemeta.cue components/valkey-cache/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/valkey-cache/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/valkey-sessions/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/valkey-sessions/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/valkey-big/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/valkey-big/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/valkey-rand/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/valkey-rand/typemeta.yaml
+
+# Nine tasks: helm and deploy in each component, and the kustomize transform
+# of sessions.  sessions:helm has the identity of cache:helm, which sorts
+# first, so it waits and copies the output.  big has one different value and
+# rand sets allowDuplicates, so both run.
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 9 tasks, 8 ran, 1 reused a run, in '
+stderr -count=1 'reused the run'
+stderr -count=1 'task sessions:helm reused the run of task cache:helm'
+stderr 'task rand:helm runs alone: allowDuplicates is true'
+stderr 'task cache:deploy runs alone: kind Artifact always runs alone'
+stderr -count=1 '^rendered cache in '
+stderr -count=1 '^rendered sessions in '
+cmp deploy/components/cache/valkey.gen.yaml $WORK/want/256mb.yaml
+cmp deploy/components/sessions/valkey.gen.yaml $WORK/want/sessions.yaml
+cmp deploy/components/big/valkey.gen.yaml $WORK/want/512mb.yaml
+cmp deploy/components/rand/valkey.gen.yaml $WORK/want/256mb.yaml
+
+# The counts do not depend on the concurrency.
+exec holos render platform --concurrency 8
+stderr -count=1 '^rendered platform: 9 tasks, 8 ran, 1 reused a run, in '
+cmp deploy/components/cache/valkey.gen.yaml $WORK/want/256mb.yaml
+cmp deploy/components/sessions/valkey.gen.yaml $WORK/want/sessions.yaml
+
+# The bytes are the bytes of each component rendered on its own, with no
+# shared run.
+mv deploy platform-deploy
+exec holos render component components/valkey-cache
+exec holos render component components/valkey-sessions
+exec holos render component components/valkey-big
+exec holos render component components/valkey-rand
+cmp deploy/components/cache/valkey.gen.yaml platform-deploy/components/cache/valkey.gen.yaml
+cmp deploy/components/sessions/valkey.gen.yaml platform-deploy/components/sessions/valkey.gen.yaml
+cmp deploy/components/big/valkey.gen.yaml platform-deploy/components/big/valkey.gen.yaml
+cmp deploy/components/rand/valkey.gen.yaml platform-deploy/components/rand/valkey.gen.yaml
+
+# A chart that differs in one file has another digest, so it runs apart.
+cp $WORK/fixtures/chart/NOTES.txt components/valkey-sessions/vendor/1.4.0/valkey/templates/NOTES.txt
+exec holos render platform --log-level debug
+stderr -count=1 '^rendered platform: 9 tasks, 9 ran, 0 reused a run, in '
+! stderr 'reused the run'
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	cache: {
+		name: "cache"
+		path: "components/valkey-cache"
+	}
+	sessions: {
+		name: "sessions"
+		path: "components/valkey-sessions"
+	}
+	big: {
+		name: "big"
+		path: "components/valkey-big"
+	}
+	rand: {
+		name: "rand"
+		path: "components/valkey-rand"
+	}
+}
+-- fixtures/valkey.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+// #Valkey renders the committed valkey chart and writes it to the deploy
+// directory of the component Name.
+#Valkey: {
+	Name:      string
+	MaxMemory: string
+	Output:    string | *"helm.gen.yaml"
+
+	TaskSet: core.#TaskSet & {
+		metadata: name: Name
+		spec: tasks: {
+			helm: {
+				kind:   "Helm"
+				output: "helm.gen.yaml"
+				helm: {
+					chart: {
+						name:    "valkey"
+						version: "1.4.0"
+						release: "valkey"
+					}
+					namespace: "valkey"
+					values: maxmemory: MaxMemory
+				}
+			}
+			deploy: {
+				kind: "Artifact"
+				inputs: [Output]
+				artifact: path: "components/\(Name)/valkey.gen.yaml"
+			}
+		}
+	}
+}
+-- fixtures/cache.cue --
+package holos
+
+holos: (#Valkey & {Name: "cache", MaxMemory: "256mb"}).TaskSet
+-- fixtures/sessions.cue --
+package holos
+
+// sessions pulls with credentials from another repository, which is not part
+// of the identity, and transforms the shared helm output with kustomize.
+holos: (#Valkey & {Name: "sessions", MaxMemory: "256mb", Output: "sessions.gen.yaml"}).TaskSet & {
+	spec: tasks: {
+		helm: helm: chart: repository: {
+			url: "https://charts.example.com"
+			auth: password: value: "secret"
+		}
+		kustomize: {
+			kind: "Kustomize"
+			inputs: ["helm.gen.yaml"]
+			output: "sessions.gen.yaml"
+			kustomize: kustomization: {
+				apiVersion: "kustomize.config.k8s.io/v1beta1"
+				kind:       "Kustomization"
+				namePrefix: "sessions-"
+				resources: ["helm.gen.yaml"]
+			}
+		}
+	}
+}
+-- fixtures/big.cue --
+package holos
+
+holos: (#Valkey & {Name: "big", MaxMemory: "512mb"}).TaskSet
+-- fixtures/rand.cue --
+package holos
+
+holos: (#Valkey & {Name: "rand", MaxMemory: "256mb"}).TaskSet & {
+	spec: tasks: helm: allowDuplicates: true
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/chart/Chart.yaml --
+apiVersion: v2
+name: valkey
+version: 1.4.0
+-- fixtures/chart/configmap.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+data:
+  maxmemory: {{ .Values.maxmemory | quote }}
+-- fixtures/chart/NOTES.txt --
+valkey is installed.
+-- want/256mb.yaml --
+---
+# Source: valkey/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey
+data:
+  maxmemory: "256mb"
+-- want/512mb.yaml --
+---
+# Source: valkey/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey
+data:
+  maxmemory: "512mb"
+-- want/sessions.yaml --
+apiVersion: v1
+data:
+  maxmemory: 256mb
+kind: ConfigMap
+metadata:
+  name: sessions-valkey

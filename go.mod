@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	cuelang.org/go v0.18.0
 	github.com/google/go-cmp v0.7.1-0.20261029223239-5deca1c7dab7
+	github.com/gowebpki/jcs v1.0.2
 	github.com/mattn/go-isatty v0.0.20
 	github.com/mattn/go-runewidth v0.0.15
 	github.com/olekukonko/tablewriter v0.0.5
@@ -14,7 +15,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.19.0
-	github.com/stretchr/testify v1.10.0
+	github.com/stretchr/testify v1.12.1
 	golang.org/x/sync v0.25.0
 	golang.org/x/tools v0.53.0
 	gopkg.in/yaml.v3 v3.0.1

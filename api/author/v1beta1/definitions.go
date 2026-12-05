@@ -104,6 +104,11 @@ type Helm struct {
 	APIVersions []string `json:",omitempty"`
 	// KubeVersion represents the helm template --kube-version flag
 	KubeVersion string `json:",omitempty"`
+	// AllowDuplicates true: run the helm task alone and never share its
+	// output.  False by default, so the helm task shares its run with every
+	// task that has the same identity.  Set it for a chart whose output
+	// differs on each run, such as one that uses randAlphaNum or genCA.
+	AllowDuplicates bool `cue:"true | *false"`
 
 	// TaskSet represents the derived TaskSet produced for the holos render
 	// component command.
