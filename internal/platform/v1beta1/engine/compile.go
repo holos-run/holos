@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -193,6 +194,7 @@ func (e *engine) loadAlpha6(u *unit, tm holos.TypeMeta, tags []string) error {
 	if err != nil {
 		return errors.Format("could not get build context tag: %w", err)
 	}
+	e.hookLegacy(u)
 	bp := &v1alpha6.BuildPlan{Opts: u.opts}
 	if err := loadValue(u, append(tags, bcTags...), nil, bp); err != nil {
 		return err
@@ -203,12 +205,20 @@ func (e *engine) loadAlpha6(u *unit, tm holos.TypeMeta, tags []string) error {
 
 // loadAlpha5 loads a v1alpha5 component's BuildPlan for an opaque node.
 func (e *engine) loadAlpha5(u *unit, tags []string) error {
+	e.hookLegacy(u)
 	bp := &v1alpha5.BuildPlan{Opts: u.opts}
 	if err := loadValue(u, tags, nil, bp); err != nil {
 		return err
 	}
 	u.buildPlan = bp
 	return nil
+}
+
+// hookLegacy gives an opaque node's BuildPlan the store that records and
+// checks each final artifact file it writes, before the BuildPlan copies the
+// build options.
+func (e *engine) hookLegacy(u *unit) {
+	u.opts.Store = &legacyStore{Store: u.opts.Store, writeTo: filepath.Clean(u.opts.AbsWriteTo()), unit: u, files: &e.written}
 }
 
 // loadValue evaluates the component's cue instance with the lock-free loader

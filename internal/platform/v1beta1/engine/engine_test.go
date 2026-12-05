@@ -119,11 +119,127 @@ func TestLineWriter(t *testing.T) {
 	assert.False(t, strings.Contains(out.String(), "a: tw\n"))
 }
 
+// sinks returns the declarations of v1beta1 sinks by path.
+func sinks(byPath map[string]string) map[string][]declarer {
+	m := make(map[string][]declarer)
+	for path, name := range byPath {
+		m[path] = []declarer{{name: name}}
+	}
+	return m
+}
+
 func TestCheckSinksSkipsSiblings(t *testing.T) {
-	m := &merger{sinks: map[string]string{"a": "x:a", "a-b": "x:ab", "a/c": "y:c"}}
+	m := &merger{sinks: sinks(map[string]string{"a": "x:a", "a-b": "x:ab", "a/c": "y:c"})}
 	assert.ErrorContains(t, m.checkSinks(), "artifact path a/c declared by y:c overlaps artifact path a declared by x:a")
-	m = &merger{sinks: map[string]string{"a": "x:a", "a-b": "x:ab", "ab/c": "y:c"}}
+	m = &merger{sinks: sinks(map[string]string{"a": "x:a", "a-b": "x:ab", "ab/c": "y:c"})}
 	assert.NoError(t, m.checkSinks())
+}
+
+// TestAddSinkLegacyShares checks that two or more opaque nodes may declare
+// the same or overlapping paths; a v1beta1 sink stays exclusive against both.
+func TestAddSinkLegacyShares(t *testing.T) {
+	legacy := func(key string) declarer { return declarer{name: "render component " + key, legacy: true} }
+	m := &merger{sinks: make(map[string][]declarer)}
+	require.NoError(t, m.addSink("c/projects/x", legacy("planboard")))
+	require.NoError(t, m.addSink("c/projects/x", legacy("project")))
+	require.NoError(t, m.addSink("c/projects/x/extra.yaml", legacy("extra")))
+	require.NoError(t, m.checkSinks())
+
+	err := m.addSink("c/projects/x", declarer{name: "beta:deploy"})
+	assert.ErrorContains(t, err, "duplicate artifact path c/projects/x: declared by render component planboard and beta:deploy")
+
+	m.sinks["c/projects/x/y"] = []declarer{{name: "beta:deploy"}}
+	assert.ErrorContains(t, m.checkSinks(), "artifact path c/projects/x/y declared by beta:deploy overlaps artifact path c/projects/x declared by render component planboard")
+
+	m = &merger{sinks: make(map[string][]declarer)}
+	require.NoError(t, m.addSink("c/projects", declarer{name: "beta:deploy"}))
+	assert.ErrorContains(t, m.addSink("c/projects", legacy("project")), "duplicate artifact path c/projects: declared by beta:deploy and render component project")
+	require.NoError(t, m.addSink("c/projects/x", legacy("project")))
+	assert.ErrorContains(t, m.checkSinks(), "artifact path c/projects/x declared by render component project overlaps artifact path c/projects declared by beta:deploy")
+}
+
+// legacyUnit returns a unit with the recording store of an opaque node,
+// whose store holds files.
+func legacyUnit(t *testing.T, e *engine, root, key string, files map[string]string) *unit {
+	t.Helper()
+	u := &unit{key: key, opts: holos.NewBuildOpts(root, filepath.Join("components", key), "deploy", t.TempDir())}
+	for path, data := range files {
+		require.NoError(t, u.opts.Store.Set(path, []byte(data)))
+	}
+	e.hookLegacy(u)
+	return u
+}
+
+func TestLegacyStoreSharedDirectory(t *testing.T) {
+	root := t.TempDir()
+	e := &engine{}
+	project := legacyUnit(t, e, root, "project", map[string]string{
+		"projects/x/namespace.yaml": "ns\n",
+		"projects/x/sa.yaml":        "sa\n",
+		"resources.yaml":            "all\n",
+	})
+	planboard := legacyUnit(t, e, root, "planboard", map[string]string{
+		"projects/x/authz.yaml": "authz\n",
+		"projects/y/other.yaml": "other\n",
+	})
+	writeTo := filepath.Join(root, "deploy")
+
+	// A save into a build temp directory passes through, unrecorded.
+	temp := t.TempDir()
+	require.NoError(t, project.opts.Store.Save(temp, "resources.yaml"))
+	assert.FileExists(t, filepath.Join(temp, "resources.yaml"))
+
+	require.NoError(t, project.opts.Store.Save(writeTo, "projects/x"))
+	require.NoError(t, planboard.opts.Store.Save(writeTo, "projects/x"))
+	// A component may write its own file again.
+	require.NoError(t, project.opts.Store.Save(writeTo, "projects/x/sa.yaml"))
+
+	for file, want := range map[string]string{"namespace.yaml": "ns\n", "sa.yaml": "sa\n", "authz.yaml": "authz\n"} {
+		data, err := os.ReadFile(filepath.Join(writeTo, "projects/x", file))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(data))
+	}
+	assert.NoFileExists(t, filepath.Join(writeTo, "projects/y/other.yaml"))
+	assert.Equal(t, []string{
+		filepath.Join(writeTo, "projects/x/namespace.yaml"),
+		filepath.Join(writeTo, "projects/x/sa.yaml"),
+	}, project.Written())
+	assert.Equal(t, []string{filepath.Join(writeTo, "projects/x/authz.yaml")}, planboard.Written())
+	assert.NotContains(t, project.Written(), filepath.Join(temp, "resources.yaml"))
+}
+
+func TestLegacyStoreCollision(t *testing.T) {
+	root := t.TempDir()
+	e := &engine{}
+	b := legacyUnit(t, e, root, "b", map[string]string{"shared/a.yaml": "b-a\n", "shared/same.yaml": "b\n"})
+	a := legacyUnit(t, e, root, "a", map[string]string{"shared/same.yaml": "a\n"})
+	writeTo := filepath.Join(root, "deploy")
+
+	require.NoError(t, b.opts.Store.Save(writeTo, "shared"))
+	err := a.opts.Store.Save(writeTo, "shared/same.yaml")
+	assert.ErrorContains(t, err, "artifact file shared/same.yaml: written by render component a and render component b")
+	// The second writer overwrote nothing and recorded nothing.
+	data, err := os.ReadFile(filepath.Join(writeTo, "shared/same.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "b\n", string(data))
+	assert.Empty(t, a.Written())
+}
+
+// TestWrittenFilesFileDirectoryClash checks that a file one component writes
+// cannot be a directory of another component's file, in either order.
+func TestWrittenFilesFileDirectoryClash(t *testing.T) {
+	w := &writtenFiles{}
+	require.NoError(t, w.claim("file", []string{"x/a"}))
+	assert.ErrorContains(t, w.claim("dir", []string{"x/a/b.yaml"}), "artifact file x/a: written by render component dir and render component file")
+	// A component may hold both: the file system refuses it, as before.
+	require.NoError(t, w.claim("file", []string{"x/a/c.yaml"}))
+
+	w = &writtenFiles{}
+	require.NoError(t, w.claim("dir", []string{"x/a/b.yaml", "x/c.yaml"}))
+	assert.ErrorContains(t, w.claim("file", []string{"x/a"}), "artifact file x/a: written by render component dir and render component file")
+	assert.ErrorContains(t, w.claim("file", []string{"x"}), "artifact file x: written by render component dir and render component file")
+	// Siblings and a shared parent directory are fine.
+	require.NoError(t, w.claim("file", []string{"x/b.yaml", "x/a-b.yaml"}))
 }
 
 func TestVendorCopiesChartIntoComponents(t *testing.T) {
