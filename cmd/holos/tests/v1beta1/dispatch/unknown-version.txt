@@ -1,0 +1,14 @@
+# A platform with an apiVersion holos does not know fails, naming the file, the
+# value found and the supported versions.
+
+cd $WORK
+exec holos init platform v1beta1 --force
+cp want/typemeta.yaml platform/typemeta.yaml
+! exec holos render platform
+stderr 'platform/typemeta.yaml: unsupported apiVersion "v1alpha9": supported versions are v1alpha5, v1alpha6, v1beta1'
+! exec holos show platform
+stderr 'platform/typemeta.yaml: unsupported apiVersion "v1alpha9"'
+
+-- want/typemeta.yaml --
+kind: Platform
+apiVersion: v1alpha9

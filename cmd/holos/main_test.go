@@ -34,6 +34,10 @@ func TestSchemas_v1beta1(t *testing.T) {
 	testscript.Run(t, params(filepath.Join("v1beta1", "schemas")))
 }
 
+func TestDispatch_v1beta1(t *testing.T) {
+	testscript.Run(t, params(filepath.Join("v1beta1", "dispatch")))
+}
+
 func TestCLI(t *testing.T) {
 	testscript.Run(t, params("cli"))
 }

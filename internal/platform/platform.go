@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/holos-run/holos/internal/cli/command"
@@ -16,6 +17,7 @@ import (
 	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/platform/v1alpha5"
 	"github.com/holos-run/holos/internal/platform/v1alpha6"
+	"github.com/holos-run/holos/internal/platform/v1beta1"
 	"github.com/holos-run/holos/internal/util"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -112,11 +114,21 @@ func (c *Config) FlagSet() *pflag.FlagSet {
 	return fs
 }
 
+// SupportedVersions lists the platform api versions holos loads.
+var SupportedVersions = []string{"v1alpha5", "v1alpha6", "v1beta1"}
+
 type Platform struct {
 	holos.Platform
-	cfg  *Config
-	root string
-	leaf string
+	cfg        *Config
+	root       string
+	leaf       string
+	apiVersion string
+}
+
+// APIVersion returns the api version of the loaded platform: v1alpha5 when the
+// platform has no typemeta.yaml file.  Empty before Load.
+func (p *Platform) APIVersion() string {
+	return p.apiVersion
 }
 
 // Root returns the platform root directory.
@@ -134,15 +146,26 @@ func (p *Platform) Load(ctx context.Context) error {
 		return errors.Wrap(err)
 	}
 
-	switch tm.APIVersion {
-	// The v1beta1 platform schema is structurally identical to v1alpha6, so
-	// v1beta1 platforms load with the v1alpha6 loader.  Dispatch is explicit
-	// to avoid a silent fall-through.  See doc/design/v1beta1/README.md.
-	case "v1alpha6", "v1beta1":
-		p.Platform = &v1alpha6.Platform{}
-	default:
-		p.Platform = &v1alpha5.Platform{}
+	// A platform without a typemeta.yaml file is v1alpha5.
+	if tm.APIVersion == "" {
+		tm.APIVersion = "v1alpha5"
 	}
+
+	// The type meta switch is the compatibility boundary.  Each version has its
+	// own case and its own loader.  See CLAUDE.md and
+	// doc/design/v1beta1/README.md.
+	switch tm.APIVersion {
+	case "v1alpha5":
+		p.Platform = &v1alpha5.Platform{}
+	case "v1alpha6":
+		p.Platform = &v1alpha6.Platform{}
+	case "v1beta1":
+		p.Platform = &v1beta1.Platform{}
+	default:
+		path := filepath.Join(p.root, p.leaf, holos.TypeMetaFile)
+		return errors.Format("%s: unsupported apiVersion %q: supported versions are %s", path, tm.APIVersion, strings.Join(SupportedVersions, ", "))
+	}
+	p.apiVersion = tm.APIVersion
 
 	inst, err := cue.BuildInstance(p.root, p.leaf, tags)
 	if err != nil {

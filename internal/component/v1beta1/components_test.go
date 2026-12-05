@@ -28,7 +28,7 @@ func TestComponents(t *testing.T) {
 		c := h.Component(leaf)
 		msg := fmt.Sprintf("Expected %s with no tasks to work, but do nothing", leaf)
 
-		tm, err := c.TypeMeta()
+		tm, err := c.TypeMeta("")
 		require.NoError(t, err, msg)
 
 		t.Run("TypeMeta", func(t *testing.T) {
@@ -60,7 +60,7 @@ func TestComponents(t *testing.T) {
 					leaf := filepath.Join(h.Base(), path)
 					c := h.Component(path)
 					msg := fmt.Sprintf("Expected %s with %s to fail validation", path, kind)
-					tm, err := c.TypeMeta()
+					tm, err := c.TypeMeta("")
 					require.NoError(t, err, msg)
 					assert.Equal(t, apiVersion, tm.APIVersion)
 
@@ -92,7 +92,7 @@ func testComponent(t *testing.T, h *testutil.ComponentHarness, kind, name string
 		leaf := filepath.Join(h.Base(), path)
 		c := h.Component(path)
 		msg := fmt.Sprintf("Expected %s with %s to render config manifests", path, kind)
-		tm, err := c.TypeMeta()
+		tm, err := c.TypeMeta("")
 		require.NoError(t, err, msg)
 		assert.Equal(t, apiVersion, tm.APIVersion)
 

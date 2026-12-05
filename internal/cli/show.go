@@ -117,24 +117,29 @@ func (s *showBuildPlans) Run(ctx context.Context, p *platform.Platform) error {
 		if err := json.Unmarshal(buildPlanResponse.RawMessage, &tm); err != nil {
 			return errors.Format("could not discriminate type meta: %w", err)
 		}
-		// v1beta1 replaces the BuildPlan kind with TaskSet.
-		wantKind := "BuildPlan"
-		if tm.APIVersion == "v1beta1" {
-			wantKind = "TaskSet"
-		}
-		if tm.Kind != wantKind {
-			return errors.Format("invalid kind %s: must be %s", tm.Kind, wantKind)
-		}
-
+		// Each version checks its own kind.  v1beta1 replaces the BuildPlan kind
+		// with TaskSet.
 		var buildPlan any
 		switch tm.APIVersion {
 		case "v1alpha5":
+			if err := checkKind(tm, "BuildPlan"); err != nil {
+				return err
+			}
 			buildPlan = &v1alpha5.BuildPlan{}
 		case "v1alpha6":
+			if err := checkKind(tm, "BuildPlan"); err != nil {
+				return err
+			}
 			buildPlan = &v1alpha6.BuildPlan{}
 		case "v1beta1":
+			if err := checkKind(tm, "TaskSet"); err != nil {
+				return err
+			}
 			buildPlan = &v1beta1.TaskSet{}
 		default:
+			if err := checkKind(tm, "BuildPlan"); err != nil {
+				return err
+			}
 			slog.WarnContext(ctx, fmt.Sprintf("unknown BuildPlan APIVersion %s: assuming v1alpha6 schema", tm.APIVersion))
 			buildPlan = &v1alpha6.BuildPlan{}
 		}
@@ -147,5 +152,13 @@ func (s *showBuildPlans) Run(ctx context.Context, p *platform.Platform) error {
 		}
 	}
 
+	return nil
+}
+
+// checkKind returns an error when tm is not of kind want.
+func checkKind(tm holos.TypeMeta, want string) error {
+	if tm.Kind != want {
+		return errors.Format("invalid kind %s: must be %s", tm.Kind, want)
+	}
 	return nil
 }
