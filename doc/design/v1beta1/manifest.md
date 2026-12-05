@@ -422,17 +422,40 @@ the decisions leave open:
   above a file this render wrote.
 - **Selector.**  The components are a subset when `--selector` is given at
   all.  A previous entry of a component not selected, and not replaced, is
-  carried over.
-- **Pruning.**  F7 is not implemented yet.  The engine computes the stale
-  entries and passes them to a prune step that deletes nothing and keeps
-  them: each stale file stays on disk and stays in the manifest, so the
-  pruning that lands later can still find and delete it.  A kept entry is
-  hashed again from disk, through an `os.Root` after the parent walk of F7
-  rule 3, so its digest is the file as it is now; an entry whose file is
-  gone, is no longer a regular file, or has a parent that is missing, a
-  file or a symlink, is dropped.  An info
-  line names each kept file and says that pruning is not implemented yet.
-  Once pruning lands, the step deletes the stale files and keeps none.
+  carried over.  A disabled component (`spec.disabled`) is selected and writes
+  nothing, so the files it wrote before are pruned.
+- **Pruning.**  The engine computes the stale entries after every task
+  succeeded and deletes their files before it writes the manifest; a failed
+  render never reaches the step.  Each stale path is checked again against
+  F3 and the reserved names, so the manifest, its sidecar and their
+  temporary files are never touched, and every operation goes through an
+  `os.Root` of the write-to directory.  The root stops a path or symlink
+  from escaping the directory, not a concurrent writer with write access to
+  it that swaps a checked parent for a symlink within it; the lock keeps
+  other holos processes out.  The parent walk and the `Lstat` of F7 rule 3
+  decide what is deleted.  A stale path that is another name of a file this
+  render wrote or carried over, or of the manifest's own files, is not
+  deleted: on a case-
+  or normalization-insensitive filesystem `Foo.yaml` can be the `foo.yaml`
+  just written.  Holos compares files by identity, the device and inode on
+  Unix, and elsewhere a case-folded NFC path confirmed with `os.SameFile`
+  and then a scan of every owned file, and drops such an entry with an info
+  line that names both paths.  A file is hashed as it is streamed,
+  then removed with `Root.Remove`; a digest that is not the recorded one
+  warns with the path, both digests and `recover it with git checkout`, and
+  a file that cannot be read is deleted with a warning too.  A stale file
+  that is already gone, or that `Root.Remove` finds gone, is not counted.
+  After each stale path, its parents are checked with `Lstat` and removed
+  with `Root.Remove`, which fails on a directory that is not empty, deepest
+  first, passing over a parent already gone, stopping at the first failure
+  and never at the write-to directory itself.  A stale entry is dropped
+  from the new manifest when its file was deleted, was gone, or was refused
+  with a warning.  A file that could not be checked or deleted is not a
+  render failure: holos warns, keeps its entry so it still owns the file
+  and the next render tries again, and goes on to write the manifest.  An
+  info line names each pruned file, a debug line each removed directory,
+  and the render's summary line counts the pruned files when there are
+  any.
 - **Writes.**  Each file is written as `<name>.holos-new` through an
   `os.Root`, synced, and renamed into place; then the write-to directory is
   synced, best effort.  The two temporary names are reserved like the

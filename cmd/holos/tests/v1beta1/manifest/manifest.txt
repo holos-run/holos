@@ -6,7 +6,8 @@
 # west:web, whose config tasks have one identity and share one run; a
 # directory artifact of two tasks; a task with allowDuplicates, which runs
 # alone and has no identity; and a v1alpha6 component, east:legacy, an opaque
-# node whose entry carries its component only.
+# node whose entry carries its component only.  Later renders prune the files
+# the previous manifest lists that a render no longer writes (F7).
 
 mkdir $WORK/platform
 cd $WORK/platform
@@ -20,8 +21,10 @@ cp $WORK/fixtures/legacy.cue components/legacy/buildplan.cue
 cp $WORK/fixtures/alpha/typemeta.cue components/legacy/typemeta.cue
 cp $WORK/fixtures/alpha/typemeta.yaml components/legacy/typemeta.yaml
 
-# The first render writes the manifest byte for byte, then the sidecar.
+# The first render writes the manifest byte for byte, then the sidecar, and
+# prunes nothing.
 exec holos render platform --concurrency 1 --log-level debug
+! stderr 'stale file'
 stderr -count=1 'task west:web:config reused the run of task east:web:config'
 cmp deploy/holos.manifest.json $WORK/want/holos.manifest.json
 cmp deploy/holos.manifest.json.sha256 $WORK/want/holos.manifest.json.sha256
@@ -57,24 +60,84 @@ rm components/web/west.cue
 exec holos render platform
 cmp deploy/holos.manifest.json $WORK/first.json
 
-# A component that stops writing a file leaves it stale.  Pruning is not
-# implemented yet, so the file stays on disk and the manifest keeps listing
-# it, with its previous entry, so a later prune can find it.
+# A render with a selector leaves the files and entries of every component it
+# did not select: east:web stops writing alone.yaml, but only west renders.
 cp $WORK/fixtures/drop.cue components/web/drop.cue
-exec holos render platform
-stderr -count=1 'kept stale file clusters/east/web/alone.yaml of component east:web: pruning is not implemented yet'
+exec holos render platform --selector cluster=west
+! stderr 'stale file'
 exists deploy/clusters/east/web/alone.yaml
 cmp deploy/holos.manifest.json $WORK/first.json
-# A stale file changed by hand is listed with the digest of its bytes now.
-cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/alone.yaml
+
+# A failed render prunes nothing and leaves the previous manifest.
+cp $WORK/fixtures/fail.cue components/web/fail.cue
+! exec holos render platform
+stderr 'east:web:fail'
+! stderr 'stale file'
+exists deploy/clusters/east/web/alone.yaml
+cmp deploy/holos.manifest.json $WORK/first.json
+cmp deploy/holos.manifest.json.sha256 $WORK/first.json.sha256
+rm components/web/fail.cue
+
+# A component that stops writing a file has it pruned, and its entry dropped.
+# The next render prunes nothing more.
 exec holos render platform
-grep -count=1 '"sha256": "df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6"' deploy/holos.manifest.json
-# A stale file that is gone is dropped.
-rm deploy/clusters/east/web/alone.yaml
-exec holos render platform
+stderr -count=1 'pruned stale file .*clusters/east/web/alone.yaml of component east:web$'
+stderr -count=1 '^rendered platform: .*, pruned 1 stale file, in '
+! exists deploy/clusters/east/web/alone.yaml
+exists deploy/clusters/east/web/config.yaml
 ! grep 'alone.yaml' deploy/holos.manifest.json
+cp deploy/holos.manifest.json $WORK/drop.json
+exec holos render platform
+! stderr 'stale file'
+cmp deploy/holos.manifest.json $WORK/drop.json
 rm components/web/drop.cue
 exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A stale file changed by hand is pruned anyway, with a warning that names
+# both digests and how to recover it.
+cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/alone.yaml
+cp $WORK/fixtures/drop.cue components/web/drop.cue
+exec holos render platform
+stderr -count=1 'pruned stale file .*clusters/east/web/alone.yaml of component east:web, which was changed by hand: sha256 df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6, recorded aae5635bceb31f74108634da434f8131d48e398e88327e47edd99e2551ed3933; recover it with git checkout'
+! exists deploy/clusters/east/web/alone.yaml
+cmp deploy/holos.manifest.json $WORK/drop.json
+rm components/web/drop.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A component removed from the platform has its files pruned, and the
+# directories they leave empty.
+cp $WORK/fixtures/platform/no-legacy.cue platform/components.cue
+exec holos render platform
+stderr -count=1 'pruned stale file .*clusters/east/legacy/legacy.gen.yaml of component east:legacy$'
+! exists deploy/clusters/east/legacy
+exists deploy/clusters/east/web/config.yaml
+! grep 'legacy' deploy/holos.manifest.json
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A disabled component is still selected, so the files it used to write are
+# pruned.
+cp $WORK/fixtures/disabled.cue components/web/disabled.cue
+exec holos render platform
+stderr -count=4 'pruned stale file .*clusters/east/web/.* of component east:web$'
+! exists deploy/clusters/east/web
+exists deploy/clusters/east/legacy/legacy.gen.yaml
+exists deploy/clusters/west/web/config.yaml
+rm components/web/disabled.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A stale entry that differs from a file this render wrote only in case is
+# never pruned.  A case-insensitive filesystem, such as the macOS default,
+# resolves it to the file just written, which holos keeps; elsewhere the path
+# is already gone.
+cp $WORK/fixtures/case.json deploy/holos.manifest.json
+exec holos render platform
+! stderr 'pruned stale file'
+exists deploy/clusters/east/web/config.yaml
 cmp deploy/holos.manifest.json $WORK/first.json
 
 # A directory artifact that becomes a file artifact at the same path: the
@@ -94,29 +157,32 @@ rm components/web/bundle-file.cue
 exec holos render platform
 cmp deploy/holos.manifest.json $WORK/first.json
 
-# A stale file whose parent became a file is gone: its entry is dropped, and
-# the render does not fail on the walk.
+# A directory artifact the component no longer writes: its files are pruned,
+# then the directory they leave empty.
 cp $WORK/fixtures/bundle-none.cue components/web/bundle-none.cue
 exec holos render platform
-stderr -count=1 'kept stale file clusters/east/web/bundle/a.yaml'
-grep -count=1 '"path": "clusters/east/web/bundle/a.yaml",' deploy/holos.manifest.json
+stderr -count=1 'pruned stale file .*clusters/east/web/bundle/a.yaml of component east:web$'
+stderr -count=1 'pruned stale file .*clusters/east/web/bundle/b.yaml of component east:web$'
+! exists deploy/clusters/east/web/bundle
+exists deploy/clusters/east/web/config.yaml
+! grep 'bundle' deploy/holos.manifest.json
+rm components/web/bundle-none.cue
+exec holos render platform
+cmp deploy/holos.manifest.json $WORK/first.json
+
+# A stale file whose parent became a file by hand is not deleted: holos warns,
+# leaves the file, and drops the entries.
 rm deploy/clusters/east/web/bundle
 cp $WORK/fixtures/edited.yaml deploy/clusters/east/web/bundle
+cp $WORK/fixtures/bundle-none.cue components/web/bundle-none.cue
 exec holos render platform
-! stderr 'kept stale file clusters/east/web/bundle'
+stderr -count=2 'did not prune stale file .*clusters/east/web/bundle/[ab].yaml of component east:web: its parent clusters/east/web/bundle is not a directory; holos no longer manages it'
+cmp deploy/clusters/east/web/bundle $WORK/fixtures/edited.yaml
 ! grep 'bundle' deploy/holos.manifest.json
 rm components/web/bundle-none.cue
 rm deploy/clusters/east/web/bundle
 exec holos render platform
 cmp deploy/holos.manifest.json $WORK/first.json
-
-# A failed render writes neither file and leaves the previous manifest.
-cp $WORK/fixtures/fail.cue components/web/fail.cue
-! exec holos render platform
-stderr 'east:web:fail'
-cmp deploy/holos.manifest.json $WORK/first.json
-cmp deploy/holos.manifest.json.sha256 $WORK/first.json.sha256
-rm components/web/fail.cue
 
 # A sink may not declare the manifest or its sidecar.  The render fails
 # before any task runs, naming the sink.
@@ -127,11 +193,20 @@ cmp deploy/holos.manifest.json $WORK/first.json
 rm components/web/reserved.cue
 
 # A previous manifest that breaks a rule fails the render before any task
-# runs, naming the file and the entry.  Deleting it starts over.
+# runs or any file is pruned, naming the file and the entry.  Deleting it
+# starts over.
+cp $WORK/fixtures/edited.yaml outside.yaml
 cp $WORK/fixtures/escape.json deploy/holos.manifest.json
 rm deploy/clusters/east/web/config.yaml
 ! exec holos render platform
 stderr 'previous manifest .*holos.manifest.json: entry 0: path "../outside.yaml": not local to the write-to directory'
+! stderr 'stale file'
+! exists deploy/clusters/east/web/config.yaml
+exists outside.yaml
+cp $WORK/fixtures/absolute.json deploy/holos.manifest.json
+! exec holos render platform
+stderr 'previous manifest .*holos.manifest.json: entry 0: path "/holos-prune-test/outside.yaml": not local to the write-to directory'
+! stderr 'stale file'
 ! exists deploy/clusters/east/web/config.yaml
 rm deploy/holos.manifest.json
 exec holos render platform
@@ -149,6 +224,20 @@ exec holos render component --inject cluster=east components/web
 exists deploy/clusters/east/web/config.yaml
 ! exists deploy/holos.manifest.json
 ! exists deploy/holos.manifest.json.sha256
+
+# A previous entry whose parent is a symlink to outside the write-to
+# directory is not pruned: holos warns and drops the entry, and the file the
+# symlink reaches stays.
+[!symlink] skip 'no symlinks'
+mkdir $WORK/outside
+cp $WORK/fixtures/edited.yaml $WORK/outside/secret.yaml
+symlink deploy/clusters/link -> $WORK/outside
+cp $WORK/fixtures/symlink.json deploy/holos.manifest.json
+exec holos render platform
+stderr -count=1 'did not prune stale file .*clusters/link/secret.yaml of component east:web: its parent clusters/link is a symlink; holos no longer manages it'
+! stderr 'pruned stale file'
+cmp $WORK/outside/secret.yaml $WORK/fixtures/edited.yaml
+cmp deploy/holos.manifest.json $WORK/first.json
 
 -- fixtures/platform/components.cue --
 package holos
@@ -170,6 +259,23 @@ platform: components: {
 		name: "legacy"
 		path: "components/legacy"
 		labels: cluster: "east"
+	}
+}
+-- fixtures/platform/no-legacy.cue --
+package holos
+
+platform: components: {
+	"east:web": {
+		name: "web"
+		path: "components/web"
+		labels: cluster: "east"
+		parameters: cluster: "east"
+	}
+	"west:web": {
+		name: "web"
+		path: "components/web"
+		labels: cluster: "west"
+		parameters: cluster: "west"
 	}
 }
 -- fixtures/web.cue --
@@ -264,6 +370,27 @@ if _cluster == "east" && _alone {
 			artifact: path: "clusters/east/web/alone.yaml"
 		}
 	}
+}
+-- fixtures/disabled.cue --
+package holos
+
+if _cluster == "east" {
+	holos: spec: disabled: true
+}
+-- fixtures/case.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "entries": [
+    {
+      "path": "clusters/east/web/CONFIG.yaml",
+      "digest": {
+        "sha256": "737c8aa4bd65cfeaed3d09de64b693af43d5b756180cfd35842b8a91ad7a5548"
+      },
+      "component": "east:web"
+    }
+  ]
 }
 -- fixtures/bundle-file.cue --
 package holos
@@ -364,6 +491,36 @@ edited by hand
       "path": "../outside.yaml",
       "digest": {
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "component": "east:web"
+    }
+  ]
+}
+-- fixtures/absolute.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "entries": [
+    {
+      "path": "/holos-prune-test/outside.yaml",
+      "digest": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "component": "east:web"
+    }
+  ]
+}
+-- fixtures/symlink.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "entries": [
+    {
+      "path": "clusters/link/secret.yaml",
+      "digest": {
+        "sha256": "df97460881f270d6a559ab7f9594e3403ac50ca15098fe58ff7a489ec2aa81f6"
       },
       "component": "east:web"
     }

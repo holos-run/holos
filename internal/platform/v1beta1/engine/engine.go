@@ -28,11 +28,13 @@
 //     allowDuplicates, Kustomize tasks that may read more than their inputs,
 //     and opaque nodes always run alone.
 //  5. Write.  Artifact sinks write atomically (R8); see
-//     [v1beta1.RecoverArtifact].  Once every task succeeded, holos writes
+//     [v1beta1.RecoverArtifact].  The previous manifest is read and checked
+//     after the components compile and before any task runs.  Once every
+//     task succeeded, holos deletes the files the previous manifest lists for
+//     a selected component that this render did not write (F7), then writes
 //     holos.manifest.json and its sidecar holos.manifest.json.sha256 at the
-//     root of the write-to directory (manifest.md).  The previous manifest is
-//     read and checked after the components compile and before any task
-//     runs, and a failed render leaves it.
+//     root of the write-to directory (manifest.md).  A failed render prunes
+//     nothing and leaves the previous manifest.
 //
 // After the components compiled, the render takes an exclusive lock on the
 // write-to directory ([manifest.Lock]) and holds it from before it reads the
@@ -80,7 +82,9 @@ type Config struct {
 	// subset of the platform: the previous manifest entries of the components
 	// not selected carry over into the new manifest (manifest.md F7).  When
 	// false every component of the platform is selected, and the previous
-	// entries of a component removed from the platform are stale.
+	// entries of a component removed from the platform are stale.  A
+	// disabled component is selected either way, and writes nothing, so
+	// its previous entries are stale too.
 	Subset bool
 	// LockTimeout bounds the wait for another holos process to release the
 	// lock on the write-to directory.  Values below 1 mean
@@ -138,8 +142,15 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	tasks := e.memo.dispatched.Load()
 	reused := e.memo.reused.Load()
 	ran := tasks - reused
-	msg := fmt.Sprintf("rendered platform: %d tasks, %d ran, %d reused a run, in %s", tasks, ran, reused, duration)
-	logger.FromContext(ctx).InfoContext(ctx, msg, "tasks", tasks, "ran", ran, "reused", reused, "duration", duration)
+	msg := fmt.Sprintf("rendered platform: %d tasks, %d ran, %d reused a run", tasks, ran, reused)
+	switch {
+	case e.pruned == 1:
+		msg += ", pruned 1 stale file"
+	case e.pruned > 1:
+		msg += fmt.Sprintf(", pruned %d stale files", e.pruned)
+	}
+	msg += fmt.Sprintf(", in %s", duration)
+	logger.FromContext(ctx).InfoContext(ctx, msg, "tasks", tasks, "ran", ran, "reused", reused, "pruned", e.pruned, "duration", duration)
 	return nil
 }
 
@@ -180,6 +191,8 @@ type engine struct {
 	// previous is the manifest the render found before any task ran, nil
 	// for a first render (manifest.md F7).
 	previous *manifest.Previous
+	// pruned counts the stale files the render deleted (manifest.md F7).
+	pruned int
 
 	mu       sync.Mutex
 	tempDirs []string

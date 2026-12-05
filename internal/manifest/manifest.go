@@ -48,6 +48,13 @@ const (
 // materializes.
 var reserved = []string{Name, SidecarName, Name + newSuffix, SidecarName + newSuffix}
 
+// ReservedNames returns the names at the root of the write-to directory
+// that holos owns: the manifest, its sidecar, and the temporary file of each
+// write.
+func ReservedNames() []string {
+	return slices.Clone(reserved)
+}
+
 // Reserved reports whether p, a slash-separated path relative to the
 // write-to directory, is the manifest, its sidecar, the temporary file of
 // either write, or a path under one of them.  No sink may declare such a
