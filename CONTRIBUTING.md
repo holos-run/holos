@@ -145,8 +145,8 @@ Conventions:
 - Follow the existing Cobra command patterns in `/internal/cli/` for CLI
   changes.
 - Develop new functionality against the in-development API version (currently
-  v1alpha6); v1alpha5 is stable and changes to it should be limited to bug
-  fixes.
+  v1beta1, specified in `doc/design/v1beta1/`); v1alpha5 and v1alpha6 are kept
+  for backward compatibility and should not change.
 - Avoid adding external dependencies unless they are strictly necessary.
 
 ### Testing

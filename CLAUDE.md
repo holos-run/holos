@@ -8,8 +8,62 @@ Holos is a configuration management tool for Kubernetes that implements the rend
 
 ### Core Flow
 ```
-Platform → Components → BuildPlan → Generators → Transformers → Validators → Manifests
+Platform → Components → TaskSet (v1beta1) or BuildPlan (v1alpha5, v1alpha6) → Tasks → Manifests
 ```
+
+A v1beta1 component produces a `TaskSet`, a DAG of tasks.  In
+`internal/component/v1beta1/v1beta1.go`, `checkCycles` runs Kahn's algorithm to
+reject cycles, and `execute` dispatches tasks from a ready queue sorted by
+name, running them concurrently.  v1alpha5 and v1alpha6 components produce a `BuildPlan` of
+generators, transformers and validators.
+
+## API Versions
+
+- **v1beta1 is the development target.**  Build new functionality against the
+  v1beta1 packages: `api/core/v1beta1`, `api/author/v1beta1`,
+  `internal/component/v1beta1`.
+- v1alpha5 and v1alpha6 are kept for backward compatibility.  Do not change
+  them.  A v1alpha6 platform renders as it did before v1beta1.
+- One platform can mix components of different API versions.  A component
+  without a `typemeta.yaml` is v1alpha5.
+
+### The compatibility boundary
+
+The type meta switches are the compatibility boundary.  The rule: v1beta1 must
+have its own case at each switch, and the code below a v1beta1 case must share
+nothing with v1alpha6.  Some switches do not follow it yet (see below).  Add
+v1beta1 behavior below its own case; never change a v1alpha5 or v1alpha6 path
+to make room for it.
+
+- Platform: `(*Platform).Load` in `internal/platform/platform.go` switches on
+  the platform type meta.  Today `case "v1alpha6", "v1beta1"` still loads a
+  v1beta1 platform with the v1alpha6 loader; split it into its own case
+  before v1beta1 platform behavior diverges.
+- Component: `(*Component).TypeMeta` in `internal/component/component.go`
+  reads `typemeta.yaml` (default v1alpha5).  `(*Component).Render` switches on
+  it (today `case "v1alpha6", "v1beta1"` shares `render`, which picks the
+  `TaskSet` kind for v1beta1), and `(*Component).BuildPlan` has a separate
+  `case "v1beta1"` that builds a `v1beta1.TaskSet`.
+- Show: `(*showBuildPlans).Run` in `internal/cli/show.go` switches on each
+  response's type meta and has its own `case "v1beta1"` (`v1beta1.TaskSet`).
+- `(*Compiler).Run` in `internal/compile/compile.go`, the subprocess that the
+  v1alpha6 platform loader uses, accepts only v1alpha6 `BuildPlanRequest`s.
+
+## Design Authority
+
+`doc/design/v1beta1/` is the design authority for v1beta1.  Start at its
+`README.md` (document map, layer model, acceptance criteria), then read the
+chapter for the work:
+
+- `schema.md` — TaskSet, Task and Command core schema
+- `rendering.md` — compiler pool and the platform-wide DAG (Phase 2)
+- `rendering-migration.md` — v1alpha5 and v1alpha6 components in the platform DAG
+- `resources.md` — rendered-resource round-trip
+- `modules.md` — CUE module packaging and distribution
+- `use-case.md` — canonical management-cluster use case
+
+The Go tooling knows only Platform and Component.  Profile and Role are CUE
+conventions and must not appear in Go.
 
 ## Key Commands
 
@@ -30,48 +84,62 @@ make website       # Build the documentation website
 holos render platform    # Render entire platform
 holos render component   # Render single component
 holos show buildplans    # Show build plans
-holos init platform      # Initialize new platform
+holos init platform v1beta1   # Initialize a new v1beta1 platform
 ```
 
 ## Architecture
 
 ### Directory Structure
-- `/api/` - API definitions (v1alpha5 stable, v1alpha6 in development)
+- `/api/core/` and `/api/author/` - API definitions for v1alpha5, v1alpha6 and v1beta1
 - `/cmd/` - CLI entry point
 - `/internal/cli/` - Command implementations
-- `/internal/component/` - Component handling logic
-- `/internal/platform/` - Platform handling logic
-- `/internal/generate/` - Code generation
+- `/internal/component/` - Component type meta dispatch, one package per API version (`platform/` is a CUE test fixture, not a package)
+- `/internal/platform/` - Platform type meta dispatch (packages for v1alpha5 and v1alpha6; no v1beta1 package yet)
+- `/internal/generate/` - Platform and component templates for `holos init`
 
 ### Key Files
-- `/internal/cli/render/render.go` - Core render logic
-- `/internal/component/component.go` - Component processing
-- `/api/core/v1alpha*/types.go` - API type definitions
-
-### Component Types
-1. **Helm** - Wraps Helm charts
-2. **Kustomize** - Wraps Kustomize bases  
-3. **Kubernetes** - Raw Kubernetes manifests
+- `/internal/platform/platform.go` - Platform version switch
+- `/internal/component/component.go` - Component version switches
+- `/internal/component/v1beta1/v1beta1.go` - TaskSet graph and execution
+- `/api/core/*/types.go` - API type definitions
 
 ## CUE Patterns
 
-Components are defined in CUE:
+A v1beta1 component needs three files.  `typemeta.yaml` declares the version:
+```yaml
+apiVersion: v1beta1
+kind: TaskSet
+```
+`typemeta.cue` embeds it and takes the build context tag, without which the
+render fails with `no tag for "holos_build_context"`:
+```cue
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+```
+The component itself exports a TaskSet:
 ```cue
 package holos
 
-holos: Component.BuildPlan
-
-Component: #Helm & {
-    Name: "example"
-    Chart: {
-        version: "1.0.0"
-        repository: {
-            name: "example"
-            url:  "https://charts.example.com"
-        }
-    }
+Component: #Kubernetes & {
+	Resources: ConfigMap: example: {
+		apiVersion: "v1"
+		kind:       "ConfigMap"
+		metadata: name: "example"
+		data: greeting: "hello"
+	}
 }
+holos: Component.TaskSet
 ```
+See `cmd/holos/tests/v1beta1/schemas/render.txt` for the full example.
 
 ## Testing
 
@@ -87,27 +155,30 @@ Component: #Helm & {
 3. CLI commands: Follow Cobra patterns in `/internal/cli/`
 4. CUE formatting: Always run `cue fmt` on CUE files
 5. Go formatting: Always run `go fmt` on go files
-6. Develop against v1alpha6 packages.
-7. Commits: Use the package name as the first word in the commit, lower case.  Commit without asking permission.  Always commit with `git commit -s`, so each commit has the DCO sign-off that the required `dco / dco` check looks for.  Always run `make lint` and `make test` before committing.
+6. Develop against v1beta1 packages.  Leave v1alpha5 and v1alpha6 unchanged.
+7. Booleans: A Go bool field or CLI flag defaults to false, so its zero value must carry the default meaning.  Name a bool so that false is the default behavior, such as `allowDuplicates`, not `rejectDuplicates`.
+8. Commits: Use the package name as the first word in the commit, lower case.  Commit without asking permission.  Always commit with `git commit -s`, so each commit has the DCO sign-off that the required `dco / dco` check looks for.  Always run `make lint` and `make test` before committing.
 
 ## Version Management
 
 - Version files: `/version/embedded/{major,minor,patch}`
 - Bump version: `make bump`
-- API versions: v1alpha5 (stable), v1alpha6 (development)
+- API versions: v1beta1 (development), v1alpha5 and v1alpha6 (backward compatibility, unchanged)
 
 ## Key Concepts
 
+- **Component types**: v1beta1 keeps the Helm, Kustomize and Kubernetes author types (`api/author/v1beta1/definitions.go`), each producing a TaskSet
 - **Platform**: Top-level configuration containing all components
 - **Component**: Unit of configuration (DAG of Tasks producing deployment configs for one component)
-- **TaskSet**: DAG of Tasks (Similar to how make tasks behave)
-- **BuildPlan**: Instructions for building a component.  Deprecated in v1alpha6, use TaskSet instead.
-- **Generator**: Creates manifests (Helm, Kustomize, etc.) author schema only in v1alpha6
-- **Transformer**: Modifies generated manifests, author schema only in v1alpha6
-- **Validator**: Validates final manifests, author schema only in v1alpha6
+- **TaskSet**: DAG of Tasks (Similar to how make tasks behave).  Replaces BuildPlan in v1beta1.
+- **BuildPlan**: Instructions for building a v1alpha5 or v1alpha6 component.
+- **Generator**: Creates manifests (Helm, Kustomize, etc.) in a v1alpha5 or v1alpha6 BuildPlan
+- **Transformer**: Modifies generated manifests in a v1alpha5 or v1alpha6 BuildPlan
+- **Validator**: Validates final manifests in a v1alpha5 or v1alpha6 BuildPlan
 
 ## Resources
 
+- v1beta1 design: `/doc/design/v1beta1/`
 - Tutorials: `/doc/md/tutorial/`
 - Platform templates: `/internal/generate/platforms/`
 - Test fixtures: `/internal/testutil/fixtures/`
