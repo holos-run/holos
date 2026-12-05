@@ -3,8 +3,8 @@ module github.com/holos-run/holos
 go 1.27.0
 
 require (
-	cuelang.org/go v0.18.0
-	github.com/google/go-cmp v0.7.1-0.20261029223239-5deca1c7dab7
+	cuelang.org/go v0.19.0-0.dev.0.20261204105454-efccc26b4e45
+	github.com/google/go-cmp v0.7.1-0.20261113204449-d48f6b5daa4a
 	github.com/gowebpki/jcs v1.0.2
 	github.com/mattn/go-isatty v0.0.20
 	github.com/mattn/go-runewidth v0.0.15
@@ -19,7 +19,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
-	golang.org/x/tools v0.53.0
+	golang.org/x/tools v0.53.1-0.20261130225650-ddc11b0ffe2a
 	gopkg.in/yaml.v3 v3.0.1
 	helm.sh/helm/v3 v3.18.5
 	k8s.io/kubectl v0.34.3
@@ -123,7 +123,7 @@ require (
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/princjef/mageutil v1.0.0 // indirect
 	github.com/princjef/termdiff v0.1.0 // indirect
-	github.com/protocolbuffers/txtpbfmt v0.0.0-20261013103202-7c8a61a7a736 // indirect
+	github.com/protocolbuffers/txtpbfmt v0.0.0-20261116065023-f6f26894e769 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/rubenv/sql-migrate v1.8.0 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
