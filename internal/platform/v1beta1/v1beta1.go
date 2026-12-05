@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"cuelang.org/go/cue"
+	cueerrors "cuelang.org/go/cue/errors"
+	"cuelang.org/go/cue/token"
 	core "github.com/holos-run/holos/api/core/v1beta1"
 	component "github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
@@ -35,12 +37,21 @@ func (p *Platform) Load(v cue.Value) error {
 		return err
 	}
 
+	if err := checkComponentsShape(v); err != nil {
+		return err
+	}
+
 	if err := v.Decode(&p.Platform); err != nil {
 		// Return a CUE error unwrapped to preserve CUE's error formatting.
 		if v.Err() != nil {
 			return v.Err()
 		}
-		return errors.Wrap(err)
+		// Keep a short error whole, with its CUE positions.  Go's decode
+		// error prints the value it could not decode, so cut a long one.
+		if len(err.Error()) <= maxDecodeError {
+			return errors.Wrap(err)
+		}
+		return errors.Format("%s", truncate(err.Error(), maxDecodeError))
 	}
 
 	for _, key := range p.keys() {
@@ -50,6 +61,80 @@ func (p *Platform) Load(v cue.Value) error {
 	}
 	return nil
 }
+
+// maxDecodeError bounds the length of a decode error message.  Go's decode
+// error prints the whole value it could not decode, which for a platform can
+// be the whole platform.
+const maxDecodeError = 512
+
+// truncate shortens s to at most n bytes and appends a marker of the cut.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	// Cut on a rune boundary.
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "... (truncated)"
+}
+
+// componentsListMsg explains a list-shaped spec.components.
+const componentsListMsg = "spec.components is a list, the v1alpha6 author #Platform shape; " +
+	"a v1beta1 platform keys each component by its component key (schema.md D3): " +
+	"import the author/v1beta1 #Platform"
+
+// checkComponentsShape fails when spec.components of the platform value v is
+// a list.  A list is the shape of the v1alpha6 author #Platform; a v1beta1
+// platform keys each component by its component key (schema.md D3).  Without
+// this check the decode fails with Go's error, which prints the whole list and
+// no CUE position.  The error is a CUE error, so holos prints its positions:
+// the field, the conjuncts that make it a list, such as the author #Platform
+// definition, and the platform value itself.
+func checkComponentsShape(v cue.Value) error {
+	components := v.LookupPath(cue.ParsePath("spec.components"))
+	if !components.Exists() || components.IncompleteKind() != cue.ListKind {
+		return nil
+	}
+	var positions []token.Pos
+	add := func(pos token.Pos) {
+		if pos.IsValid() && !slices.Contains(positions, pos) {
+			positions = append(positions, pos)
+		}
+	}
+	add(components.Pos())
+	if op, args := components.Expr(); op == cue.AndOp {
+		for _, arg := range args {
+			add(arg.Pos())
+		}
+	}
+	add(v.Pos())
+	return &positionsError{msg: componentsListMsg, positions: positions}
+}
+
+// positionsError is a CUE error with a message and the positions that
+// contributed to it, so holos prints it like the CUE errors it reports.
+type positionsError struct {
+	msg       string
+	positions []token.Pos
+}
+
+var _ cueerrors.Error = &positionsError{}
+
+func (e *positionsError) Error() string { return e.msg }
+
+func (e *positionsError) Position() token.Pos {
+	if len(e.positions) == 0 {
+		return token.NoPos
+	}
+	return e.positions[0]
+}
+
+func (e *positionsError) InputPositions() []token.Pos { return e.positions }
+
+func (e *positionsError) Path() []string { return nil }
+
+func (e *positionsError) Msg() (string, []any) { return "%s", []any{e.msg} }
 
 // LoadDir loads the platform at leaf, relative to the cue module at root, with
 // tags.  It is the v1beta1 loader of the platform switch, and shares no code

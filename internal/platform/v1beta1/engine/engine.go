@@ -32,6 +32,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -48,7 +49,8 @@ type Config struct {
 	// Root is the platform root directory holding the cue module.
 	Root string
 	// WriteTo is the output directory for rendered artifacts, relative to
-	// Root.
+	// Root, or absolute.  An absolute WriteTo is used as given, not joined
+	// onto Root.
 	WriteTo string
 	// Concurrency bounds both the components compiling at once and the graph
 	// nodes running at once.  Values below 1 mean 1.
@@ -65,6 +67,11 @@ type Config struct {
 // by component key, as one platform-wide DAG.
 func Render(ctx context.Context, cfg Config, components []holos.Component) error {
 	start := time.Now()
+	writeTo, err := relWriteTo(cfg.Root, cfg.WriteTo)
+	if err != nil {
+		return err
+	}
+	cfg.WriteTo = writeTo
 	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}}
 	defer e.cleanup(ctx)
 
@@ -86,6 +93,27 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	duration := time.Since(start)
 	logger.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("rendered platform in %s", duration), "duration", duration)
 	return nil
+}
+
+// relWriteTo returns writeTo relative to root, so that the AbsWriteTo of the
+// build options, which joins the write-to directory onto the root, resolves an
+// absolute writeTo to itself.  The engine resolves write-to once here, so the
+// v1beta1 sinks, the opaque nodes' v1alpha5 and v1alpha6 BuildPlans and the
+// legacy store hook all see the same directory; the holos, v1alpha5 and
+// v1alpha6 packages are unchanged.  A relative writeTo is returned as given.
+func relWriteTo(root, writeTo string) (string, error) {
+	if !filepath.IsAbs(writeTo) {
+		return writeTo, nil
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", errors.Format("could not resolve platform root %s: %w", root, err)
+	}
+	rel, err := filepath.Rel(absRoot, filepath.Clean(writeTo))
+	if err != nil {
+		return "", errors.Format("could not resolve write-to %s: %w", writeTo, err)
+	}
+	return rel, nil
 }
 
 // engine holds the state of one render.
