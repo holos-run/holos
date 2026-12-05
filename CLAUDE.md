@@ -28,7 +28,10 @@ Tasks with the same identity (identity.md, `internal/identity`) share one run
 within a render; each gets its own copy of the output.  After every task
 succeeded the engine writes `holos.manifest.json` and its sidecar at the root
 of the write-to directory (manifest.md, `internal/manifest`); `holos render
-component` and v1alpha5 or v1alpha6 platforms write none.  A
+component` and v1alpha5 or v1alpha6 platforms write none.  The render
+holds a `flock` on the write-to directory itself from after the compile,
+before it reads the previous manifest, until it wrote the sidecar
+(`manifest.Lock`).  A
 v1alpha5 or v1alpha6 platform keeps one `holos render component` subprocess
 per component.  `holos render component` runs one v1beta1 component with
 `(*TaskSet).Build` on the same scheduler.

@@ -406,15 +406,15 @@ the decisions leave open:
   artifact, or a file an opaque node wrote, is checked when the manifest is
   built, after the tasks ran: a path that breaks F3 fails the render, and
   writes no manifest.
-- **Previous manifest.**  It is read before the components compile.  Holos
-  decodes it strictly: an unknown field, a key that differs from its field
-  name in case, a key repeated in one object, data after the object,
-  another `apiVersion` or `kind`, an entry whose digest is not 64 lowercase
-  hex digits, an entry with no component, or an entry under the path of
-  another fails the render, like a broken path rule.  `holos.manifest.json`
-  rejects the same entries when it is built.  A missing sidecar, a sidecar
-  that does not match, and a `tree` that is not the digest of the entries
-  each warn.
+- **Previous manifest.**  It is read under the lock, after the components
+  compile and before any task runs.  Holos decodes it strictly: an unknown
+  field, a key that differs from its field name in case, a key repeated in
+  one object, data after the object, another `apiVersion` or `kind`, an
+  entry whose digest is not 64 lowercase hex digits, an entry with no
+  component, or an entry under the path of another fails the render, like
+  a broken path rule.  `holos.manifest.json` rejects the same entries when
+  it is built.  A missing sidecar, a sidecar that does not match, and a
+  `tree` that is not the digest of the entries each warn.
 - **Replaced entries.**  A previous entry that this render replaced is
   dropped, whatever its component: one at a path this render wrote, at or
   under a directory artifact this render wrote or removed (an empty
@@ -437,13 +437,39 @@ the decisions leave open:
   `os.Root`, synced, and renamed into place; then the write-to directory is
   synced, best effort.  The two temporary names are reserved like the
   manifest and its sidecar.
+- **Lock.**  `holos render platform` of a v1beta1 platform takes an
+  exclusive lock on the write-to directory once its components compiled,
+  which writes nothing there, so the CUE evaluation of two renders runs at
+  once.  It holds the lock from before it reads the previous manifest,
+  which pruning acts on, until it wrote the sidecar, so every sink write,
+  the prune and both manifest writes happen under it.  The lock is
+  `flock(2)` with `LOCK_EX` on a descriptor of the write-to directory
+  itself, opened read-only, which works on Linux, macOS and the BSDs on the
+  local filesystem of a Git checkout.  It creates no file, so nothing shows
+  in `git status`, in the manifest or in pruning, and no name is reserved
+  for it.  The kernel releases it when the holding process exits, so a lock
+  cannot go stale, and the descriptor is close-on-exec, so a command a task
+  runs does not inherit it.
+  The directory is made first if it is missing, and removed again while it
+  is empty when the lock is released or cannot be taken, so a failed first
+  render leaves none.  A waiter that then locked the removed directory sees
+  that it is no longer the one at the path, opens the one there, and tries
+  again at its next tick.
+  A second process that finds the lock logs the directory once, tries
+  again every 100ms, stops when its context is canceled, and fails after
+  10 minutes with a message that names the directory, says the lock
+  releases when its holder exits, and suggests `lsof <dir>` to find the
+  holder.  There is no flag.
+  On Windows holos takes no lock and logs that at debug level.  A
+  filesystem that refuses `flock`, such as some NFS mounts, gets no lock
+  and a warning, and the render goes on as before the lock existed.
+  `holos render component` and a v1alpha5 or v1alpha6 platform take no
+  lock: they write no manifest and prune nothing.
 
 ## Not in this chapter
 
 Separate work specifies:
 
-- a lock on the write-to directory, so two holos processes cannot prune and
-  write the manifest at the same time;
 - a `--no-prune` flag and the wording of the prune messages;
 - how to resolve a merge conflict on the manifest, and the risk of an
   Argo CD Application that recurses into the write-to directory;

@@ -1,0 +1,124 @@
+# holos render platform holds an exclusive lock on the write-to directory from
+# before it reads the previous manifest until it wrote the sidecar.  Two
+# renders started at the same time, one per cluster, run one after the other:
+# the second reads the manifest of the first and carries its entries over, so
+# the one manifest left lists every file on disk.  Without the lock both read
+# no previous manifest, and the last to write drops the other's entries.
+
+mkdir $WORK/platform
+cd $WORK/platform
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/web
+cp $WORK/fixtures/web.cue components/web/taskset.cue
+cp $WORK/fixtures/beta/typemeta.cue components/web/typemeta.cue
+cp $WORK/fixtures/beta/typemeta.yaml components/web/typemeta.yaml
+
+exec holos render platform --selector cluster=east &
+exec holos render platform --selector cluster=west &
+wait
+
+# Both renders' files are listed.  The exact file listing below checks that
+# the lock makes no file.
+exists deploy/clusters/east/web/config.yaml
+exists deploy/clusters/west/web/config.yaml
+grep -count=1 '"path": "clusters/east/web/config.yaml",' deploy/holos.manifest.json
+grep -count=1 '"path": "clusters/west/web/config.yaml",' deploy/holos.manifest.json
+cmp deploy/holos.manifest.json $WORK/want/holos.manifest.json
+
+# The sidecar checks, and the tree is the digest of the files on disk.
+cd deploy
+[exec:sha256sum] exec sha256sum -c holos.manifest.json.sha256
+[exec:sha256sum] stdout '^holos.manifest.json: OK$'
+[exec:sh] [exec:sha256sum] exec sh -c 'test "$(find . -type f | LC_ALL=C sort)" = "$(printf "./clusters/east/web/config.yaml\n./clusters/west/web/config.yaml\n./holos.manifest.json\n./holos.manifest.json.sha256")"'
+[exec:sh] [exec:sha256sum] exec sh -c 'tree=$(sed -n ''s/^  "tree": "\(.*\)",$/\1/p'' holos.manifest.json); sum=$(find . -type f ! -name holos.manifest.json ! -name holos.manifest.json.sha256 | sed ''s|^\./||'' | LC_ALL=C sort | xargs sha256sum | sha256sum); test "$sum" = "$tree  -"'
+cd ..
+
+# holos render component takes no lock.
+exec holos render component --inject cluster=east components/web
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	"east:web": {
+		name: "web"
+		path: "components/web"
+		labels: cluster: "east"
+		parameters: cluster: "east"
+	}
+	"west:web": {
+		name: "web"
+		path: "components/web"
+		labels: cluster: "west"
+		parameters: cluster: "west"
+	}
+}
+-- fixtures/web.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_cluster: string @tag(cluster)
+
+holos: core.#TaskSet & {
+	metadata: name: "web"
+	spec: tasks: {
+		config: {
+			kind:   "Resources"
+			output: "config.yaml"
+			resources: ConfigMap: web: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "web"
+				data: cluster:  _cluster
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["config.yaml"]
+			artifact: path: "clusters/\(_cluster)/web/config.yaml"
+		}
+	}
+}
+-- fixtures/beta/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/beta/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- want/holos.manifest.json --
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "4987c8104eec04dfb09c0a3b811d6067540a38492563a1522ed707705ebfdf2a",
+  "entries": [
+    {
+      "path": "clusters/east/web/config.yaml",
+      "digest": {
+        "sha256": "2b702193d5231db74fbaa31a9edc6bff63ffc186d4643baaf89280e1460ec500"
+      },
+      "component": "east:web",
+      "task": "east:web:config",
+      "identity": "ed026479c0d35e7cae629047e895eacf1f30c9fc9c2b2e8cbb8610a4882bae22"
+    },
+    {
+      "path": "clusters/west/web/config.yaml",
+      "digest": {
+        "sha256": "6ac00f5342c09a9d74bbdaaf4129e3865358f693a4f88b5801c70375721ad907"
+      },
+      "component": "west:web",
+      "task": "west:web:config",
+      "identity": "a7be1c1582efe021f3d92e55942556e23ce1730af47e9806c2acbbcfaba8ae97"
+    }
+  ]
+}

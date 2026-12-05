@@ -31,7 +31,13 @@
 //     [v1beta1.RecoverArtifact].  Once every task succeeded, holos writes
 //     holos.manifest.json and its sidecar holos.manifest.json.sha256 at the
 //     root of the write-to directory (manifest.md).  The previous manifest is
-//     read and checked before any task runs, and a failed render leaves it.
+//     read and checked after the components compile and before any task
+//     runs, and a failed render leaves it.
+//
+// After the components compiled, the render takes an exclusive lock on the
+// write-to directory ([manifest.Lock]) and holds it from before it reads the
+// previous manifest until it wrote the sidecar, so a second holos process
+// waits for it.
 //
 // A v1alpha6 platform does not use the engine.
 package engine
@@ -76,6 +82,10 @@ type Config struct {
 	// false every component of the platform is selected, and the previous
 	// entries of a component removed from the platform are stale.
 	Subset bool
+	// LockTimeout bounds the wait for another holos process to release the
+	// lock on the write-to directory.  Values below 1 mean
+	// [manifest.LockTimeout].
+	LockTimeout time.Duration
 }
 
 // Render renders the components of a v1beta1 platform, selected and sorted
@@ -90,11 +100,24 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}, memo: newMemo()}
 	defer e.cleanup(ctx)
 
-	if err := e.readPrevious(ctx); err != nil {
-		return err
-	}
 	units, err := e.compile(ctx, components)
 	if err != nil {
+		return err
+	}
+	// Compiling writes nothing to the write-to directory, so components of
+	// two renders compile at once.  Lock the directory before the previous
+	// manifest is read, since pruning acts on it, and hold the lock until the
+	// sidecar is written.
+	lock, err := manifest.Lock(ctx, e.writeToDir(), cfg.LockTimeout)
+	if err != nil {
+		return surface(err)
+	}
+	defer func() {
+		if err := lock.Release(); err != nil {
+			logger.FromContext(ctx).WarnContext(ctx, err.Error())
+		}
+	}()
+	if err := e.readPrevious(ctx); err != nil {
 		return err
 	}
 	g, err := e.merge(ctx, units)
