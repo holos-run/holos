@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	core "github.com/holos-run/holos/api/core/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
@@ -135,9 +137,12 @@ func (t *taskRunner) resources() error {
 	}
 	list := make([]core.Resource, 0, size)
 
-	for _, m := range t.task.Resources {
-		for _, r := range m {
-			list = append(list, r)
+	// Sort by kind, then by label, so the output bytes are the same on each
+	// run, whatever the order of map iteration.
+	for _, kind := range slices.Sorted(maps.Keys(t.task.Resources)) {
+		m := t.task.Resources[kind]
+		for _, label := range slices.Sorted(maps.Keys(m)) {
+			list = append(list, m[label])
 		}
 	}
 
@@ -211,7 +216,7 @@ func (t *taskRunner) kustomize(ctx context.Context) error {
 	// Execute kustomize
 	r, err := util.RunCmdW(ctx, t.opts.Stderr, "kubectl", "kustomize", tempDir)
 	if err != nil {
-		return errors.Format("%scould not run kustomize: %w", msg, err)
+		return errors.Format("%s: could not run kustomize: %w", msg, err)
 	}
 
 	// Store the artifact

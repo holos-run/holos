@@ -123,6 +123,12 @@ import "github.com/holos-run/holos/api/core/v1beta1:core"
 	// KubeVersion represents the helm template --kube-version flag
 	KubeVersion?: string
 
+	// AllowDuplicates true: run the helm task alone and never share its
+	// output.  False by default, so the helm task shares its run with every
+	// task that has the same identity.  Set it for a chart whose output
+	// differs on each run, such as one that uses randAlphaNum or genCA.
+	AllowDuplicates: bool & (true | *false)
+
 	// TaskSet represents the derived TaskSet produced for the holos render
 	// component command.
 	TaskSet: core.#TaskSet

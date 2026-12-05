@@ -21,7 +21,12 @@
 //     holos.internal (step 3, R6).
 //  4. Run.  The graph runs with Kahn's algorithm over a min-heap ready queue
 //     by canonical ID, at most Config.Concurrency nodes at a time, failing
-//     fast with the failed node's ID (step 4, R7, R8).
+//     fast with the failed node's ID (step 4, R7, R8).  When a task runs,
+//     its identity is computed from its kind, options and input bytes, and
+//     the tasks with one identity share one run, each getting a copy of the
+//     output (identity.md).  Command tasks, Artifact sinks, tasks with
+//     allowDuplicates, Kustomize tasks that may read more than their inputs,
+//     and opaque nodes always run alone.
 //  5. Write.  Artifact sinks write atomically (R8); see
 //     [v1beta1.RecoverArtifact].
 //
@@ -72,7 +77,7 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 		return err
 	}
 	cfg.WriteTo = writeTo
-	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}}
+	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}, memo: newMemo()}
 	defer e.cleanup(ctx)
 
 	units, err := e.compile(ctx, components)
@@ -91,7 +96,11 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	}
 
 	duration := time.Since(start)
-	logger.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("rendered platform in %s", duration), "duration", duration)
+	tasks := e.memo.dispatched.Load()
+	reused := e.memo.reused.Load()
+	ran := tasks - reused
+	msg := fmt.Sprintf("rendered platform: %d tasks, %d ran, %d reused a run, in %s", tasks, ran, reused, duration)
+	logger.FromContext(ctx).InfoContext(ctx, msg, "tasks", tasks, "ran", ran, "reused", reused, "duration", duration)
 	return nil
 }
 
@@ -125,6 +134,9 @@ type engine struct {
 	// written records the component that wrote each final artifact file of
 	// an opaque node.
 	written writtenFiles
+	// memo shares one run among the tasks with the same identity
+	// (identity.md I5).
+	memo *memo
 
 	mu       sync.Mutex
 	tempDirs []string
@@ -174,12 +186,4 @@ func (e *engine) run(ctx context.Context, g *dag.Graph, units []*unit) error {
 		return surface(err)
 	}
 	return nil
-}
-
-// dispatch runs one node of the platform graph.  It is the seam where task
-// identity and its singleflight attach (identity.md I5): a later change
-// computes the identity of the node here and joins a run with the same
-// identity, so the graph and the order of R7 stay the same either way.
-func (e *engine) dispatch(ctx context.Context, id string, run dag.RunFunc) error {
-	return run(ctx)
 }

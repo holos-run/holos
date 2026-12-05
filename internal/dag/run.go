@@ -10,10 +10,7 @@ import (
 )
 
 // DispatchFunc wraps the run of one node.  The scheduler calls it in place of
-// the node's RunFunc, so a caller may observe, share or replace a run.  It is
-// the seam where task identity and the singleflight of
-// doc/design/v1beta1/identity.md I5 attach: a dispatch computes the identity
-// of the node about to run and joins a run with the same identity.
+// the node's RunFunc, so a caller may observe, share or replace a run.
 type DispatchFunc func(ctx context.Context, id string, run RunFunc) error
 
 // Options configures [Graph.Run].

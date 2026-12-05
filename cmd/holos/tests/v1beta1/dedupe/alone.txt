@@ -1,0 +1,163 @@
+# A Kustomize task shares a run only when its Kustomization passes the
+# allowlist of identity.md I6.  A failed shared run fails every task that
+# waits on it, and the render names the task that ran (rendering.md R8).
+
+mkdir $WORK/alone
+cd $WORK/alone
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/one components/two
+cp $WORK/fixtures/kustomize.cue components/kustomize.cue
+cp $WORK/fixtures/one.cue components/one/taskset.cue
+cp $WORK/fixtures/two.cue components/two/taskset.cue
+cp $WORK/fixtures/typemeta.cue components/one/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/one/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/two/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/two/typemeta.yaml
+
+# Each component has resources, three Kustomize tasks and a sink of each:
+# 14 tasks.  two:resources reuses one:resources.  files: a resource named by
+# a key of files shares.  meta: buildMetadata is not in the allowlist.
+# undeclared: a resource path is not clean.
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 14 tasks, 12 ran, 2 reused a run, in '
+stderr -count=1 'task two:files reused the run of task one:files'
+stderr 'task two:meta runs alone: kustomization field buildMetadata is not in the allowlist'
+stderr 'task two:undeclared runs alone: kustomization resources path "./resources.yaml" is not a clean relative path'
+! stderr 'task two:meta reused'
+! stderr 'task two:undeclared reused'
+
+# A shared run that fails fails the tasks that wait on it, and the render
+# names the task that ran.
+cp $WORK/fixtures/fail.cue components/fail.cue
+! exec holos render platform --concurrency 1 --log-level debug
+stderr 'task one:fail failed'
+! stderr 'task two:fail failed'
+! stderr 'which this task shares'
+! stderr 'rendered platform'
+# At a higher concurrency either task may run; the other waits.
+! exec holos render platform --concurrency 8
+stderr -count=1 'task (one|two):fail failed'
+! stderr 'which this task shares'
+! stderr 'rendered platform'
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	one: {
+		name: "one"
+		path: "components/one"
+	}
+	two: {
+		name: "two"
+		path: "components/two"
+	}
+}
+-- fixtures/kustomize.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+#Tasks: {
+	Name: string
+
+	_kustomization: {
+		apiVersion: "kustomize.config.k8s.io/v1beta1"
+		kind:       "Kustomization"
+		namespace:  "default"
+	}
+
+	TaskSet: core.#TaskSet & {
+		metadata: name: Name
+		spec: tasks: {
+			resources: {
+				kind:   "Resources"
+				output: "resources.yaml"
+				"resources": ConfigMap: example: {
+					apiVersion: "v1"
+					kind:       "ConfigMap"
+					metadata: name: "example"
+				}
+			}
+			files: {
+				kind: "Kustomize"
+				inputs: ["resources.yaml"]
+				output: "files.yaml"
+				kustomize: {
+					kustomization: _kustomization & {
+						resources: ["resources.yaml", "extra/extra.yaml"]
+					}
+					files: "extra/extra.yaml": """
+						apiVersion: v1
+						kind: ConfigMap
+						metadata:
+						  name: extra
+						"""
+				}
+			}
+			meta: {
+				kind: "Kustomize"
+				inputs: ["resources.yaml"]
+				output: "meta.yaml"
+				kustomize: kustomization: _kustomization & {
+					resources: ["resources.yaml"]
+					buildMetadata: ["originAnnotations"]
+				}
+			}
+			undeclared: {
+				kind: "Kustomize"
+				inputs: ["resources.yaml"]
+				output: "undeclared.yaml"
+				kustomize: kustomization: _kustomization & {
+					resources: ["./resources.yaml"]
+				}
+			}
+			for name in ["files", "meta", "undeclared"] {
+				"deploy-\(name)": {
+					kind: "Artifact"
+					inputs: ["\(name).yaml"]
+					artifact: path: "components/\(Name)/\(name).yaml"
+				}
+			}
+		}
+	}
+}
+-- fixtures/one.cue --
+package holos
+
+holos: (#Tasks & {Name: "one"}).TaskSet
+-- fixtures/two.cue --
+package holos
+
+holos: (#Tasks & {Name: "two"}).TaskSet
+-- fixtures/fail.cue --
+package holos
+
+// fail adds a Kustomize task to both components that kustomize rejects.
+#Tasks: TaskSet: spec: tasks: fail: {
+	kind: "Kustomize"
+	inputs: ["resources.yaml"]
+	output: "fail.yaml"
+	kustomize: kustomization: {
+		apiVersion: "kustomize.config.k8s.io/v1beta1"
+		kind:       "Kustomization"
+		resources: ["resources.yaml"]
+		patches: [{path: "resources.yaml/missing.yaml"}]
+	}
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet

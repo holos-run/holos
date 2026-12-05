@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
-	"time"
 
+	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/ast"
 	"cuelang.org/go/cue/load"
 	core "github.com/holos-run/holos/api/core/v1beta1"
@@ -16,6 +16,7 @@ import (
 	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
+	"github.com/holos-run/holos/internal/identity"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -95,7 +96,6 @@ func (e *engine) newUnit(c *v1beta1.Component) (*unit, error) {
 		path:     c.Path(),
 		describe: c.Describe(),
 		stderr:   newLineWriter(e.cfg.Stderr, e.stderrMu, c.Key+": "),
-		start:    time.Now(),
 	}
 	u.opts = holos.NewBuildOpts(e.cfg.Root, u.path, e.cfg.WriteTo, tempDir)
 	u.opts.Stderr = u.stderr
@@ -174,10 +174,29 @@ func (e *engine) loadTaskSet(u *unit, tm holos.TypeMeta, tags []string) error {
 		}
 	}
 	ts := &v1beta1.TaskSet{Opts: u.opts}
-	if err := loadValue(u, tags, tagVars, ts); err != nil {
+	hv, err := loadValue(u, tags, tagVars, ts)
+	if err != nil {
 		return err
 	}
 	u.taskSet = ts
+	return u.exportTasks(hv)
+}
+
+// exportTasks keeps the JSON that cue exports for each task of the TaskSet,
+// decoded with UseNumber: the options of a task identity come from it, not
+// from the Go structs it decodes into (identity.md I4).
+func (u *unit) exportTasks(hv cue.Value) error {
+	tasks := hv.LookupPath(cue.ParsePath("spec.tasks"))
+	if !tasks.Exists() {
+		return nil
+	}
+	data, err := tasks.MarshalJSON()
+	if err != nil {
+		return errors.Format("could not export tasks: %w", err)
+	}
+	if err := identity.Decode(data, &u.exported); err != nil {
+		return errors.Format("could not decode exported tasks: %w", err)
+	}
 	return nil
 }
 
@@ -196,7 +215,7 @@ func (e *engine) loadAlpha6(u *unit, tm holos.TypeMeta, tags []string) error {
 	}
 	e.hookLegacy(u)
 	bp := &v1alpha6.BuildPlan{Opts: u.opts}
-	if err := loadValue(u, append(tags, bcTags...), nil, bp); err != nil {
+	if _, err := loadValue(u, append(tags, bcTags...), nil, bp); err != nil {
 		return err
 	}
 	u.buildPlan = bp
@@ -207,7 +226,7 @@ func (e *engine) loadAlpha6(u *unit, tm holos.TypeMeta, tags []string) error {
 func (e *engine) loadAlpha5(u *unit, tags []string) error {
 	e.hookLegacy(u)
 	bp := &v1alpha5.BuildPlan{Opts: u.opts}
-	if err := loadValue(u, tags, nil, bp); err != nil {
+	if _, err := loadValue(u, tags, nil, bp); err != nil {
 		return err
 	}
 	u.buildPlan = bp
@@ -222,18 +241,18 @@ func (e *engine) hookLegacy(u *unit) {
 }
 
 // loadValue evaluates the component's cue instance with the lock-free loader
-// of the v1beta1 case and loads its holos field into bp.
-func loadValue(u *unit, tags []string, tagVars map[string]load.TagVar, bp holos.BuildPlan) error {
+// of the v1beta1 case, loads its holos field into bp and returns the field.
+func loadValue(u *unit, tags []string, tagVars map[string]load.TagVar, bp holos.BuildPlan) (cue.Value, error) {
 	v, err := v1beta1.BuildValue(u.opts.Root(), u.path, tags, tagVars)
 	if err != nil {
-		return errors.Format("could not load cue instance: %w", err)
+		return cue.Value{}, errors.Format("could not load cue instance: %w", err)
 	}
 	hv, err := v1beta1.HolosValue(v, u.path)
 	if err != nil {
-		return errors.Wrap(err)
+		return cue.Value{}, errors.Wrap(err)
 	}
 	if err := bp.Load(hv); err != nil {
-		return errors.Wrap(err)
+		return cue.Value{}, errors.Wrap(err)
 	}
-	return nil
+	return hv, nil
 }

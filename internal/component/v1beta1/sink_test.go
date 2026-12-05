@@ -4,9 +4,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	core "github.com/holos-run/holos/api/core/v1beta1"
+	"github.com/holos-run/holos/internal/holos"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,4 +91,35 @@ func TestOnceWithLockWaiterSeesFailure(t *testing.T) {
 
 func newTestLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
+}
+
+// TestResourcesOrder checks that a Resources task writes its resources sorted
+// by kind, then by label, so its output bytes are the same on each run.
+func TestResourcesOrder(t *testing.T) {
+	cm := func(name string) core.Resource {
+		return core.Resource{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": name}}
+	}
+	resources := core.Resources{
+		"Service":   {"z": {"kind": "Service"}, "a": {"kind": "Service", "metadata": map[string]any{"name": "a"}}},
+		"ConfigMap": {"c": cm("c"), "b": cm("b"), "a": cm("a"), "d": cm("d")},
+		"Namespace": {"x": {"kind": "Namespace"}},
+	}
+	var first []byte
+	for range 20 {
+		opts := holos.NewBuildOpts(t.TempDir(), ".", "deploy", t.TempDir())
+		ts := &TaskSet{Opts: opts}
+		ts.Spec.Tasks = map[string]core.Task{"r": {Kind: "Resources", Output: "out.yaml", Resources: resources}}
+		require.NoError(t, ts.Runner("r", TaskEnv{})(t.Context()))
+		data, ok := opts.Store.Get("out.yaml")
+		require.True(t, ok)
+		if first == nil {
+			first = data
+			continue
+		}
+		require.Equal(t, string(first), string(data))
+	}
+	want := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n    name: a\n"
+	require.True(t, strings.HasPrefix(string(first), want), string(first))
+	require.Less(t, strings.Index(string(first), "name: d"), strings.Index(string(first), "kind: Namespace"))
+	require.Less(t, strings.Index(string(first), "kind: Namespace"), strings.Index(string(first), "kind: Service"))
 }

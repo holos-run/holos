@@ -76,7 +76,7 @@ type ComponentConfig struct {
 ```
 
 <a name="Helm"></a>
-## type [Helm](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L89-L111>)
+## type [Helm](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L89-L116>)
 
 Helm assembles a TaskSet rendering a helm chart. Useful to mix in additional resources from CUE and transform the helm output with kustomize.
 
@@ -99,6 +99,11 @@ type Helm struct {
     APIVersions []string `json:",omitempty"`
     // KubeVersion represents the helm template --kube-version flag
     KubeVersion string `json:",omitempty"`
+    // AllowDuplicates true: run the helm task alone and never share its
+    // output.  False by default, so the helm task shares its run with every
+    // task that has the same identity.  Set it for a chart whose output
+    // differs on each run, such as one that uses randAlphaNum or genCA.
+    AllowDuplicates bool `cue:"true | *false"`
 
     // TaskSet represents the derived TaskSet produced for the holos render
     // component command.
@@ -107,7 +112,7 @@ type Helm struct {
 ```
 
 <a name="Kubernetes"></a>
-## type [Kubernetes](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L115-L121>)
+## type [Kubernetes](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L120-L126>)
 
 Kubernetes assembles a TaskSet containing inline resources exported from CUE.
 
@@ -122,7 +127,7 @@ type Kubernetes struct {
 ```
 
 <a name="Kustomize"></a>
-## type [Kustomize](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L127-L133>)
+## type [Kustomize](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L132-L138>)
 
 Kustomize assembles a TaskSet rendering manifests from a [kustomize](<https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/>) kustomization.
 
@@ -137,7 +142,7 @@ type Kustomize struct {
 ```
 
 <a name="KustomizeConfig"></a>
-## type [KustomizeConfig](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L140-L150>)
+## type [KustomizeConfig](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L145-L155>)
 
 KustomizeConfig represents the configuration for [kustomize](<https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/>) post processing. Use the Files field to mix in plain manifest files located in the component directory. Use the Resources field to mix in manifests from network urls.
 
@@ -156,7 +161,7 @@ type KustomizeConfig struct {
 ```
 
 <a name="NameLabel"></a>
-## type [NameLabel](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L164>)
+## type [NameLabel](<https://github.com/holos-run/holos/blob/main/api/author/v1beta1/definitions.go#L169>)
 
 NameLabel represents the common use case of converting a struct to a list where the name field of each value unifies with the field name of the outer struct.
 

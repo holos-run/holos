@@ -158,6 +158,12 @@ package core
 	// extending the rule platform-wide.
 	output?: #FileOrDirectoryPath @go(Output)
 
+	// AllowDuplicates true: run this task alone and never share its output.
+	// False by default, so a task with the same identity as another shares
+	// its run (identity.md I5).  Set it for a chart whose output differs on
+	// each run, such as one that uses randAlphaNum or genCA (see D6).
+	allowDuplicates?: bool @go(AllowDuplicates)
+
 	// Resources task config.  Ignored unless kind is Resources.
 	resources?: #Resources @go(Resources)
 

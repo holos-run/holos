@@ -1,0 +1,242 @@
+# The identity of a task holds each input as a pair of name and digest
+# (identity.md I2).  File tasks that read values.yaml with different bytes do
+# not share; with the same bytes they do.  Kustomize tasks with the same
+# input bytes under swapped names do not share.  Command tasks always run
+# alone (I6).  The bytes match each component rendered on its own.
+
+mkdir $WORK/inputs
+cd $WORK/inputs
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/one components/two components/three
+cp $WORK/fixtures/inputs.cue components/inputs.cue
+cp $WORK/fixtures/one.cue components/one/taskset.cue
+cp $WORK/fixtures/two.cue components/two/taskset.cue
+cp $WORK/fixtures/three.cue components/three/taskset.cue
+cp $WORK/fixtures/values-a.yaml components/one/values.yaml
+cp $WORK/fixtures/values-b.yaml components/two/values.yaml
+cp $WORK/fixtures/values-a.yaml components/three/values.yaml
+cp $WORK/fixtures/typemeta.cue components/one/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/one/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/two/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/two/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/three/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/three/typemeta.yaml
+
+# Each component has ten tasks: values (File), a and b (Resources),
+# kustomize and join of a and b, command and four deploy sinks.  30 in all.
+#
+# - values: one and three read the same bytes and share; two reads other
+#   bytes under the same name and runs.
+# - a and b: one:a, two:b and three:a hold resource red; one:b, two:a and
+#   three:b hold resource blue.  Each of the four runs after the first of its
+#   identity is reused: 4.
+# - kustomize: one and three see the same names and bytes and share; two sees
+#   the same bytes under swapped names and runs.
+# - join: one and three share; two joins the same bytes in the other order,
+#   and runs.
+# - command and the sinks always run.
+#
+# Reused: three:values, two:a, two:b, three:a, three:b, three:kustomize,
+# three:join = 7.
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 30 tasks, 23 ran, 7 reused a run, in '
+stderr -count=1 'task three:values reused the run of task one:values'
+! stderr 'task two:values reused'
+stderr -count=1 'task three:kustomize reused the run of task one:kustomize'
+! stderr 'task two:kustomize reused'
+stderr -count=1 'task three:join reused the run of task one:join'
+! stderr 'task two:join reused'
+stderr 'task two:command runs alone: kind Command always runs alone'
+! stderr 'command reused'
+stderr -count=1 'task two:a reused the run of task one:b'
+stderr -count=1 'task two:b reused the run of task one:a'
+
+mv deploy platform-deploy
+exec holos render component components/one
+exec holos render component components/two
+exec holos render component components/three
+cmp deploy/components/one/kustomize.yaml platform-deploy/components/one/kustomize.yaml
+cmp deploy/components/two/kustomize.yaml platform-deploy/components/two/kustomize.yaml
+cmp deploy/components/three/kustomize.yaml platform-deploy/components/three/kustomize.yaml
+cmp deploy/components/one/command.yaml platform-deploy/components/one/command.yaml
+cmp deploy/components/two/command.yaml platform-deploy/components/two/command.yaml
+cmp deploy/components/two/values.yaml platform-deploy/components/two/values.yaml
+cmp deploy/components/three/values.yaml platform-deploy/components/three/values.yaml
+cmp platform-deploy/components/three/values.yaml $WORK/fixtures/values-a.yaml
+cmp platform-deploy/components/two/values.yaml $WORK/fixtures/values-b.yaml
+cmp deploy/components/one/join.yaml platform-deploy/components/one/join.yaml
+cmp deploy/components/two/join.yaml platform-deploy/components/two/join.yaml
+cmp deploy/components/three/join.yaml platform-deploy/components/three/join.yaml
+cmp platform-deploy/components/three/join.yaml platform-deploy/components/one/join.yaml
+! cmp platform-deploy/components/two/join.yaml platform-deploy/components/one/join.yaml
+cmp platform-deploy/components/one/kustomize.yaml $WORK/want/kustomize.yaml
+cmp platform-deploy/components/two/kustomize.yaml $WORK/want/kustomize.yaml
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	one: {
+		name: "one"
+		path: "components/one"
+	}
+	two: {
+		name: "two"
+		path: "components/two"
+	}
+	three: {
+		name: "three"
+		path: "components/three"
+	}
+}
+-- fixtures/inputs.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_red: ConfigMap: red: {
+	apiVersion: "v1"
+	kind:       "ConfigMap"
+	metadata: name: "red"
+}
+_blue: ConfigMap: blue: {
+	apiVersion: "v1"
+	kind:       "ConfigMap"
+	metadata: name: "blue"
+}
+
+#Inputs: {
+	Name: string
+	A:    core.#Resources
+	B:    core.#Resources
+
+	TaskSet: core.#TaskSet & {
+		metadata: name: Name
+		spec: tasks: {
+			values: {
+				kind:   "File"
+				output: "values.gen.yaml"
+				file: source: "values.yaml"
+			}
+			a: {
+				kind:        "Resources"
+				output:      "a.yaml"
+				"resources": A
+			}
+			b: {
+				kind:        "Resources"
+				output:      "b.yaml"
+				"resources": B
+			}
+			kustomize: {
+				kind: "Kustomize"
+				inputs: ["a.yaml", "b.yaml"]
+				output: "kustomize.yaml"
+				"kustomize": kustomization: {
+					apiVersion: "kustomize.config.k8s.io/v1beta1"
+					kind:       "Kustomization"
+					resources: ["a.yaml", "b.yaml"]
+					patches: [{
+						target: kind: "ConfigMap"
+						path: "patch.yaml"
+					}]
+				}
+				"kustomize": files: "patch.yaml": """
+					- op: add
+					  path: /metadata/labels
+					  value: {patched: "true"}
+					"""
+			}
+			join: {
+				kind: "Join"
+				inputs: ["a.yaml", "b.yaml"]
+				output: "join.yaml"
+				"join": separator: "---\n"
+			}
+			"deploy-join": {
+				kind: "Artifact"
+				inputs: ["join.yaml"]
+				artifact: path: "components/\(Name)/join.yaml"
+			}
+			command: {
+				kind:   "Command"
+				output: "command.yaml"
+				command: {
+					args: ["echo", "hello"]
+					isStdoutOutput: true
+				}
+			}
+			deploy: {
+				kind: "Artifact"
+				inputs: ["kustomize.yaml"]
+				artifact: path: "components/\(Name)/kustomize.yaml"
+			}
+			"deploy-values": {
+				kind: "Artifact"
+				inputs: ["values.gen.yaml"]
+				artifact: path: "components/\(Name)/values.yaml"
+			}
+			"deploy-command": {
+				kind: "Artifact"
+				inputs: ["command.yaml"]
+				artifact: path: "components/\(Name)/command.yaml"
+			}
+		}
+	}
+}
+-- fixtures/one.cue --
+package holos
+
+holos: (#Inputs & {Name: "one", A: _red, B: _blue}).TaskSet
+-- fixtures/two.cue --
+package holos
+
+holos: (#Inputs & {Name: "two", A: _blue, B: _red}).TaskSet
+-- fixtures/three.cue --
+package holos
+
+holos: (#Inputs & {Name: "three", A: _red, B: _blue}).TaskSet
+-- fixtures/values-a.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: values
+data:
+  color: green
+-- fixtures/values-b.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: values
+data:
+  color: yellow
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- want/kustomize.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    patched: "true"
+  name: blue
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    patched: "true"
+  name: red

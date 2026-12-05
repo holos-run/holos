@@ -115,12 +115,13 @@ _TaskName: {
 		name:    string | *Name
 		release: string | *name
 	}
-	Values:       _
-	ValueFiles?:  _
-	EnableHooks:  _
-	Namespace?:   _
-	APIVersions?: _
-	KubeVersion?: _
+	Values:          _
+	ValueFiles?:     _
+	EnableHooks:     _
+	Namespace?:      _
+	APIVersions?:    _
+	KubeVersion?:    _
+	AllowDuplicates: _
 
 	TaskSet: spec: tasks: {
 		let HelmOutput = "helm.gen.yaml"
@@ -128,6 +129,9 @@ _TaskName: {
 		helm: {
 			kind:   "Helm"
 			output: HelmOutput
+			if AllowDuplicates {
+				allowDuplicates: true
+			}
 			"helm": core.#Helm & {
 				chart:  Chart
 				values: Values

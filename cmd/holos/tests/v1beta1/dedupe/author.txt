@@ -1,0 +1,87 @@
+# The author #Helm wrapper sets allowDuplicates on its helm task when
+# AllowDuplicates is true, so two components that render the same chart with
+# the same values each run helm template.  The tasks after it still share.
+
+mkdir $WORK/author
+cd $WORK/author
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+mkdir components/a/vendor/1.4.0/valkey/templates components/b/vendor/1.4.0/valkey/templates
+cp $WORK/fixtures/valkey.cue components/a/valkey.cue
+cp $WORK/fixtures/valkey.cue components/b/valkey.cue
+cp $WORK/fixtures/chart/Chart.yaml components/a/vendor/1.4.0/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml components/a/vendor/1.4.0/valkey/templates/configmap.yaml
+cp $WORK/fixtures/chart/Chart.yaml components/b/vendor/1.4.0/valkey/Chart.yaml
+cp $WORK/fixtures/chart/configmap.yaml components/b/vendor/1.4.0/valkey/templates/configmap.yaml
+cp $WORK/fixtures/typemeta.cue components/a/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/a/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/b/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/b/typemeta.yaml
+
+exec holos show buildplans
+stdout -count=2 'allowDuplicates: true'
+
+# Each component has helm, resources, kustomize and deploy: 8 tasks.  Both
+# helm tasks run alone; b:resources and b:kustomize reuse the runs of a.
+exec holos render platform --concurrency 1 --log-level debug
+stderr -count=1 '^rendered platform: 8 tasks, 6 ran, 2 reused a run, in '
+stderr 'task a:helm runs alone: allowDuplicates is true'
+stderr 'task b:helm runs alone: allowDuplicates is true'
+! stderr 'task b:helm reused'
+stderr -count=1 'task b:kustomize reused the run of task a:kustomize'
+cmp deploy/components/a/a.gen.yaml deploy/components/b/b.gen.yaml
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	a: {
+		name: "a"
+		path: "components/a"
+	}
+	b: {
+		name: "b"
+		path: "components/b"
+	}
+}
+-- fixtures/valkey.cue --
+package holos
+
+Component: #Helm & {
+	Chart: {
+		name:    "valkey"
+		version: "1.4.0"
+		release: "valkey"
+	}
+	Namespace: "valkey"
+	Values: maxmemory: "256mb"
+	AllowDuplicates: true
+}
+
+holos: Component.TaskSet
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/chart/Chart.yaml --
+apiVersion: v2
+name: valkey
+version: 1.4.0
+-- fixtures/chart/configmap.yaml --
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+data:
+  maxmemory: {{ .Values.maxmemory | quote }}
