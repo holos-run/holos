@@ -1,0 +1,151 @@
+// Package engine renders a v1beta1 platform as one platform-wide DAG, Phase 2
+// of doc/design/v1beta1/rendering.md.
+//
+// [Render] runs five steps:
+//
+//  1. Compile.  Each selected component compiles in a goroutine with its own
+//     cue.Context, at most Config.Concurrency at a time (R9).  A v1beta1
+//     component yields a TaskSet; a v1alpha5 or v1alpha6 component yields a
+//     BuildPlan (rendering-migration.md).
+//  2. Merge.  Every TaskSet task joins one [dag.Graph] under its canonical ID
+//     <component-key>:<task-name>, each component keeps its own artifact
+//     store, so store keys are the pair of component key and store path, and
+//     a dependsOn key holding a colon becomes a cross-component edge (step 2,
+//     schema.md D3).  A BuildPlan becomes one opaque node named by its
+//     component key.  Every final artifact path, a BuildPlan's declared paths
+//     included, joins one platform-wide collision check.
+//  3. Vendor.  Helm tasks sharing (repository url, chart name, chart
+//     version) share one vendor node under the reserved component key
+//     holos.internal (step 3, R6).
+//  4. Run.  The graph runs with Kahn's algorithm over a min-heap ready queue
+//     by canonical ID, at most Config.Concurrency nodes at a time, failing
+//     fast with the failed node's ID (step 4, R7, R8).
+//  5. Write.  Artifact sinks write atomically (R8); see
+//     [v1beta1.RecoverArtifact].
+//
+// A v1alpha6 platform does not use the engine.
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
+	"github.com/holos-run/holos/internal/dag"
+	"github.com/holos-run/holos/internal/errors"
+	"github.com/holos-run/holos/internal/holos"
+	"github.com/holos-run/holos/internal/logger"
+	"github.com/holos-run/holos/internal/util"
+)
+
+// Config configures a platform render.
+type Config struct {
+	// Root is the platform root directory holding the cue module.
+	Root string
+	// WriteTo is the output directory for rendered artifacts, relative to
+	// Root.
+	WriteTo string
+	// Concurrency bounds both the components compiling at once and the graph
+	// nodes running at once.  Values below 1 mean 1.
+	Concurrency int
+	// TagMap holds the cue tags given to holos render platform with --inject.
+	// A component's own tags override a tag of the same name.
+	TagMap holos.TagMap
+	// Stderr receives the standard error of the commands tasks run, one whole
+	// line at a time, each line prefixed with its component key.
+	Stderr io.Writer
+}
+
+// Render renders the components of a v1beta1 platform, selected and sorted
+// by component key, as one platform-wide DAG.
+func Render(ctx context.Context, cfg Config, components []holos.Component) error {
+	start := time.Now()
+	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}}
+	defer e.cleanup(ctx)
+
+	units, err := e.compile(ctx, components)
+	if err != nil {
+		return err
+	}
+	g, err := e.merge(ctx, units)
+	if err != nil {
+		return err
+	}
+	if err := e.recover(units); err != nil {
+		return err
+	}
+	if err := e.run(ctx, g, units); err != nil {
+		return err
+	}
+
+	duration := time.Since(start)
+	logger.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("rendered platform in %s", duration), "duration", duration)
+	return nil
+}
+
+// engine holds the state of one render.
+type engine struct {
+	cfg Config
+	// stderrMu serializes whole lines written to cfg.Stderr by components.
+	stderrMu *sync.Mutex
+
+	mu       sync.Mutex
+	tempDirs []string
+}
+
+// trackTempDir registers a build temp directory for removal after the render.
+func (e *engine) trackTempDir(dir string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.tempDirs = append(e.tempDirs, dir)
+}
+
+// cleanup removes every build temp directory.
+func (e *engine) cleanup(ctx context.Context) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, dir := range e.tempDirs {
+		util.Remove(ctx, dir)
+	}
+}
+
+// recover applies the recovery rule of R8 to the final path of every
+// Artifact sink before any task runs.
+func (e *engine) recover(units []*unit) error {
+	for _, u := range units {
+		for _, dest := range u.sinks {
+			if err := v1beta1.RecoverArtifact(dest); err != nil {
+				return surface(errors.Format("component %s: could not recover %s: %w", u.key, dest, err))
+			}
+		}
+	}
+	return nil
+}
+
+// run executes the platform graph.  Each node run goes through dispatch.
+func (e *engine) run(ctx context.Context, g *dag.Graph, units []*unit) error {
+	for _, u := range units {
+		if u.nodes == 0 {
+			u.finish(ctx)
+		}
+	}
+	err := g.Run(ctx, dag.Options{Concurrency: e.cfg.Concurrency, Dispatch: e.dispatch})
+	for _, u := range units {
+		u.stderr.Flush()
+	}
+	if err != nil {
+		return surface(err)
+	}
+	return nil
+}
+
+// dispatch runs one node of the platform graph.  It is the seam where task
+// identity and its singleflight attach (identity.md I5): a later change
+// computes the identity of the node here and joins a run with the same
+// identity, so the graph and the order of R7 stay the same either way.
+func (e *engine) dispatch(ctx context.Context, id string, run dag.RunFunc) error {
+	return run(ctx)
+}

@@ -1,0 +1,91 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
+	"github.com/holos-run/holos/internal/dag"
+	"github.com/holos-run/holos/internal/holos"
+	"github.com/holos-run/holos/internal/logger"
+)
+
+// unit is one compiled component of the platform.
+type unit struct {
+	// key is the component key in the platform spec.components struct.
+	key      string
+	path     string
+	describe string
+	opts     holos.BuildOpts
+	stderr   *lineWriter
+	start    time.Time
+
+	// taskSet is set for a v1beta1 component.
+	taskSet *v1beta1.TaskSet
+	// buildPlan is set for a v1alpha5 or v1alpha6 component, an opaque node.
+	buildPlan holos.BuildPlan
+
+	// disabled is set when the TaskSet or BuildPlan is disabled: the
+	// component renders nothing and is not reported rendered.
+	disabled bool
+
+	// sinks holds the absolute final paths of the component's Artifact sinks.
+	sinks []string
+	// nodes counts the component's nodes in the graph; remaining counts the
+	// ones not yet completed.
+	nodes     int
+	remaining atomic.Int64
+
+	mu sync.Mutex
+	// written records the absolute final path of every artifact the
+	// component's sinks wrote.  It is the seam for holos.manifest.json and
+	// pruning (manifest.md F4, F7).
+	written []string
+}
+
+// Written returns the absolute final paths the component's sinks wrote,
+// sorted.
+func (u *unit) Written() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Sorted(slices.Values(u.written))
+}
+
+// recordWrite records a final artifact path written by a sink.
+func (u *unit) recordWrite(path string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.written = append(u.written, path)
+}
+
+// node wraps the run of one of the unit's graph nodes, so the unit reports
+// itself rendered when its last node completes.
+func (u *unit) node(run dag.RunFunc) dag.RunFunc {
+	u.nodes++
+	u.remaining.Add(1)
+	return func(ctx context.Context) error {
+		if err := run(ctx); err != nil {
+			return err
+		}
+		if u.remaining.Add(-1) == 0 {
+			u.finish(ctx)
+		}
+		return nil
+	}
+}
+
+// finish flushes the unit's stderr and logs that the component rendered,
+// unless it is disabled.
+func (u *unit) finish(ctx context.Context) {
+	u.stderr.Flush()
+	if u.disabled {
+		return
+	}
+	duration := time.Since(u.start)
+	msg := fmt.Sprintf("rendered %s in %s", u.describe, duration)
+	logger.FromContext(ctx).InfoContext(ctx, msg, "key", u.key, "duration", duration)
+}

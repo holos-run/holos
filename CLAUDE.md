@@ -11,11 +11,22 @@ Holos is a configuration management tool for Kubernetes that implements the rend
 Platform → Components → TaskSet (v1beta1) or BuildPlan (v1alpha5, v1alpha6) → Tasks → Manifests
 ```
 
-A v1beta1 component produces a `TaskSet`, a DAG of tasks.  In
-`internal/component/v1beta1/v1beta1.go`, `checkCycles` runs Kahn's algorithm to
-reject cycles, and `execute` dispatches tasks from a ready queue sorted by
-name, running them concurrently.  v1alpha5 and v1alpha6 components produce a `BuildPlan` of
-generators, transformers and validators.
+A v1beta1 component produces a `TaskSet`, a DAG of tasks.
+`internal/component/v1beta1` derives each TaskSet's `Graph` (schema.md D1) and
+runs its tasks.  `internal/dag` is the scheduler: Kahn's algorithm over a
+min-heap ready queue by ID, bounded concurrency, fail fast.  v1alpha5 and
+v1alpha6 components produce a `BuildPlan` of generators, transformers and
+validators.
+
+`holos render platform` renders a v1beta1 platform in one process with the
+platform DAG engine, `internal/platform/v1beta1/engine` (rendering.md Phase 2):
+it compiles every component in a goroutine with its own `cue.Context`, merges
+the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
+adds one opaque node per v1alpha5 or v1alpha6 component and one shared vendor
+node per Helm chart, runs the graph, and writes Artifact sinks atomically.  A
+v1alpha5 or v1alpha6 platform keeps one `holos render component` subprocess
+per component.  `holos render component` runs one v1beta1 component with
+`(*TaskSet).Build` on the same scheduler.
 
 ## API Versions
 
@@ -41,9 +52,12 @@ a v1alpha5 or v1alpha6 path to make room for it.
 - Component: `(*Component).TypeMeta(platformAPIVersion)` reads `typemeta.yaml`
   (default v1alpha5) and warns when the file is missing in a v1beta1 platform.
   `Render` sends v1beta1 to `renderBeta1` (TaskSet) and v1alpha6 to `render`
-  (BuildPlan); `BuildPlan` has its own `case "v1beta1"`.  `holos render platform`
-  passes the hidden `--platform-api-version` flag to `holos render component`
-  only for a v1beta1 platform.
+  (BuildPlan); `BuildPlan` has its own `case "v1beta1"`.  The engine has its
+  own version switch (`load` in `internal/platform/v1beta1/engine/compile.go`)
+  and its own lock-free loader (`BuildValue` in `internal/component/v1beta1`);
+  the v1alpha5 and v1alpha6 loaders keep their `cueMutex`.
+- Render: `(*renderPlatform).Run` in `internal/cli/render/render.go` sends a
+  v1beta1 platform to the engine; other platforms keep the subprocess loop.
 - Show: `(*showBuildPlans).Run` in `internal/cli/show.go` checks the kind in each
   version's own case; v1beta1 decodes a `v1beta1.TaskSet`.
 - `(*Compiler).Run` in `internal/compile/compile.go`, the JSON compiler
@@ -103,7 +117,9 @@ holos init platform v1beta1   # Initialize a new v1beta1 platform
 ### Key Files
 - `/internal/platform/platform.go` - Platform version switch
 - `/internal/component/component.go` - Component version switches
-- `/internal/component/v1beta1/v1beta1.go` - TaskSet graph and execution
+- `/internal/component/v1beta1/` - TaskSet graph (`graph.go`), task kinds (`task.go`, `helm.go`) and atomic sinks (`sink.go`)
+- `/internal/dag/` - Graph and scheduler shared by a component and the platform
+- `/internal/platform/v1beta1/engine/` - Platform DAG engine for a v1beta1 platform
 - `/api/core/*/types.go` - API type definitions
 
 ## CUE Patterns

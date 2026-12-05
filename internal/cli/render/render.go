@@ -5,10 +5,10 @@ import (
 
 	"github.com/holos-run/holos/internal/cli/command"
 	"github.com/holos-run/holos/internal/component"
-	"github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/platform"
+	"github.com/holos-run/holos/internal/platform/v1beta1/engine"
 	"github.com/holos-run/holos/internal/util"
 	"github.com/spf13/cobra"
 )
@@ -48,16 +48,15 @@ type renderPlatform struct {
 // execute cue concurrently.  Cue is not safe for concurrent use within the same
 // process.
 func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
+	// A v1beta1 platform renders in this process as one platform-wide DAG.
+	// See doc/design/v1beta1/rendering.md.  Other platforms keep one holos
+	// render component subprocess per component.
+	if p.APIVersion() == "v1beta1" {
+		return r.runBeta1(ctx, p)
+	}
 	prefixArgs := []string{
 		"--log-level", r.cfg.LogConfig().Level(),
 		"--log-format", r.cfg.LogConfig().Format(),
-	}
-	// A component of a v1beta1 platform warns when it has no typemeta.yaml.
-	// Other platforms pass no platform version, so their components render as
-	// they did before v1beta1.
-	platformArgs := []string{}
-	if p.APIVersion() == "v1beta1" {
-		platformArgs = append(platformArgs, "--"+component.PlatformAPIVersionFlag, p.APIVersion())
 	}
 
 	opts := platform.BuildOpts{
@@ -69,7 +68,6 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 				args := make([]string, 0, 100)
 				args = append(args, prefixArgs...)
 				args = append(args, "render", "component")
-				args = append(args, platformArgs...)
 				// Add the write-to flag
 				args = append(args, "--write-to", r.pcfg.WriteTo)
 				// holos render platform --inject tags
@@ -83,10 +81,6 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 					for _, tag := range tags {
 						args = append(args, "--inject", tag)
 					}
-				}
-				// component key, which only a v1beta1 platform component has
-				if k, ok := c.(v1beta1.ComponentKeyer); ok && p.APIVersion() == "v1beta1" {
-					args = append(args, "--"+component.ComponentKeyFlag+"="+k.ComponentKey())
 				}
 				// component path
 				args = append(args, c.Path())
@@ -108,4 +102,17 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 	}
 
 	return errors.Wrap(p.Build(ctx, opts))
+}
+
+// runBeta1 renders the selected components of a v1beta1 platform with the
+// platform DAG engine.
+func (r *renderPlatform) runBeta1(ctx context.Context, p *platform.Platform) error {
+	cfg := engine.Config{
+		Root:        p.Root(),
+		WriteTo:     r.pcfg.WriteTo,
+		Concurrency: r.pcfg.Concurrency,
+		TagMap:      r.pcfg.TagMap,
+		Stderr:      r.pcfg.Stderr,
+	}
+	return engine.Render(ctx, cfg, p.Select(r.pcfg.ComponentSelectors...))
 }

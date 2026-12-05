@@ -1,0 +1,179 @@
+# A v1beta1 platform mixing v1alpha5, v1alpha6 and v1beta1 components renders
+# in one process.  Each legacy component is one opaque node that builds its
+# BuildPlan in-process (rendering-migration.md), and its declared artifact
+# paths join the platform-wide check for colliding final paths.
+
+mkdir $WORK/mixed
+cd $WORK/mixed
+exec holos init platform v1beta1 --force
+mkdir components/alpha components/beta components/gamma
+cp $WORK/fixtures/platform/components.cue platform/components.cue
+cp $WORK/fixtures/gamma.cue components/gamma/buildplan.cue
+cp $WORK/fixtures/alpha.cue components/alpha/buildplan.cue
+cp $WORK/fixtures/alpha/typemeta.cue components/alpha/typemeta.cue
+cp $WORK/fixtures/alpha/typemeta.yaml components/alpha/typemeta.yaml
+cp $WORK/fixtures/beta.cue components/beta/taskset.cue
+cp $WORK/fixtures/beta/typemeta.cue components/beta/typemeta.cue
+cp $WORK/fixtures/beta/typemeta.yaml components/beta/typemeta.yaml
+exec holos render platform
+stderr -count=1 'components/gamma: no typemeta.yaml: rendering as v1alpha5'
+stderr -count=1 '^rendered alpha'
+stderr -count=1 '^rendered beta'
+stderr -count=1 '^rendered gamma'
+stderr -count=1 '^rendered platform'
+cmp deploy/components/alpha/alpha.gen.yaml $WORK/want/alpha.gen.yaml
+cmp deploy/components/beta/beta.gen.yaml $WORK/want/beta.gen.yaml
+cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
+
+# A v1beta1 sink and a v1alpha6 BuildPlan declaring the same final path fail
+# before any task runs, naming both.
+rm deploy
+cp $WORK/fixtures/collide.cue components/beta/collide.cue
+! exec holos render platform
+stderr 'duplicate artifact path components/alpha/alpha.gen.yaml: declared by beta:collide and render component alpha|duplicate artifact path components/alpha/alpha.gen.yaml: declared by render component alpha and beta:collide'
+! exists deploy/components/alpha/alpha.gen.yaml
+! exists deploy/components/beta/beta.gen.yaml
+
+-- fixtures/platform/components.cue --
+package holos
+
+platform: components: {
+	alpha: {
+		name: "alpha"
+		path: "components/alpha"
+	}
+	beta: {
+		name: "beta"
+		path: "components/beta"
+	}
+	gamma: {
+		name: "gamma"
+		path: "components/gamma"
+	}
+}
+-- fixtures/gamma.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha5:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "gamma"
+	spec: artifacts: [{
+		artifact: "components/gamma/gamma.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: gamma: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "gamma"
+				data: version: "v1alpha5"
+			}
+		}]
+	}]
+}
+-- fixtures/alpha.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1alpha6:core"
+
+holos: core.#BuildPlan & {
+	metadata: name: "alpha"
+	spec: artifacts: [{
+		artifact: "components/alpha/alpha.gen.yaml"
+		generators: [{
+			kind:   "Resources"
+			output: artifact
+			resources: ConfigMap: alpha: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "alpha"
+				data: version: "v1alpha6"
+			}
+		}]
+	}]
+}
+-- fixtures/alpha/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/alpha/typemeta.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/beta.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "beta"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "beta.gen.yaml"
+			"resources": ConfigMap: beta: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "beta"
+				data: version: "v1beta1"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["beta.gen.yaml"]
+			artifact: path: "components/beta/beta.gen.yaml"
+		}
+	}
+}
+-- fixtures/collide.cue --
+package holos
+
+holos: spec: tasks: collide: {
+	kind: "Artifact"
+	inputs: ["beta.gen.yaml"]
+	artifact: path: "components/alpha/alpha.gen.yaml"
+}
+-- fixtures/beta/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/beta/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- want/alpha.gen.yaml --
+apiVersion: v1
+data:
+    version: v1alpha6
+kind: ConfigMap
+metadata:
+    name: alpha
+-- want/beta.gen.yaml --
+apiVersion: v1
+data:
+    version: v1beta1
+kind: ConfigMap
+metadata:
+    name: beta
+-- want/gamma.gen.yaml --
+apiVersion: v1
+data:
+    version: v1alpha5
+kind: ConfigMap
+metadata:
+    name: gamma

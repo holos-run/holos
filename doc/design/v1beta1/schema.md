@@ -368,10 +368,10 @@ hold colons and slashes, so distro's keys carry over.  Holos injects it
 into each component's evaluation as the CUE tag `holos_component_key`
 (`ComponentKeyTag`), beside `holos_component_path`, so a component or a
 shim can select its own instance.  CUE rejects an injected tag that no
-file declares, so the key is not an `--inject` tag: `holos render platform`
-passes it to `holos render component` with the hidden
-`--component-key=<key>` flag, and holos offers it to a v1beta1 component as
-the CUE tag variable `holos_component_key` (`load.Config.TagVars`).  A
+file declares, so the key is not an `--inject` tag: the platform engine of
+`holos render platform` (and `holos show buildplans`) offers it to a v1beta1
+component as the CUE tag variable `holos_component_key`
+(`load.Config.TagVars`).  A
 component takes it by declaring
 `@tag(holos_component_key, type=string, var=holos_component_key)`, as the
 `holos init platform v1beta1` template does; a component that declares no
