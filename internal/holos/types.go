@@ -331,6 +331,10 @@ type BuildOpts struct {
 	// Tags represents user managed tags including a component name, labels, and
 	// annotations.
 	Tags []string
+	// ComponentKey represents the key of the component in the spec.components
+	// struct of a v1beta1 platform.  Empty otherwise.  A v1beta1 component
+	// that declares the holos_component_key tag receives it as that tag.
+	ComponentKey string
 
 	root    string
 	leaf    string

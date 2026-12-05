@@ -344,9 +344,9 @@ within a platform.  They are not.  A platform that renders a component on
 each cluster lists the same path once per cluster, usually with the same
 `name` and a different `clusterName` parameter; holos-run/distro does this,
 with an author-layer key of `<cluster>:<name>` for each instance.  The core
-`spec.components` is a list today, in v1alpha6 and in v1beta1
-(`PlatformSpec.Components []Component`, `api/core/v1beta1/types.go`
-line 376), and neither `name` nor `path` is unique in it.  The author
+`spec.components` was a list in v1alpha6 and at first in v1beta1
+(`PlatformSpec.Components []Component`), and neither `name` nor `path` is
+unique in it.  The author
 layer's struct key is the only unique name, and the conversion to the core
 list (`spec: components: [for x in components {x}]`) drops it; a list index
 is not stable across renders.
@@ -367,7 +367,22 @@ be `holos.internal`
 hold colons and slashes, so distro's keys carry over.  Holos injects it
 into each component's evaluation as the CUE tag `holos_component_key`
 (`ComponentKeyTag`), beside `holos_component_path`, so a component or a
-shim can select its own instance.  The key namespaces canonical task IDs
+shim can select its own instance.  CUE rejects an injected tag that no
+file declares, so the key is not an `--inject` tag: `holos render platform`
+passes it to `holos render component` with the hidden
+`--component-key=<key>` flag, and holos offers it to a v1beta1 component as
+the CUE tag variable `holos_component_key` (`load.Config.TagVars`).  A
+component takes it by declaring
+`@tag(holos_component_key, type=string, var=holos_component_key)`, as the
+`holos init platform v1beta1` template does; a component that declares no
+such tag still renders, CUE's own `@if` file selection decides which files
+declare it, and an explicit `--inject holos_component_key=...` still wins.
+One cost: once holos sets `TagVars`, a v1beta1 component tag naming any
+other variable, such as `var=now`, fails with "tag variable not found"
+rather than being left unset.  Holos does not offer CUE's default tag
+variables (`now`, `rand` and the like), since they make a render
+non-deterministic.  `holos render component` run on its own has no key and
+sets no tag variables.  The key namespaces canonical task IDs
 and store keys
 ([rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)),
 names opaque nodes ([rendering-migration.md](rendering-migration.md)), and

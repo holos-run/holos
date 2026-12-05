@@ -22,6 +22,13 @@ var cueMutex sync.Mutex
 // BuildInstance builds the cue configuration instance at leaf relative to the
 // root cue module.
 func BuildInstance(root, leaf string, tags []string) (*Instance, error) {
+	return buildInstance(root, leaf, tags, nil)
+}
+
+// buildInstance builds the cue configuration instance at leaf relative to the
+// root cue module with tag variables.  A nil tagVars leaves var= tags unset, as
+// BuildInstance always has.  Only the v1beta1 case passes tag variables.
+func buildInstance(root, leaf string, tags []string, tagVars map[string]load.TagVar) (*Instance, error) {
 	cueMutex.Lock()
 	defer cueMutex.Unlock()
 	leaf = util.DotSlash(leaf)
@@ -30,6 +37,7 @@ func BuildInstance(root, leaf string, tags []string) (*Instance, error) {
 		Dir:        root,
 		ModuleRoot: root,
 		Tags:       tags,
+		TagVars:    tagVars,
 	}
 	ctxt := cuecontext.New()
 

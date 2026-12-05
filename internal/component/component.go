@@ -8,6 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"cuelang.org/go/cue/ast"
+	"cuelang.org/go/cue/load"
+
+	core "github.com/holos-run/holos/api/core/v1beta1"
 	"github.com/holos-run/holos/internal/component/v1alpha5"
 	"github.com/holos-run/holos/internal/component/v1alpha6"
 	"github.com/holos-run/holos/internal/component/v1beta1"
@@ -39,6 +43,10 @@ type Component struct {
 	// PlatformAPIVersion represents the api version of the platform holding the
 	// component.  Empty when the component renders on its own.
 	PlatformAPIVersion string
+	// ComponentKey represents the key of the component in the spec.components
+	// struct of a v1beta1 platform.  Empty when the component renders on its
+	// own or in an older platform.
+	ComponentKey string
 }
 
 // TypeMeta returns the [holos.TypeMeta] of the resource the component produces.
@@ -106,6 +114,8 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 	var bp BuildPlan
 	// All versions allow tags explicitly injected using the --inject flag.
 	tags := tagMap.Tags()
+	// Tag variables, set only for a v1beta1 component in a v1beta1 platform.
+	var tagVars map[string]load.TagVar
 	// discriminate the version.
 	switch tm.APIVersion {
 	case "v1beta1":
@@ -122,6 +132,18 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 		tags = append(tags, opts.Tags...)
 		// Append build context tags such as the holos managed temp directory.
 		tags = append(tags, buildContextTags...)
+		// Offer the component key as the cue tag variable holos_component_key.
+		// A tag variable, unlike a tag, fills only the tags that declare it with
+		// var=holos_component_key, so a component that leaves the key out still
+		// renders, and a tag given with --inject still wins.  Once TagVars is set,
+		// a tag naming any other variable fails with "tag variable not found".
+		if key := opts.ComponentKey; key != "" {
+			tagVars = map[string]load.TagVar{
+				core.ComponentKeyTag: {Func: func() (ast.Expr, error) {
+					return ast.NewString(key), nil
+				}},
+			}
+		}
 		// the version specific task set itself embedded into the wrapper.
 		bp = BuildPlan{BuildPlan: &v1beta1.TaskSet{Opts: opts}}
 	case "v1alpha6":
@@ -148,7 +170,7 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 		return bp, errors.Format("unsupported version: %s", tm.APIVersion)
 	}
 
-	inst, err := BuildInstance(c.Root, c.Path, tags)
+	inst, err := buildInstance(c.Root, c.Path, tags, tagVars)
 	if err != nil {
 		return bp, errors.Format("could not load cue instance: %w", err)
 	}
@@ -186,6 +208,7 @@ func (c *Component) renderBeta1(ctx context.Context, tm holos.TypeMeta, writeTo 
 	opts := holos.NewBuildOpts(c.Root, c.Path, writeTo, tempDir)
 	opts.Stderr = stderr
 	opts.Concurrency = concurrency
+	opts.ComponentKey = c.ComponentKey
 
 	log := logger.FromContext(ctx)
 	log.DebugContext(ctx, fmt.Sprintf("rendering %s kind %s version %s", c.Path, tm.Kind, tm.APIVersion), "kind", tm.Kind, "apiVersion", tm.APIVersion, "path", c.Path)

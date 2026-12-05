@@ -5,6 +5,7 @@ import (
 
 	"github.com/holos-run/holos/internal/cli/command"
 	"github.com/holos-run/holos/internal/component"
+	"github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/platform"
@@ -82,6 +83,10 @@ func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
 					for _, tag := range tags {
 						args = append(args, "--inject", tag)
 					}
+				}
+				// component key, which only a v1beta1 platform component has
+				if k, ok := c.(v1beta1.ComponentKeyer); ok && p.APIVersion() == "v1beta1" {
+					args = append(args, "--"+component.ComponentKeyFlag+"="+k.ComponentKey())
 				}
 				// component path
 				args = append(args, c.Path())

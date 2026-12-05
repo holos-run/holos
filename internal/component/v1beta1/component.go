@@ -16,6 +16,10 @@ var _ holos.Component = &Component{}
 // Component is one component of a v1beta1 platform.  The component it names
 // may be of any api version; its typemeta.yaml decides how it renders.
 type Component struct {
+	// Key is the key of the component in the platform spec.components struct,
+	// unique within the platform.  Injected as the tag variable
+	// "holos_component_key" when the component declares it.
+	Key       string         `json:"key,omitempty" yaml:"key,omitempty"`
 	Component core.Component `json:"component,omitempty" yaml:"component,omitempty"`
 }
 
@@ -33,8 +37,26 @@ func (c *Component) Path() string {
 	return filepath.Clean(c.Component.Path)
 }
 
+// ComponentKeyer is a component with a key in the platform spec.components
+// struct, which only a component of a v1beta1 platform has.
+type ComponentKeyer interface {
+	ComponentKey() string
+}
+
+var _ ComponentKeyer = &Component{}
+
+// ComponentKey returns the key of the component in the platform
+// spec.components struct.  holos render platform passes it to holos render
+// component with the hidden --component-key flag, which offers it as the cue
+// tag variable holos_component_key, not as a tag, so a component that does not
+// declare the holos_component_key tag still renders.
+func (c *Component) ComponentKey() string {
+	return c.Key
+}
+
 // Tags returns the component parameters, name, path, labels and annotations as
-// cue tags.  Parameters are sorted by name so the tags are deterministic.
+// cue tags.  Parameters are sorted by name so the tags are deterministic.  The
+// component key is not among them, see [Component.ComponentKey].
 func (c *Component) Tags() ([]string, error) {
 	size := 2 +
 		len(c.Component.Parameters) +

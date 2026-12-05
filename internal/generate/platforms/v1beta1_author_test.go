@@ -121,14 +121,19 @@ func TestV1Beta1AuthorDefinitions(t *testing.T) {
 		}
 	}`
 
+	// Two instances of one component path, keyed by cluster and name as
+	// holos-run/distro keys them.  The keys carry over into the core
+	// spec.components struct.
 	platform := `author.#Platform & {
-		components: example: {
+		components: "east:example": {
 			name: "example"
 			path: "components/example"
+			parameters: cluster: "east"
 		}
-		resource: {
-			metadata: name: "default"
-			spec: components: [for c in component.components {c}]
+		components: "west:example": {
+			name: "example"
+			path: "components/example"
+			parameters: cluster: "west"
 		}
 	}`
 
@@ -168,11 +173,11 @@ func TestV1Beta1AuthorDefinitions(t *testing.T) {
 			wantErr:   true,
 		},
 		{
-			name:       "platform with one component",
+			name:       "platform keeps component keys",
 			component:  platform,
 			wantErr:    false,
-			assertPath: `component.resource.spec.components[0].name`,
-			assertWant: "example",
+			assertPath: `component.resource.spec.components."west:example".parameters.cluster`,
+			assertWant: "west",
 		},
 	}
 

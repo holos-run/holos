@@ -36,6 +36,12 @@ type BuildPlanRequest struct {
 	WriteTo    string `json:"writeTo,omitempty" yaml:"writeTo,omitempty"`
 	TempDir    string `json:"tempDir,omitempty" yaml:"tempDir,omitempty"`
 	Tags       []string
+	// ComponentKey represents the key of the component in the spec.components
+	// struct of a v1beta1 platform.  Empty for other platforms.  The field is
+	// v1beta1 only, but rides the v1alpha6 BuildPlanRequest because holos show
+	// buildplans uses this protocol for every platform version, v1beta1
+	// included.  A v1alpha5 or v1alpha6 component ignores it.
+	ComponentKey string `json:"componentKey,omitempty" yaml:"componentKey,omitempty"`
 }
 
 type BuildPlanResponse struct {
@@ -136,6 +142,7 @@ func (c *Compiler) Run(ctx context.Context) error {
 
 		// Component name, label, annotations passed via tags to cue.
 		opts.Tags = req.Tags
+		opts.ComponentKey = req.ComponentKey
 
 		bp, err := component.BuildPlan(tm, opts, cfg.TagMap)
 		if err != nil {

@@ -17,6 +17,11 @@ import (
 // tell holos render component the api version of the platform.
 const PlatformAPIVersionFlag = "platform-api-version"
 
+// ComponentKeyFlag names the hidden flag holos render platform uses to tell
+// holos render component the key of the component in the spec.components
+// struct of a v1beta1 platform.
+const ComponentKeyFlag = "component-key"
+
 type Config struct {
 	// TagMap represents cue tags to inject.
 	TagMap holos.TagMap
@@ -30,6 +35,10 @@ type Config struct {
 	// PlatformAPIVersion represents the api version of the platform holding the
 	// component.  holos render platform sets it for a v1beta1 platform.
 	PlatformAPIVersion string
+	// ComponentKey represents the key of the component in the spec.components
+	// struct of a v1beta1 platform.  holos render platform sets it for a
+	// v1beta1 platform.
+	ComponentKey string
 }
 
 func (c *Config) flagSet() *pflag.FlagSet {
@@ -39,6 +48,10 @@ func (c *Config) flagSet() *pflag.FlagSet {
 	fs.IntVar(&c.Concurrency, "concurrency", c.Concurrency, "number of concurrent build steps")
 	fs.StringVar(&c.PlatformAPIVersion, PlatformAPIVersionFlag, c.PlatformAPIVersion, "api version of the platform holding the component")
 	if err := fs.MarkHidden(PlatformAPIVersionFlag); err != nil {
+		panic(err)
+	}
+	fs.StringVar(&c.ComponentKey, ComponentKeyFlag, c.ComponentKey, "key of the component in the v1beta1 platform spec.components struct")
+	if err := fs.MarkHidden(ComponentKeyFlag); err != nil {
 		panic(err)
 	}
 	return fs
@@ -72,6 +85,7 @@ func NewCommand(cfg Config) *cobra.Command {
 		}
 		component := New(root, args[0])
 		component.PlatformAPIVersion = cfg.PlatformAPIVersion
+		component.ComponentKey = cfg.ComponentKey
 		return component.Render(ctx, cfg.WriteTo, cmd.ErrOrStderr(), cfg.Concurrency, cfg.TagMap)
 	}
 	return cmd

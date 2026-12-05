@@ -17,7 +17,9 @@ import (
 	components: _
 	resource: {
 		metadata: "name": name
-		spec: "components": [for x in components {x}]
+		// The core spec.components struct keeps each component key, which names
+		// one instance of a component path unique within the platform.
+		spec: "components": components
 	}
 }
 

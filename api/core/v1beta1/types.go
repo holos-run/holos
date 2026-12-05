@@ -18,6 +18,13 @@ const ComponentNameTag string = "holos_component_name"
 // to the holos render component command.
 const ComponentPathTag string = "holos_component_path"
 
+// ComponentKeyTag represents the cue tag holos uses to inject the key of a
+// [Component] in [PlatformSpec] Components from the holos render platform
+// command to the holos render component command.  The key names one component
+// instance, unique within the platform, where the path and name may repeat,
+// for example when a platform renders one component path once per cluster.
+const ComponentKeyTag string = "holos_component_key"
+
 // ComponentLabelsTag represents the cue tag holos uses to inject the json
 // representation of [Component] metadata labels from the holos render platform
 // command to the holos render component command.
@@ -372,8 +379,14 @@ type Platform struct {
 
 // PlatformSpec represents the platform specification.
 type PlatformSpec struct {
-	// Components represents a collection of holos components to manage.
-	Components []Component `json:"components" yaml:"components"`
+	// Components represents the holos components to manage, keyed by component
+	// key.  The key names one component instance and is unique within the
+	// platform, unlike the component name and path: a platform may list one
+	// component path many times, for example once per cluster with the key
+	// "<cluster>:<name>".  A key must be non-empty valid UTF-8 without control
+	// characters, must not be "holos.internal", and may contain colons and
+	// slashes.  Injected as the tag variable "holos_component_key".
+	Components map[string]Component `json:"components" yaml:"components"`
 }
 
 // Component represents the complete context necessary to produce a [TaskSet]
