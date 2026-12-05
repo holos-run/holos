@@ -147,7 +147,7 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	tasks := e.memo.dispatched.Load()
 	reused := e.memo.reused.Load()
 	ran := tasks - reused
-	msg := fmt.Sprintf("rendered platform: %d tasks, %d ran, %d reused a run", tasks, ran, reused)
+	msg := fmt.Sprintf("rendered platform: %s, %d ran, %d reused a run", plural(int(tasks), "task", "tasks"), ran, reused)
 	switch {
 	case e.pruned == 1:
 		msg += ", pruned 1 stale file"
@@ -258,4 +258,12 @@ func (e *engine) run(ctx context.Context, g *dag.Graph, units []*unit) error {
 		return surface(err)
 	}
 	return nil
+}
+
+// plural returns n and the noun, singular when n is 1.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

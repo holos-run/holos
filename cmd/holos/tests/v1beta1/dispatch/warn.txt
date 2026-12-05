@@ -11,7 +11,7 @@ mkdir components/gamma
 cp $WORK/fixtures/platform/gamma.cue platform/gamma.cue
 cp $WORK/fixtures/components/gamma/buildplan.cue components/gamma/buildplan.cue
 exec holos render platform
-stderr -count=1 '^warning: components/gamma: no typemeta.yaml: rendering as v1alpha5; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+stderr -count=1 '^warning: components/gamma: no typemeta.yaml: rendering as v1alpha5; add typemeta.yaml with the component''s apiVersion to silence this$'
 stderr -count=1 '^rendered gamma'
 cmp deploy/components/gamma/gamma.gen.yaml $WORK/want/gamma.gen.yaml
 
@@ -20,7 +20,7 @@ mkdir components/delta
 cp $WORK/fixtures/platform/delta.cue platform/delta.cue
 cp $WORK/fixtures/components/delta/buildplan.cue components/delta/buildplan.cue
 exec holos render platform
-stderr -count=1 '^warning: 2 components have no typemeta.yaml: rendering as v1alpha5: components/delta, components/gamma; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+stderr -count=1 '^warning: 2 components have no typemeta.yaml: rendering as v1alpha5: components/delta, components/gamma; add typemeta.yaml with the component''s apiVersion to silence this$'
 stderr -count=1 'no typemeta.yaml'
 stderr -count=1 '^rendered delta'
 stderr -count=1 '^rendered gamma'
@@ -30,7 +30,7 @@ stderr -count=1 '^wrote deploy/holos.manifest.json: 2 entries, tree [0-9a-f]{64}
 # A component that fails to compile still gets the warning, before the error.
 cp $WORK/fixtures/broken.cue components/gamma/broken.cue
 ! exec holos render platform --concurrency 1
-stderr -count=1 '^warning: 2 components have no typemeta.yaml: rendering as v1alpha5: components/delta, components/gamma; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+stderr -count=1 '^warning: 2 components have no typemeta.yaml: rendering as v1alpha5: components/delta, components/gamma; add typemeta.yaml with the component''s apiVersion to silence this$'
 stderr 'could not compile component gamma'
 rm components/gamma/broken.cue
 
@@ -42,7 +42,7 @@ stderr -count=1 '"level":"WARN",.*"msg":"2 components have no typemeta.yaml'
 # typemeta.yaml with apiVersion v1alpha5 silences the warning for gamma.
 cp $WORK/fixtures/alpha5.yaml components/gamma/typemeta.yaml
 exec holos render platform
-stderr -count=1 '^warning: components/delta: no typemeta.yaml: rendering as v1alpha5; add typemeta.yaml with apiVersion v1alpha5 to silence this$'
+stderr -count=1 '^warning: components/delta: no typemeta.yaml: rendering as v1alpha5; add typemeta.yaml with the component''s apiVersion to silence this$'
 ! stderr 'components/gamma: no typemeta'
 rm components/gamma/typemeta.yaml
 rm components/delta platform/delta.cue deploy/components/delta

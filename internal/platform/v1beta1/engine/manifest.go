@@ -126,7 +126,7 @@ func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
 	// The info line names the manifest relative to the platform root, like
 	// the --write-to flag, to keep it short.
 	file := filepath.Join(dir, manifest.Name)
-	logger.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("wrote %s: %d entries, tree %s", filepath.Join(e.cfg.WriteTo, manifest.Name), len(m.Entries), m.Tree), "path", file, "entries", len(m.Entries), "tree", m.Tree)
+	logger.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("wrote %s: %s, tree %s", filepath.Join(e.cfg.WriteTo, manifest.Name), plural(len(m.Entries), "entry", "entries"), m.Tree), "path", file, "entries", len(m.Entries), "tree", m.Tree)
 	return nil
 }
 

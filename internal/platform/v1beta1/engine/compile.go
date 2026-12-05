@@ -87,7 +87,7 @@ func warnNoTypeMeta(ctx context.Context, units []*unit) {
 	}
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
-	const fix = "add " + holos.TypeMetaFile + " with apiVersion v1alpha5 to silence this"
+	const fix = "add " + holos.TypeMetaFile + " with the component's apiVersion to silence this"
 	var msg string
 	switch len(paths) {
 	case 0:
