@@ -1,0 +1,48 @@
+# A platform whose CUE keys its components as a v1beta1 platform does, but
+# whose type meta still says v1alpha6, has a struct at spec.components.  The
+# v1alpha6 loader decodes a list, so before this check the load failed with
+# Go's decode error, which printed the whole platform: 97 KB for
+# holos-run/distro.  The load now fails with a short error that names the type
+# meta file and what to set in it, gives CUE positions, and does not print the
+# struct.
+
+mkdir $WORK/mixed
+cd $WORK/mixed
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/typemeta.yaml platform/typemeta.yaml
+cp $WORK/fixtures/components.cue platform/components.cue
+! exec holos render platform
+stderr -count=1 'spec.components is a struct keyed by component key, the v1beta1 platform shape, but \S*platform/typemeta.yaml says apiVersion v1alpha6, whose platform lists its components: set apiVersion: v1beta1 in it, which holos v0.107.0 or later renders \(see the v1beta1 upgrade guide\)'
+stderr -count=1 '^spec.components is a struct at:$'
+stderr 'platform/platform.gen.cue:\d+:\d+'
+! stderr 'podinfo'
+! stderr 'cannot use value'
+
+# A v1beta1 type meta over the same CUE still renders.
+cp $WORK/fixtures/typemeta-v1beta1.yaml platform/typemeta.yaml
+exec holos show platform
+stdout 'podinfo'
+
+# With no type meta at all, holos reads the platform as v1alpha5, and the
+# error says to add the file, not to edit one that is not there.
+rm platform/typemeta.yaml platform/typemeta.cue
+! exec holos render platform
+stderr -count=1 'spec.components is a struct keyed by component key, the v1beta1 platform shape, but there is no \S*platform/typemeta.yaml, so holos reads the platform as v1alpha5, whose platform lists its components: add it with kind: Platform and apiVersion: v1beta1'
+! stderr 'podinfo'
+! stderr 'cannot use value'
+
+-- fixtures/typemeta.yaml --
+kind: Platform
+apiVersion: v1alpha6
+-- fixtures/typemeta-v1beta1.yaml --
+kind: Platform
+apiVersion: v1beta1
+-- fixtures/components.cue --
+package holos
+
+platform: components: {
+	"local:podinfo": {
+		name: "podinfo"
+		path: "components/podinfo"
+	}
+}
