@@ -7,8 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+
+	cueapi "cuelang.org/go/cue"
+	cueerrors "cuelang.org/go/cue/errors"
+	"cuelang.org/go/cue/token"
 
 	"github.com/holos-run/holos/internal/cli/command"
 	"github.com/holos-run/holos/internal/cue"
@@ -147,6 +152,7 @@ func (p *Platform) Load(ctx context.Context) error {
 	}
 
 	// A platform without a typemeta.yaml file is v1alpha5.
+	typeMetaVersion := tm.APIVersion
 	if tm.APIVersion == "" {
 		tm.APIVersion = "v1alpha5"
 	}
@@ -179,12 +185,85 @@ func (p *Platform) Load(ctx context.Context) error {
 	if err != nil {
 		return errors.Format("could not get holos field value: %w", err)
 	}
+	if err := checkComponentsStruct(val, filepath.Join(p.root, p.leaf, holos.TypeMetaFile), typeMetaVersion, tm.APIVersion); err != nil {
+		return err
+	}
 	if err := p.Platform.Load(val); err != nil {
 		return errors.Wrap(err)
 	}
 
 	return nil
 }
+
+// checkComponentsStruct fails when spec.components of a v1alpha5 or v1alpha6
+// platform value v is a struct.  A struct keyed by component key is the shape
+// of a v1beta1 platform (doc/design/v1beta1/schema.md D3), and the v1alpha5
+// and v1alpha6 loaders decode a list, so the load would fail with CUE's decode
+// error, which prints the whole struct: 97 KB, twice, for holos-run/distro.
+// This happens when a platform moved to v1beta1 but its typemeta.yaml did not.
+// Any struct fails that decode, so a platform that loads today never reaches
+// this error.  The error names the type meta file and what to change, with the
+// CUE positions of spec.components, and never prints the value.  typeMetaVersion
+// is the apiVersion the file gives, empty when there is no file, and
+// apiVersion the version holos read the platform as.
+func checkComponentsStruct(v cueapi.Value, typeMetaPath, typeMetaVersion, apiVersion string) error {
+	components := v.LookupPath(cueapi.ParsePath("spec.components"))
+	if !components.Exists() || components.IncompleteKind() != cueapi.StructKind {
+		return nil
+	}
+	var positions []token.Pos
+	add := func(pos token.Pos) {
+		if pos.IsValid() && !slices.Contains(positions, pos) {
+			positions = append(positions, pos)
+		}
+	}
+	add(components.Pos())
+	if op, args := components.Expr(); op == cueapi.AndOp {
+		for _, arg := range args {
+			add(arg.Pos())
+		}
+	}
+	add(v.Pos())
+	var msg string
+	if typeMetaVersion == "" {
+		msg = fmt.Sprintf("spec.components is a struct keyed by component key, the v1beta1 platform shape, "+
+			"but there is no %s, so holos reads the platform as %s, whose platform lists its components: "+
+			"add it with kind: Platform and apiVersion: v1beta1, which holos v0.107.0 or later renders "+
+			"(see the v1beta1 upgrade guide)", typeMetaPath, apiVersion)
+	} else {
+		msg = fmt.Sprintf("spec.components is a struct keyed by component key, the v1beta1 platform shape, "+
+			"but %s says apiVersion %s, whose platform lists its components: "+
+			"set apiVersion: v1beta1 in it, which holos v0.107.0 or later renders "+
+			"(see the v1beta1 upgrade guide)", typeMetaPath, apiVersion)
+	}
+	return &positionsError{msg: msg, detail: "spec.components is a struct at", positions: positions}
+}
+
+// positionsError is a CUE error with a message and the positions that
+// contributed to it, so holos prints it like the CUE errors it reports: the
+// message, then the positions headed by detail.
+type positionsError struct {
+	msg       string
+	detail    string
+	positions []token.Pos
+}
+
+var _ cueerrors.Error = &positionsError{}
+
+func (e *positionsError) Error() string { return e.msg }
+
+func (e *positionsError) Position() token.Pos {
+	if len(e.positions) == 0 {
+		return token.NoPos
+	}
+	return e.positions[0]
+}
+
+func (e *positionsError) InputPositions() []token.Pos { return e.positions }
+
+func (e *positionsError) Path() []string { return nil }
+
+func (e *positionsError) Msg() (string, []any) { return "%s", []any{e.detail} }
 
 // BuildOpts represents build options when processing the components in a
 // platform.
