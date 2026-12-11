@@ -3,6 +3,9 @@ title: Private Helm
 description: Private Helm Repositories
 weight: 700
 ---
+
+<!-- cspell:ignore cret -->
+
 Holos supports private Helm repositories accessed with http basic
 authentication.  This page configures a component that pulls a chart from such
 a repository, and verifies it against a [ChartMuseum] server you run on a
