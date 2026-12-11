@@ -16,4 +16,4 @@ permissions:
   contents: read
 jobs:
   dco:
-    uses: holos-run/.github/.github/workflows/dco.yml@3ddef77c61282de16bb91300aef60c5bc9e5d103 # v1.0.0
+    uses: holos-run/.github/.github/workflows/dco.yml@8cce6eff0834912a2ad4609c213fd16ee43aac25 # v1.1.0
