@@ -1,0 +1,22 @@
+.
+|-- components
+|   `-- podinfo
+|       |-- podinfo.cue
+|       |-- typemeta.cue
+|       |-- typemeta.yaml
+|       `-- vendor
+|-- deploy
+|   |-- components
+|   |   `-- podinfo
+|   |-- holos.manifest.json
+|   `-- holos.manifest.json.sha256
+|-- platform
+|   |-- platform.gen.cue
+|   |-- podinfo.cue
+|   |-- typemeta.cue
+|   `-- typemeta.yaml
+|-- resources.cue
+|-- schema.cue
+`-- tags.cue
+
+8 directories, 12 files

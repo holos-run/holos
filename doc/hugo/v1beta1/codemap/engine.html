@@ -1,0 +1,361 @@
+---
+title: "The platform engine"
+linkTitle: "The platform engine"
+weight: 60
+description: "holos render platform renders a v1beta1 platform in one process as one DAG. The engine compiles every component in parallel, merges each TaskSet's tasks under canonical IDs, adds chart pull nodes, wraps v1alpha5 and v1alpha6 components as opaque nodes, runs the graph, then prunes stale files and writes holos.manifest.json."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p><code>internal/platform/v1beta1</code> loads the platform (<code>v1beta1.go</code>).
+    <code>internal/platform/v1beta1/engine</code> renders it: <code>engine.go</code> holds
+    <code>Render</code>, <code>compile.go</code> and <code>merge.go</code> build the graph,
+    <code>vendor.go</code> adds chart pulls, <code>legacy.go</code> hooks opaque nodes. The CLI entry is
+    <code>runBeta1</code> in <code>internal/cli/render/render.go:122</code>.</p>
+  </div>
+
+  <h2 id="model">The mental model</h2>
+  <p>Before v1beta1, <code>holos render platform</code> started one <code>holos render component</code>
+  subprocess per component, because CUE was not safe for concurrent use in one process. The engine
+  replaces that. Each component compiles in a goroutine with its own <code>cue.Context</code>, and
+  every task of every component becomes a node of one <code>dag.Graph</code>. A v1alpha5 or v1alpha6
+  platform keeps the subprocess path (<code>render.go:64</code>). The <a href="/docs/holos/v1beta1/codemap/goroutines/">move
+  to goroutines</a> page covers why.</p>
+  <p>Three rules shape the merged graph:</p>
+  <ul class="feature-list">
+    <li>Store paths are per component. Each component has its own artifact store, so data edges never cross a component boundary.</li>
+    <li>Final artifact paths are global. Every sink in the platform joins one collision check.</li>
+    <li>Cross-component order comes only from <code>dependsOn</code> keys that name a canonical ID.</li>
+  </ul>
+
+  <h2 id="render">The Render pipeline</h2>
+  <figure class="diagram">
+    <svg viewBox="0 0 760 240" role="img" aria-label="The eight steps of engine.Render">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+      <!-- row 1 -->
+      <rect class="svg-box" x="20" y="20" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="102" y="44" text-anchor="middle">1 compile</text>
+      <text class="svg-sub" x="102" y="62" text-anchor="middle">parallel CUE eval</text>
+
+      <rect x="205" y="20" width="165" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="287" y="44" text-anchor="middle" style="fill:var(--accent-2)">2 lock</text>
+      <text class="svg-sub" x="287" y="62" text-anchor="middle">manifest.Lock</text>
+
+      <rect class="svg-box" x="390" y="20" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="472" y="44" text-anchor="middle">3 readPrevious</text>
+      <text class="svg-sub" x="472" y="62" text-anchor="middle">check old manifest</text>
+
+      <rect x="575" y="20" width="165" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="657" y="44" text-anchor="middle" style="fill:var(--accent)">4 merge</text>
+      <text class="svg-sub" x="657" y="62" text-anchor="middle">one dag.Graph</text>
+
+      <!-- row 2, right to left -->
+      <rect class="svg-box" x="575" y="130" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="657" y="154" text-anchor="middle">5 recover</text>
+      <text class="svg-sub" x="657" y="172" text-anchor="middle">RecoverArtifact</text>
+
+      <rect x="390" y="130" width="165" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="472" y="154" text-anchor="middle" style="fill:var(--accent)">6 run</text>
+      <text class="svg-sub" x="472" y="172" text-anchor="middle">dag.Run, dispatch</text>
+
+      <rect class="svg-box" x="205" y="130" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="287" y="154" text-anchor="middle">7 writeManifest</text>
+      <text class="svg-sub" x="287" y="172" text-anchor="middle">prune, then write</text>
+
+      <rect x="20" y="130" width="165" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="102" y="154" text-anchor="middle" style="fill:var(--accent-2)">8 release</text>
+      <text class="svg-sub" x="102" y="172" text-anchor="middle">deferred Release</text>
+
+      <line x1="185" y1="48" x2="205" y2="48" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="370" y1="48" x2="390" y2="48" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="555" y1="48" x2="575" y2="48" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="657" y1="76" x2="657" y2="130" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="575" y1="158" x2="555" y2="158" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="390" y1="158" x2="370" y2="158" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="205" y1="158" x2="185" y2="158" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+
+      <text class="svg-sub" x="380" y="218" text-anchor="middle">Any error returns at once: the lock is released, temp dirs are removed, nothing is pruned.</text>
+    </svg>
+    <figcaption>The lock covers steps 3 through 7. Compiling writes nothing to the write-to directory, so two renders may compile at the same time and only serialize on the lock.</figcaption>
+  </figure>
+
+  <p><code>Render</code> (<code>engine.go:105</code>) drives the steps in order:</p>
+  <ol class="steps">
+    <li><b>Compile</b> <code>e.compile</code> (<code>compile.go:37</code>) turns each selected component into a <code>unit</code>. See <a href="#compile">Compile</a>.</li>
+    <li><b>Lock</b> <code>manifest.Lock</code> takes an exclusive lock on the write-to directory, bounded by <code>Config.LockTimeout</code>. A second holos process waits.</li>
+    <li><b>Read previous</b> <code>e.readPrevious</code> (<code>manifest.go:69</code>) reads and checks the last manifest. Pruning acts on it, so it must be read under the lock.</li>
+    <li><b>Merge</b> <code>e.merge</code> (<code>merge.go:53</code>) builds the platform graph and adds pull nodes. It fails before any task runs on a bad graph, a colliding final path, or an unknown or cyclic dependency.</li>
+    <li><b>Recover</b> <code>e.recover</code> (<code>engine.go:217</code>) runs <code>RecoverArtifact</code> on every sink's final path. See <a href="/docs/holos/v1beta1/codemap/tasksets/#sink">Atomic sinks</a>.</li>
+    <li><b>Run</b> <code>e.run</code> (<code>engine.go:229</code>) calls <code>g.Run</code> with <code>Config.Concurrency</code> and <code>e.dispatch</code>, which counts nodes for the summary line.</li>
+    <li><b>Write manifest</b> <code>e.writeManifest</code> (<code>manifest.go:95</code>) gathers entries, carries over unselected components, prunes stale files unless <code>--no-prune</code>, then writes the manifest and its <code>.sha256</code> sidecar.</li>
+    <li><b>Release</b> A deferred <code>lock.Release</code> frees the lock. A deferred <code>e.cleanup</code> removes every build temp dir.</li>
+  </ol>
+  <p>The final info line reads <code>rendered platform: N tasks, X ran, Y reused a run</code>, plus
+  pruned and kept counts and the duration. <a href="/docs/holos/v1beta1/codemap/manifest/">Manifest, prune and lock</a> covers
+  steps 2, 3 and 7 in depth.</p>
+
+  <h2 id="platform">Loading the platform</h2>
+  <p>The version switch in <code>internal/platform/platform.go:163</code> sends a v1beta1 platform to
+  <code>Platform.LoadDir</code> (<code>v1beta1.go:154</code>). It shares no code with the v1alpha6
+  loader.</p>
+  <ul class="feature-list">
+    <li><code>LoadDir</code> builds the instance with <code>component.BuildValue</code>, the lock-free loader, and validates it with <code>cue.Hidden(true)</code>. An error in a hidden field fails the load. Such a field, read by a guard or comprehension, could otherwise make the platform select no component.</li>
+    <li>The <code>holos</code> field must exist. The v1alpha5 fallback to the root value, which decodes as an empty platform, does not apply. Kind must be <code>Platform</code> and apiVersion <code>v1beta1</code>.</li>
+    <li><code>Load</code> (<code>v1beta1.go:34</code>) validates as concrete, runs <code>checkComponentsShape</code>, decodes, and runs <code>ValidateComponentKey</code> on each key. A long Go decode error is cut to 512 bytes (<code>maxDecodeError</code>), because it prints the whole value.</li>
+    <li><code>Select</code> (<code>v1beta1.go:221</code>) returns the components matching the selectors, sorted by key, each as a <code>component.Component{Key, Component}</code>.</li>
+  </ul>
+  <h3 id="list-shape">The list-shape error</h3>
+  <p>The v1alpha6 author <code>#Platform</code> makes <code>spec.components</code> a list. A v1beta1
+  platform keys it by component key. Without a check, the decode fails with Go's error, which prints
+  the whole list and no CUE position. <code>checkComponentsShape</code> (<code>v1beta1.go:94</code>)
+  catches a list first and returns a <code>positionsError</code>. That type implements
+  <code>cueerrors.Error</code>, so holos prints it like a CUE error, with the positions of the field,
+  each conjunct that makes it a list, and the platform value. The message points at the upgrade
+  guide.</p>
+
+  <h2 id="keys">Component keys and holos_component_key</h2>
+  <p>The key of <code>spec.components</code> names one component instance. A platform may list one
+  path many times, for example once per cluster as <code>&lt;cluster&gt;:&lt;name&gt;</code>.
+  <code>ValidateComponentKey</code> (<code>v1beta1.go:184</code>) allows colons and slashes and
+  rejects:</p>
+  <ul class="feature-list">
+    <li>the empty string,</li>
+    <li>invalid UTF-8,</li>
+    <li>any control character,</li>
+    <li>the reserved key <code>holos.internal</code> (<code>InternalComponentKey</code>), which the engine uses for its own pull nodes.</li>
+  </ul>
+  <p>The engine offers the key to CUE as a <em>tag variable</em>, not a tag
+  (<code>loadTaskSet</code>, <code>compile.go:207</code>). The scaffold declares it in
+  <code>tags.cue</code>:</p>
+<pre><code>key: <span class="tok-key">string</span> | *<span class="tok-str">"no-key"</span> @tag(holos_component_key, type=<span class="tok-key">string</span>, var=holos_component_key)</code></pre>
+  <p>A tag variable fills only tags that declare <code>var=holos_component_key</code>. A component that
+  does not declare it still renders, where a plain tag that no file uses fails with <code>tag ... not
+  used in any file</code>. A tag given with <code>--inject</code> still wins. Once
+  <code>TagVars</code> is set, a tag naming any other variable fails with <code>tag variable not
+  found</code>. Only v1beta1 components get the variable. <code>Component.Tags</code>
+  (<code>component.go:59</code>) carries name, path, labels, annotations and parameters, never the
+  key.</p>
+
+  <h2 id="compile">Compile</h2>
+  <p><code>compile</code> runs one goroutine per component in an <code>errgroup</code> limited to
+  <code>Config.Concurrency</code>. The input is sorted by key. A failure records the smallest failing
+  index with a compare-and-swap loop, and components after it that have not started skip. The
+  reported error is always that of the smallest failing key, whatever the timing.</p>
+  <p><code>newUnit</code> (<code>compile.go:124</code>) gives each component:</p>
+  <dl class="kv">
+    <dt>temp dir</dt><dd>Its own <code>holos.render</code> build dir, tracked for cleanup.</dd>
+    <dt>opts</dt><dd><code>holos.NewBuildOpts</code>, which makes a fresh <code>artifact.NewStore()</code>. This is why store paths are per component.</dd>
+    <dt>stderr</dt><dd>A <code>lineWriter</code> (<code>stderr.go:12</code>) that prefixes each line with <code>&lt;key&gt;: </code>. Writers share one mutex, so concurrent components never interleave within a line.</dd>
+  </dl>
+  <p><code>tags</code> (<code>compile.go:147</code>) merges the platform <code>--inject</code> tags with
+  the component's own, and the component wins on a name clash. <code>load</code> reads
+  <code>typemeta.yaml</code> and switches on version:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>typemeta.yaml</th><th>Loader</th><th>Becomes</th></tr></thead>
+    <tbody>
+      <tr><td><code>v1beta1 TaskSet</code></td><td><code>loadTaskSet</code>: build context tag, key tag variable, <code>CheckTypeMeta</code>, <code>TaskSet.Load</code>, <code>exportTasks</code></td><td>One node per task</td></tr>
+      <tr><td><code>v1alpha6 BuildPlan</code></td><td><code>loadAlpha6</code>: <code>hookLegacy</code>, <code>RejectTaskSet</code>, BuildPlan load</td><td>One opaque node</td></tr>
+      <tr><td><code>v1alpha5</code> or missing</td><td><code>loadAlpha5</code>: the same</td><td>One opaque node</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>exportTasks</code> keeps the JSON CUE exports for each task, decoded with
+  <code>UseNumber</code>. A computed task identity hashes these options, not the Go structs. See
+  <a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a>. <code>warnNoTypeMeta</code> logs one warning listing
+  every component path without <code>typemeta.yaml</code>, before any compile error returns.</p>
+
+  <h2 id="merge">Merge: how components become nodes</h2>
+  <figure class="diagram">
+    <svg viewBox="0 0 760 360" role="img" aria-label="Three platform components becoming nodes of one graph">
+      <defs>
+        <marker id="mh" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="mh2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-2)"/>
+        </marker>
+        <marker id="mh3" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--text-faint)"/>
+        </marker>
+      </defs>
+      <!-- component boxes -->
+      <rect class="svg-box" x="20" y="22" width="150" height="56" rx="8"/>
+      <text class="svg-label" x="95" y="46" text-anchor="middle">dev:podinfo</text>
+      <text class="svg-sub" x="95" y="64" text-anchor="middle">v1beta1 TaskSet</text>
+
+      <rect class="svg-box" x="20" y="162" width="150" height="56" rx="8"/>
+      <text class="svg-label" x="95" y="186" text-anchor="middle">prod:podinfo</text>
+      <text class="svg-sub" x="95" y="204" text-anchor="middle">v1beta1 TaskSet</text>
+
+      <rect class="svg-box" x="20" y="282" width="150" height="56" rx="8"/>
+      <text class="svg-label" x="95" y="306" text-anchor="middle">legacy</text>
+      <text class="svg-sub" x="95" y="324" text-anchor="middle">v1alpha6 BuildPlan</text>
+
+      <!-- groups -->
+      <rect x="370" y="10" width="375" height="100" rx="10" fill="none" stroke="var(--border-strong)" stroke-dasharray="5 4"/>
+      <rect x="370" y="140" width="375" height="100" rx="10" fill="none" stroke="var(--border-strong)" stroke-dasharray="5 4"/>
+      <rect x="370" y="270" width="375" height="80" rx="10" fill="none" stroke="var(--border-strong)" stroke-dasharray="5 4"/>
+
+      <!-- dev tasks -->
+      <rect class="svg-box" x="385" y="40" width="140" height="56" rx="8"/>
+      <text class="svg-label" x="455" y="64" text-anchor="middle">helm</text>
+      <text class="svg-sub" x="455" y="82" text-anchor="middle">dev:podinfo:helm</text>
+      <rect x="595" y="40" width="140" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="665" y="64" text-anchor="middle" style="fill:var(--accent)">deploy</text>
+      <text class="svg-sub" x="665" y="82" text-anchor="middle">dev:podinfo:deploy</text>
+
+      <!-- prod tasks -->
+      <rect class="svg-box" x="385" y="170" width="140" height="56" rx="8"/>
+      <text class="svg-label" x="455" y="194" text-anchor="middle">helm</text>
+      <text class="svg-sub" x="455" y="212" text-anchor="middle">prod:podinfo:helm</text>
+      <rect x="595" y="170" width="140" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="665" y="194" text-anchor="middle" style="fill:var(--accent)">deploy</text>
+      <text class="svg-sub" x="665" y="212" text-anchor="middle">prod:podinfo:deploy</text>
+
+      <!-- opaque -->
+      <rect x="385" y="282" width="350" height="56" rx="8" fill="var(--bg-elev)" stroke="var(--accent-3)"/>
+      <text class="svg-label" x="560" y="306" text-anchor="middle" style="fill:var(--accent-3)">legacy</text>
+      <text class="svg-sub" x="560" y="324" text-anchor="middle">one opaque node: BuildPlan.Build</text>
+
+      <!-- pull node -->
+      <rect x="195" y="92" width="150" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="270" y="116" text-anchor="middle" style="fill:var(--accent-2)">holos.internal</text>
+      <text class="svg-sub" x="270" y="134" text-anchor="middle">pull-podinfo-HASH</text>
+
+      <!-- component to group -->
+      <line x1="170" y1="45" x2="370" y2="45" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#mh3)"/>
+      <line x1="170" y1="185" x2="370" y2="185" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#mh3)"/>
+      <line x1="170" y1="310" x2="370" y2="310" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#mh3)"/>
+
+      <!-- pull edges -->
+      <line x1="345" y1="108" x2="385" y2="72" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#mh2)"/>
+      <line x1="345" y1="132" x2="385" y2="204" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#mh2)"/>
+
+      <!-- task chains (intermediate tasks omitted) -->
+      <line x1="525" y1="68" x2="595" y2="68" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mh)"/>
+      <line x1="525" y1="198" x2="595" y2="198" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mh)"/>
+    </svg>
+    <figcaption>Two instances of one component path and one legacy component. Each v1beta1 task gets a canonical ID. One shared pull node feeds both Helm tasks. The legacy component is a single node with no task IDs. Dashed task edges stand for the omitted <code>resources</code> and <code>kustomize</code> tasks.</figcaption>
+  </figure>
+
+  <p><code>merge</code> walks the units in key order and calls <code>addTaskSet</code> or
+  <code>addOpaque</code>, then runs <code>checkSinks</code>, <code>addExternal</code>,
+  <code>vendor.addNodes</code> and a final <code>graph.Check</code>. Every error goes through
+  <code>surface</code>.</p>
+
+  <h3 id="canonical">Canonical IDs</h3>
+  <p><code>CanonicalID(key, task)</code> (<code>merge.go:25</code>) returns
+  <code>&lt;key&gt;:&lt;task&gt;</code>. A task name is an RFC 1123 label with no colon, so the ID splits
+  at its last colon whatever the key holds. <code>claim</code> (<code>merge.go:175</code>) records the
+  owner of each node ID. An opaque node's ID is its bare key, which may hold a colon. So the key
+  <code>a:b</code> of a legacy component can equal the task <code>b</code> of component <code>a</code>.
+  <code>claim</code> reports that collision and names both components.</p>
+
+  <h3 id="addtaskset">addTaskSet</h3>
+  <ol class="steps">
+    <li><b>Skip disabled</b> A disabled TaskSet marks the unit disabled, logs a warning, and adds nothing.</li>
+    <li><b>Derive the graph</b> <code>ts.Graph(true)</code> allows canonical <code>dependsOn</code> keys and records them in <code>External</code>. <code>LoadFiles</code> fills the component's own store.</li>
+    <li><b>Schedule</b> <code>g.Schedule</code> adds each task under its canonical ID. Each run gets <code>TaskEnv{ID, OnWrite: u.recordWrite}</code>, is wrapped by <code>e.dedupe</code>, then by <code>u.node</code>, which logs <code>rendered &lt;component&gt;</code> when the unit's last node finishes.</li>
+    <li><b>Resolve Helm charts late</b> For a Helm task, <code>m.chartDir</code> registers a pull unless the chart is committed under <code>vendor/</code>. The run reads <code>m.vendor.chartDir</code> when it executes, because pull nodes are only known after every component merged.</li>
+    <li><b>Register sinks</b> Each sink path passes <code>checkManifestPath</code>, which rejects the manifest's own file names and any path the manifest cannot list, then <code>addSink</code>.</li>
+  </ol>
+
+  <h3 id="collisions">Final path collisions</h3>
+  <p>Final paths are not namespaced. <code>addSink</code> (<code>merge.go:283</code>) records a
+  <code>declarer</code> per path, and <code>exclusive</code> decides whether two declarations clash:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>First</th><th>Second</th><th>Same path or nested</th></tr></thead>
+    <tbody>
+      <tr><td>v1beta1 sink</td><td>v1beta1 sink</td><td><span class="tag deny">error</span> naming both</td></tr>
+      <tr><td>v1beta1 sink</td><td>opaque node</td><td><span class="tag deny">error</span> naming both</td></tr>
+      <tr><td>opaque node</td><td>opaque node</td><td><span class="tag confirm">allowed</span>, checked per file as written</td></tr>
+    </tbody>
+  </table></div>
+  <p>Legacy components may share a directory artifact, as v1alpha6 platforms did, so the static
+  check cannot tell sharing from a clash. <code>checkSinks</code> applies the same rule to a path
+  nested under another, since a directory sink and a file sink under it would write the same file
+  nondeterministically.</p>
+
+  <h3 id="cross">Cross-component dependsOn</h3>
+  <p><code>addExternal</code> (<code>merge.go:323</code>) adds an edge from each canonical target.
+  The target must be a task of a selected v1beta1 component. A target that is an opaque node fails,
+  because a legacy component has no task IDs. A target not in the graph fails with <code>no such task
+  in the platform</code>, which includes a task of a component the selectors left out.</p>
+
+  <h2 id="legacy">Opaque legacy nodes</h2>
+  <p><code>addOpaque</code> (<code>merge.go:213</code>) adds one node, named by the component key,
+  whose run is <code>BuildPlan.Build</code> in this process. The v1alpha5 and v1alpha6 packages are
+  unchanged. The engine sees their writes through the store instead.</p>
+  <p><code>hookLegacy</code> (<code>compile.go:278</code>) wraps the unit's store in a
+  <code>legacyStore</code> before the BuildPlan copies its options. Legacy builds write each final
+  artifact with <code>Store.Save</code> into the write-to directory, so <code>Save</code> is the hook.
+  <code>legacyStore.Save</code> (<code>legacy.go:102</code>):</p>
+  <ol class="steps">
+    <li><b>Pass through</b> A save outside the write-to directory, such as into a build temp dir, goes straight to the wrapped store.</li>
+    <li><b>List</b> <code>list</code> returns the files the save writes: the path itself, or every store path under it.</li>
+    <li><b>Claim</b> <code>writtenFiles.claim</code> (<code>legacy.go:37</code>) fails, claiming nothing, when another component wrote one of the files, a file where one of them needs a directory, or a file under one of them. The error names both components.</li>
+    <li><b>Delegate and record</b> The wrapped <code>Save</code> writes the bytes, and each file goes into the unit's written list for the manifest.</li>
+  </ol>
+  <div class="callout warn">
+    <div class="co-title">△ Caveat</div>
+    <p>A clash between two legacy components fails the render while it runs, not before. The first
+    component's files are already on disk. v1beta1 sinks never have this problem, because merge
+    rejects their collisions before any task runs.</p>
+  </div>
+
+  <h2 id="vendor">Shared chart pulls</h2>
+  <p>A Helm task whose chart is not committed in its component's <code>vendor/</code> gets a pull node
+  under <code>holos.internal</code>. <code>vendors.add</code> (<code>vendor.go:139</code>) picks the
+  pull key from <code>helm.pull</code>:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>helm.pull</th><th>Pull key</th><th>Pull node</th></tr></thead>
+    <tbody>
+      <tr><td><code>dedupe: false</code> (core default)</td><td>The Helm task's canonical ID</td><td>One per Helm task. Pulls into a fresh dir under <code>holos/charts-tmp</code>, copies, removes the dir.</td></tr>
+      <tr><td><code>dedupe: true</code> (author <code>#Helm</code> default)</td><td>(repository URL, chart name, version)</td><td>One per chart. Pulls into the cache, copies to each component's <code>vendor/</code>.</td></tr>
+      <tr><td><code>dedupe: true</code>, <code>identity</code> set</td><td>The user identity</td><td>One per identity. The least canonical ID owns it and supplies chart and auth.</td></tr>
+    </tbody>
+  </table></div>
+  <ul class="feature-list">
+    <li>The cache is <code>holos/charts</code> under <code>os.UserCacheDir()</code>, which honors <code>XDG_CACHE_HOME</code> (<code>ChartCacheDir</code>, <code>vendor.go:28</code>). Each chart key gets the subdirectory named by the full SHA-256 of the key. The cache sits outside the platform repository, so a render leaves no untracked files there.</li>
+    <li>The chart key leaves credentials out: identity is content, not access. Two Helm tasks sharing a chart key with different repository auth fail in <code>addNodes</code>.</li>
+    <li>A chart-key pull node is named <code>pull-&lt;chart&gt;-&lt;12 hex&gt;</code> (<code>VendorTaskName</code>). The other kinds hash with their own prefix, so kinds never collide. <code>addNodes</code> checks the key-to-name mapping is injective, since a truncated digest cannot guarantee it.</li>
+    <li><code>PullChart</code> and its <code>onceWithLock</code> mkdir lock still guard the cache, so concurrent holos processes never collide.</li>
+    <li><code>copyChart</code> (<code>vendor.go:345</code>) copies into <code>&lt;chart&gt;.holos-new-&lt;random&gt;</code> beside the destination and renames it into place. Several copiers may race. The first rename wins, and the rest find the destination and drop their copy.</li>
+    <li>Under a pull identity, a Helm task of a different chart key reads the owner's chart from the cache. Holos writes nothing to its <code>vendor/</code>, which holds that task's own committed chart.</li>
+  </ul>
+
+  <h2 id="run">Run and report</h2>
+  <p><code>dag.Graph.Run</code> schedules ready nodes from a min-heap by ID, at most
+  <code>Concurrency</code> at once, and fails fast with the failed node's ID (see
+  <a href="/docs/holos/v1beta1/codemap/dag/">The DAG scheduler</a>). <code>e.dispatch</code> counts each dispatched node.
+  <code>e.dedupe</code> counts reused runs. A unit with no nodes, such as a disabled one, finishes
+  before the run and logs nothing. After the run every unit's line writer flushes, so a partial last
+  line of stderr is not lost.</p>
+
+  <h3 id="errors">Error surfacing</h3>
+  <p>The top-level handler reports the outermost <code>errors.ErrorAt</code>. Without help it would
+  print the innermost message and drop the component key the engine added. <code>surface</code>
+  (<code>errors.go:14</code>) wraps an error in a new <code>ErrorAt</code> at the caller's location.
+  <code>annotate</code> prefixes a message, such as <code>could not compile component dev:podinfo</code>,
+  and still unwraps to the CUE error so its positions print.</p>
+
+  <h2 id="mixed">Mixed-version platforms</h2>
+  <p>A v1beta1 platform may hold v1alpha5, v1alpha6 and v1beta1 components at once. The test
+  <code>cmd/holos/tests/v1beta1/engine/mixed.txt</code> renders all three in one process.</p>
+  <ul class="feature-list">
+    <li>A component without <code>typemeta.yaml</code> renders as v1alpha5, with one combined warning.</li>
+    <li>A legacy component is one opaque node. It cannot be a <code>dependsOn</code> target and takes part in no dedupe.</li>
+    <li>Its declared artifact paths join the platform-wide collision check against v1beta1 sinks.</li>
+    <li>Its written files go into <code>holos.manifest.json</code> with an empty <code>task</code>, and are pruned like any other.</li>
+    <li>A legacy component that renders under <code>holos render component</code> renders the same under the engine. Only <code>RejectTaskSet</code> guards it.</li>
+  </ul>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p><a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a> explains what <code>e.dedupe</code> wraps around
+    each task: identities, shared runs and copied outputs.</p>
+  </div>
+</div>

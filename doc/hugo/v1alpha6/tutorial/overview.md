@@ -19,21 +19,21 @@ Key components:
 title: Rendering Overview
 ---
 graph LR
-    Platform[<a href="https://holos.run/docs/v1alpha5/api/author/#Platform">Platform</a>]
-    Component[<a href="https://holos.run/docs/v1alpha5/api/author/#ComponentConfig">Components</a>]
+    Platform[<a href="/docs/holos/v1alpha5/api/author/#Platform">Platform</a>]
+    Component[<a href="/docs/holos/v1alpha5/api/author/#ComponentConfig">Components</a>]
 
-    Helm[<a href="https://holos.run/docs/v1alpha5/api/author/#Helm">Helm</a>]
-    Kustomize[<a href="https://holos.run/docs/v1alpha5/api/author/#Kustomize">Kustomize</a>]
-    Kubernetes[<a href="https://holos.run/docs/v1alpha5/api/author/#Kubernetes">Kubernetes</a>]
+    Helm[<a href="/docs/holos/v1alpha5/api/author/#Helm">Helm</a>]
+    Kustomize[<a href="/docs/holos/v1alpha5/api/author/#Kustomize">Kustomize</a>]
+    Kubernetes[<a href="/docs/holos/v1alpha5/api/author/#Kubernetes">Kubernetes</a>]
 
-    BuildPlan[<a href="https://holos.run/docs/v1alpha5/api/core/#BuildPlan">BuildPlan</a>]
+    BuildPlan[<a href="/docs/holos/v1alpha5/api/core/#BuildPlan">BuildPlan</a>]
 
-    ResourcesArtifact[<a href="https://holos.run/docs/v1alpha5/api/core/#Artifact">Resources<br/>Artifact</a>]
-    GitOpsArtifact[<a href="https://holos.run/docs/v1alpha5/api/core/#Artifact">GitOps<br/>Artifact</a>]
+    ResourcesArtifact[<a href="/docs/holos/v1alpha5/api/core/#Artifact">Resources<br/>Artifact</a>]
+    GitOpsArtifact[<a href="/docs/holos/v1alpha5/api/core/#Artifact">GitOps<br/>Artifact</a>]
 
-    Generators[<a href="https://holos.run/docs/v1alpha5/api/core/#Generator">Generators</a>]
-    Transformers[<a href="https://holos.run/docs/v1alpha5/api/core/#Transformer">Transformers</a>]
-    Validators[<a href="https://holos.run/docs/v1alpha5/api/core/#Validator">Validators</a>]
+    Generators[<a href="/docs/holos/v1alpha5/api/core/#Generator">Generators</a>]
+    Transformers[<a href="/docs/holos/v1alpha5/api/core/#Transformer">Transformers</a>]
+    Validators[<a href="/docs/holos/v1alpha5/api/core/#Validator">Validators</a>]
     Files[Manifest<br/>Files]
 
     Platform --> Component

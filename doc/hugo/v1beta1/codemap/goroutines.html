@@ -1,0 +1,280 @@
+---
+title: "Subprocesses to goroutines"
+linkTitle: "Subprocesses to goroutines"
+weight: 30
+description: "A v1alpha5 or v1alpha6 platform renders each component in its own holos render component subprocess. A v1beta1 platform compiles every component in a goroutine with its own cue.Context, in one process. This page covers the dispatch that picks the path, the lock-free loader, and the evidence that made the change safe."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p>The version switch is <code>Load</code> in <code>internal/platform/platform.go</code> and
+    <code>Run</code> in <code>internal/cli/render/render.go</code>. The goroutine compile is
+    <code>compile</code> in <code>internal/platform/v1beta1/engine/compile.go</code>, on the loader
+    <code>BuildValue</code> in <code>internal/component/v1beta1/load.go</code>. The decision record is
+    R9 in <code>doc/design/v1beta1/rendering.md</code>.</p>
+  </div>
+
+  <h2 id="model">The process model, before and after</h2>
+  <p>The old path scales CUE across processes. The new path scales it across goroutines. Both
+  respect the same <code>--concurrency</code> flag, which defaults to <code>runtime.NumCPU()</code>
+  (<code>NewConfig</code>, <code>internal/platform/platform.go:78</code>).</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 330" role="img" aria-label="Before: one holos render component subprocess per component. After: one process with one goroutine and cue.Context per component feeding the platform DAG.">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-2)"/>
+        </marker>
+      </defs>
+
+      <!-- Before -->
+      <text class="svg-label" x="180" y="24" text-anchor="middle">Before: v1alpha5 / v1alpha6</text>
+      <rect class="svg-box" x="50" y="40" width="260" height="50" rx="8"/>
+      <text class="svg-label" x="180" y="62" text-anchor="middle">holos render platform</text>
+      <text class="svg-sub" x="180" y="79" text-anchor="middle">Platform.Build, errgroup</text>
+
+      <rect class="svg-box" x="14" y="140" width="108" height="56" rx="8"/>
+      <text class="svg-label" x="68" y="163" text-anchor="middle">subprocess</text>
+      <text class="svg-sub" x="68" y="181" text-anchor="middle">component a</text>
+      <rect class="svg-box" x="126" y="140" width="108" height="56" rx="8"/>
+      <text class="svg-label" x="180" y="163" text-anchor="middle">subprocess</text>
+      <text class="svg-sub" x="180" y="181" text-anchor="middle">component b</text>
+      <rect class="svg-box" x="238" y="140" width="108" height="56" rx="8"/>
+      <text class="svg-label" x="292" y="163" text-anchor="middle">subprocess</text>
+      <text class="svg-sub" x="292" y="181" text-anchor="middle">component c</text>
+
+      <line x1="160" y1="90" x2="72" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="180" y1="90" x2="180" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="200" y1="90" x2="288" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="14" y="108">exec, argv tags</text>
+
+      <rect class="svg-box" x="50" y="240" width="260" height="50" rx="8"/>
+      <text class="svg-label" x="180" y="262" text-anchor="middle">deploy tree</text>
+      <text class="svg-sub" x="180" y="279" text-anchor="middle">each child writes its own files</text>
+      <line x1="68" y1="196" x2="130" y2="238" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="180" y1="196" x2="180" y2="238" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="292" y1="196" x2="230" y2="238" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="180" y="314" text-anchor="middle">each child: cueMutex, own heap, exits</text>
+
+      <!-- After -->
+      <text class="svg-label" x="572" y="24" text-anchor="middle">After: v1beta1</text>
+      <rect x="396" y="36" width="352" height="268" rx="10" fill="var(--bg-elev)" stroke="var(--border-strong)" stroke-dasharray="6 4"/>
+      <text class="svg-sub" x="572" y="54" text-anchor="middle">one holos render platform process</text>
+
+      <rect x="432" y="64" width="280" height="46" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="572" y="84" text-anchor="middle" style="fill:var(--accent)">engine.compile</text>
+      <text class="svg-sub" x="572" y="101" text-anchor="middle">errgroup SetLimit(Concurrency)</text>
+
+      <rect class="svg-box" x="408" y="140" width="104" height="56" rx="8"/>
+      <text class="svg-label" x="460" y="163" text-anchor="middle">goroutine</text>
+      <text class="svg-sub" x="460" y="181" text-anchor="middle">cue.Context</text>
+      <rect class="svg-box" x="520" y="140" width="104" height="56" rx="8"/>
+      <text class="svg-label" x="572" y="163" text-anchor="middle">goroutine</text>
+      <text class="svg-sub" x="572" y="181" text-anchor="middle">cue.Context</text>
+      <rect class="svg-box" x="632" y="140" width="104" height="56" rx="8"/>
+      <text class="svg-label" x="684" y="163" text-anchor="middle">goroutine</text>
+      <text class="svg-sub" x="684" y="181" text-anchor="middle">cue.Context</text>
+
+      <line x1="552" y1="110" x2="464" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="572" y1="110" x2="572" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="592" y1="110" x2="680" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+
+      <rect x="442" y="240" width="260" height="50" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="572" y="262" text-anchor="middle" style="fill:var(--accent-2)">platform DAG</text>
+      <text class="svg-sub" x="572" y="279" text-anchor="middle">units merged, dag.Graph.Run</text>
+      <line x1="460" y1="196" x2="522" y2="238" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <line x1="572" y1="196" x2="572" y2="238" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <line x1="684" y1="196" x2="622" y2="238" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="606" y="222">units</text>
+    </svg>
+    <figcaption>The old path forks one process per component and learns only an exit code and a
+    stderr blob from each. The new path keeps every compiled TaskSet in memory, so one graph can
+    order, share and check work across components.</figcaption>
+  </figure>
+
+  <h2 id="dispatch">Version dispatch</h2>
+  <p>Two switches send a v1beta1 platform to the engine. Neither changes behavior for older
+  platforms.</p>
+  <ol class="steps">
+    <li><b>Platform.Load reads the type meta</b> <code>Load</code>
+    (<code>internal/platform/platform.go:146</code>) calls <code>cue.TypeMeta</code> and switches on
+    <code>APIVersion</code> at line 163. A platform with no <code>typemeta.yaml</code> is v1alpha5.
+    The <code>v1beta1</code> case (lines 162 to 167) records the version and returns
+    <code>LoadDir</code> of its own <code>v1beta1.Platform</code> loader, which fails on a bottom
+    platform. v1alpha5 and v1alpha6 fall through to <code>cue.BuildInstance</code>, which takes the
+    package-level <code>cueMutex</code>. Any other version is an error that lists
+    <code>SupportedVersions</code>.</li>
+    <li><b>renderPlatform.Run branches on APIVersion</b> <code>Run</code>
+    (<code>internal/cli/render/render.go:60</code>) checks <code>p.APIVersion() == "v1beta1"</code> at
+    line 64 and calls <code>runBeta1</code> (line 122). <code>runBeta1</code> fills an
+    <code>engine.Config</code> from the platform flags and calls <code>engine.Render</code> with the
+    selected components.</li>
+    <li><b>Older platforms keep the subprocess path</b> For v1alpha5 and v1alpha6, <code>Run</code>
+    builds an argument vector per component (<code>--write-to</code>, each <code>--inject</code> tag,
+    the component path) and runs the holos executable as <code>holos render component</code> through
+    <code>util.RunCmdA</code> (line 108). <code>Platform.Build</code> (<code>platform.go:276</code>)
+    bounds the workers with <code>g.SetLimit(limit + 1)</code>, one extra for the producer.</li>
+    <li><b>The engine switches again per component</b> Inside a v1beta1 platform,
+    <code>engine.load</code> (<code>compile.go:168</code>) reads each component's type meta and
+    switches at line 180: <code>v1beta1</code> loads a TaskSet, <code>v1alpha6</code> and
+    <code>v1alpha5</code> load a BuildPlan for an opaque node. A missing <code>typemeta.yaml</code>
+    reads as v1alpha5, and <code>warnNoTypeMeta</code> logs one warning naming every such path.</li>
+  </ol>
+
+  <div class="callout note">
+    <div class="co-title">◆ The other subprocess pool</div>
+    <p><code>internal/compile</code> holds the JSON compiler protocol. <code>Compile</code>
+    (<code>internal/compile/compile.go:167</code>) starts a pool of long-lived <code>holos compile</code>
+    workers fed <code>BuildPlanRequest</code> objects on stdin. Only <code>holos show buildplans</code>
+    calls it (<code>internal/cli/show.go:110</code>). It is unchanged; <code>ComponentKey</code> rides
+    the request so the protocol also serves v1beta1 components.</p>
+  </div>
+
+  <h2 id="why-subprocesses">Why the old path forked</h2>
+  <p>CUE loading was not safe for concurrent use. Two package-level locks serialize every load in a
+  process:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Lock</th><th>Guards</th><th>Used by</th></tr></thead>
+    <tbody>
+      <tr><td><code>internal/cue/cue.go:26</code></td><td><code>BuildInstance</code>, the platform loader</td><td>v1alpha5 and v1alpha6 platforms</td></tr>
+      <tr><td><code>internal/component/cue.go:20</code></td><td><code>buildInstance</code>, the component loader</td><td><code>holos render component</code>, <code>holos compile</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>With a global mutex, goroutines cannot evaluate CUE in parallel. Only more processes can. A
+  second reason was memory: a subprocess returns its heap to the operating system when it exits.
+  The comment in <code>Platform.Build</code> still says the limit exists "due to CUE memory usage
+  concerns".</p>
+  <p>Both locks stay. The v1beta1 path adds a new loader rather than changing the old ones, so a
+  v1alpha5 or v1alpha6 platform renders the same bytes it always did.</p>
+
+  <h2 id="loader">The lock-free loader</h2>
+  <p><code>BuildValue</code> (<code>internal/component/v1beta1/load.go:21</code>) builds a
+  <code>load.Config</code> rooted at the cue module, calls <code>cuecontext.New()</code> at line 28,
+  and evaluates the instance at the component path. Each call owns its context and takes no lock.
+  <code>HolosValue</code> (line 40) returns the <code>holos</code> field, or warns about deprecated
+  usage and returns the root value when the field is missing, as the older loaders do.</p>
+  <pre><code><span class="tok-key">func</span> <span class="tok-fn">BuildValue</span>(root, leaf <span class="tok-key">string</span>, tags []<span class="tok-key">string</span>, tagVars <span class="tok-key">map</span>[<span class="tok-key">string</span>]load.TagVar) (cue.Value, <span class="tok-key">error</span>) {
+    cfg := &amp;load.Config{Dir: root, ModuleRoot: root, Tags: tags, TagVars: tagVars}
+    ctxt := cuecontext.<span class="tok-fn">New</span>()   <span class="tok-com">// one context per call, no cueMutex</span>
+    bis := load.<span class="tok-fn">Instances</span>([]<span class="tok-key">string</span>{util.<span class="tok-fn">DotSlash</span>(leaf)}, cfg)
+    ...
+}</code></pre>
+  <p><code>loadValue</code> (<code>compile.go:289</code>) is the one caller in the engine. Every
+  version case uses it: a v1beta1 TaskSet must match its type meta exactly
+  (<code>CheckTypeMeta</code>), and a legacy BuildPlan refuses only a v1beta1 TaskSet
+  (<code>RejectTaskSet</code>), as <code>holos render component</code> does. Opaque v1alpha5 and
+  v1alpha6 components therefore compile in goroutines too.</p>
+
+  <h2 id="compile">The goroutine compile</h2>
+  <p><code>engine.compile</code> (<code>compile.go:37</code>) runs one goroutine per component on an
+  <code>errgroup.Group</code> with <code>SetLimit(max(1, e.cfg.Concurrency))</code>. Each goroutine
+  calls <code>compileOne</code>, which makes a <code>unit</code> with <code>newUnit</code> and loads
+  it. A unit carries everything a component needs to build alone:</p>
+  <dl class="kv">
+    <dt>temp dir</dt><dd>Its own <code>os.MkdirTemp("", "holos.render")</code>, tracked for removal
+    when the render ends.</dd>
+    <dt>build options</dt><dd><code>holos.NewBuildOpts(e.cfg.Root, u.path, e.cfg.WriteTo, tempDir)</code>
+    with its own artifact store, <code>Concurrency</code> and <code>ComponentKey</code>.</dd>
+    <dt>stderr</dt><dd>A <code>lineWriter</code> prefixed with <code>&lt;component-key&gt;: </code>.</dd>
+  </dl>
+
+  <h3 id="explicit-root">Explicit root</h3>
+  <p>The platform root reaches every unit through <code>Config.Root</code> and
+  <code>NewBuildOpts</code>. The comment on <code>newUnit</code> (<code>compile.go:121</code>) states
+  the rule: nothing in the engine reads the working directory. A subprocess could rely on its own
+  working directory. Goroutines share one, so a relative path resolved against it would be a race
+  between components.</p>
+
+  <h3 id="deterministic-errors">Deterministic compile errors</h3>
+  <p>Components arrive sorted by component key. An <code>atomic.Int64</code> named
+  <code>failed</code> holds the smallest index that failed, <code>len(components)</code> when none
+  has. A goroutine whose index is above <code>failed</code> returns without compiling. On a failure,
+  a compare-and-swap loop lowers <code>failed</code> to the goroutine's own index (lines 57 to 61).</p>
+  <ul class="feature-list">
+    <li>A failure skips components after it in key order that have not started.</li>
+    <li>It never skips a component before it, so a smaller failing key still compiles and fails.</li>
+    <li>After <code>eg.Wait</code>, the first non-nil entry of <code>errs</code> in index order is
+    returned.</li>
+  </ul>
+  <p>The error reported is always the one of the smallest failing component key, whatever the
+  timing. <code>warnNoTypeMeta</code> runs before that error returns, so the warning is not hidden
+  behind a compile error the user fixes first.</p>
+
+  <h3 id="stderr">Per-component stderr</h3>
+  <p>The old path buffers a child's whole stderr and copies it to the parent after the child exits,
+  under a mutex (<code>RunCmdA</code>, <code>internal/util/run.go:112</code>). Goroutines write while
+  they run, so their output would interleave mid-line. <code>lineWriter</code>
+  (<code>internal/platform/v1beta1/engine/stderr.go:12</code>) solves this:</p>
+  <ol class="steps">
+    <li><b>Buffer</b> <code>Write</code> appends to a per-writer buffer under <code>bufMu</code> and
+    finds the last newline.</li>
+    <li><b>Emit whole lines</b> <code>emit</code> prefixes every complete line and writes them as one
+    <code>Write</code> under the shared <code>stderrMu</code>, created once per render in
+    <code>Render</code> (<code>engine.go:112</code>).</li>
+    <li><b>Flush the tail</b> <code>Flush</code> ends a partial last line with a newline. The engine
+    flushes a unit when its last node completes and every unit after the graph runs.</li>
+  </ol>
+
+  <h2 id="why-safe">Why it was safe</h2>
+  <p>The design doc records why the first reason for subprocesses no longer holds. The CUE v0.17.0
+  release notes say that using <code>cue.Values</code> concurrently is fully supported, and v0.18.0
+  says Values are immutable and all methods can be invoked concurrently. No release documents
+  concurrent <code>load.Instances</code> calls as safe, and v0.17.1 fixed two hangs that v0.17.0
+  introduced. So R9 required a spike before the engine was built.</p>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ Load-bearing decision: R9</div>
+    <p>Compile components in goroutines, each with its own <code>cue.Context</code>. The spike runs
+    on the holos-run/distro platform and covers concurrent <code>load.Instances</code> and the
+    state v1alpha6 shares in a process (<code>onceWithLock</code>, the helm environment). It passes
+    when <code>go test -race</code> finds nothing, the distro render is no slower than before, and
+    peak RSS is at most 2 times the sum of the largest single compiler subprocess at the same
+    concurrency. If any rule failed, the protobuf compiler pool of R1 to R5 was the fallback.</p>
+  </div>
+
+  <p>The spike passed all three rules on distro:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Measure</th><th>Subprocesses</th><th>Goroutines</th></tr></thead>
+    <tbody>
+      <tr><td>Components rendered</td><td>173</td><td>173</td></tr>
+      <tr><td>Race detector</td><td>n/a</td><td>clean</td></tr>
+      <tr><td>Mean wall time, concurrency 16</td><td>23.9 s</td><td>21.8 s</td></tr>
+      <tr><td>Peak RSS, whole process tree</td><td>2.4 to 2.55 GB</td><td>1.46 to 1.61 GB</td></tr>
+      <tr><td>Peak RSS, largest single process</td><td>124 MB per component</td><td>0.79 to 0.87 GB, one process</td></tr>
+      <tr><td>Rendered output</td><td>baseline</td><td>byte-identical</td></tr>
+    </tbody>
+  </table></div>
+  <p>Memory grows about 50 to 65 MB per worker, so <code>--concurrency</code> is the main memory
+  knob during compile. Rule 3 bounds the one process at 2 &times; 16 &times; 124 MB = 3.97 GB; the spike used about
+  a fifth of it. The numbers are in the planning record of the spike, not in the repository; the
+  commit that built the engine (<code>ef613ddd</code>) cites the spike as the proof.</p>
+
+  <div class="callout warn">
+    <div class="co-title">△ Memory grows with the platform</div>
+    <p>A subprocess gave its memory back when it exited. The engine holds every component's TaskSet
+    or BuildPlan and its artifact store until the render ends, so peak memory grows with platform
+    size, not only with <code>--concurrency</code> (rendering.md, Implementation notes).</p>
+  </div>
+
+  <h3 id="cue-master">holos tracks CUE master</h3>
+  <p><code>go.mod</code> pins <code>cuelang.org/go v0.19.0-0.dev.0.20261204105454-efccc26b4e45</code>.
+  Commit <code>e7dae632</code> moved off v0.18.0 for two evaluator regressions that break distro,
+  both from upstream <code>d0182fcb6631</code>:</p>
+  <ul class="feature-list">
+    <li>A false "cyclic reference" on a test such as <code>x.f != _|_</code> when <code>f</code> is
+    set under a guard on a disjunction, fixed by <code>caad3a557b96</code>.</li>
+    <li>A field a comprehension adds keeps the value <code>_</code> when a loop over the struct's keys
+    reads it first (cue-lang/cue#4595), fixed by <code>5828251231</code>.</li>
+  </ul>
+  <p>Neither fix is in a release. The pin holds until one is. These are correctness fixes in the
+  evaluator, not concurrency fixes.</p>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>Compiled units become nodes of one graph. <a href="/docs/holos/v1beta1/codemap/dag/">The DAG scheduler</a> explains
+    how <code>internal/dag</code> orders and bounds them.</p>
+  </div>
+</div>

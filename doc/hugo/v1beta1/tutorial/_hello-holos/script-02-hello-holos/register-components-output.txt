@@ -1,0 +1,3 @@
+rendered podinfo
+wrote deploy/holos.manifest.json: 1 entry, tree 62ec05ecd756ad362631abe5a39e1c4f00b001dd9ffb2f873f7579721c14649c
+rendered platform: 5 tasks, 5 ran, 0 reused a run

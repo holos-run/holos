@@ -1,0 +1,13 @@
+[main a6342ce] add blackbox and prometheus
+ 11 files changed, 1600 insertions(+)
+ create mode 100644 components/blackbox/blackbox.cue
+ create mode 100644 components/blackbox/typemeta.cue
+ create mode 100644 components/blackbox/typemeta.yaml
+ create mode 100644 components/prometheus/prometheus.cue
+ create mode 100644 components/prometheus/typemeta.cue
+ create mode 100644 components/prometheus/typemeta.yaml
+ create mode 100644 deploy/components/blackbox/blackbox.gen.yaml
+ create mode 100644 deploy/components/prometheus/prometheus.gen.yaml
+ create mode 100644 deploy/holos.manifest.json
+ create mode 100644 deploy/holos.manifest.json.sha256
+ create mode 100644 platform/prometheus.cue

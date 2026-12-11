@@ -1,0 +1,12 @@
+{
+  "apiVersion": "v1beta1",
+  "kind": "Manifest",
+  "tree": "62ec05ecd756ad362631abe5a39e1c4f00b001dd9ffb2f873f7579721c14649c",
+  "entries": [
+    {
+      "path": "components/podinfo/podinfo.gen.yaml",
+      "digest": {
+        "sha256": "478bc47783847842dbdf6c9668a903f7b99d13127d6e8ebd565e8b3bf7cf73ce"
+      },
+      "component": "podinfo",
+      "task": "podinfo:kustomize"

@@ -1,0 +1,9 @@
+[main e63ffbd] add podinfo
+ 7 files changed, 169 insertions(+)
+ create mode 100644 components/podinfo/podinfo.cue
+ create mode 100644 components/podinfo/typemeta.cue
+ create mode 100644 components/podinfo/typemeta.yaml
+ create mode 100644 deploy/components/podinfo/podinfo.gen.yaml
+ create mode 100644 deploy/holos.manifest.json
+ create mode 100644 deploy/holos.manifest.json.sha256
+ create mode 100644 platform/podinfo.cue

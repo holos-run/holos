@@ -1,0 +1,327 @@
+---
+title: "TaskSets and tasks"
+linkTitle: "TaskSets and tasks"
+weight: 50
+description: "A v1beta1 component exports one TaskSet: a struct of named tasks. Each task reads paths from an in-memory artifact store and writes one path back. Holos derives the task graph from those paths, runs it in topological order, and an Artifact task writes the final manifest atomically. The TaskSet replaces the v1alpha6 BuildPlan."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p><code>api/core/v1beta1/types.go</code> defines the schema. <code>api/author/v1beta1/definitions.go</code>
+    defines the author wrappers, and the hand-written CUE that turns them into a TaskSet lives in
+    <code>internal/generate/platforms/cue.mod/pkg/github.com/holos-run/holos/api/author/v1beta1/definitions.cue</code>.
+    <code>internal/component/v1beta1</code> executes one TaskSet: <code>graph.go</code> derives the DAG,
+    <code>task.go</code> and <code>helm.go</code> run tasks, <code>sink.go</code> writes artifacts.</p>
+  </div>
+
+  <h2 id="model">The mental model</h2>
+  <p>A TaskSet is a small build graph. Tasks never name their predecessors for data. Each task
+  declares <code>inputs</code> and an <code>output</code>, both store paths. A task that consumes a
+  path another task produces depends on that task. <code>dependsOn</code> adds ordering edges where
+  no data flows, for example a validation command that must pass before the sink writes.</p>
+  <p>Tasks are keyed by name in a struct, not a list (<code>TaskSetSpec.Tasks</code>,
+  <code>types.go:124</code>). CUE unification merges two structs, so a mixin adds a task or an edge
+  without rewriting a list. <code>dependsOn</code> is a struct for the same reason
+  (<code>types.go:154</code>).</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 290" role="img" aria-label="The TaskSet the author Helm wrapper produces, plus a validation command, as a DAG">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-2)"/>
+        </marker>
+        <marker id="ah3" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--text-faint)"/>
+        </marker>
+      </defs>
+      <!-- column 1: generators -->
+      <rect class="svg-box" x="20" y="20" width="170" height="56" rx="8"/>
+      <text class="svg-label" x="105" y="44" text-anchor="middle">helm</text>
+      <text class="svg-sub" x="105" y="62" text-anchor="middle">out helm.gen.yaml</text>
+
+      <rect class="svg-box" x="20" y="110" width="170" height="56" rx="8"/>
+      <text class="svg-label" x="105" y="134" text-anchor="middle">resources</text>
+      <text class="svg-sub" x="105" y="152" text-anchor="middle">out resources.gen.yaml</text>
+
+      <rect class="svg-box" x="20" y="200" width="170" height="56" rx="8" stroke-dasharray="5 4"/>
+      <text class="svg-label" x="105" y="224" text-anchor="middle">file-patch-yaml</text>
+      <text class="svg-sub" x="105" y="242" text-anchor="middle">out patch.yaml</text>
+
+      <!-- column 2: transformer -->
+      <rect class="svg-box" x="270" y="110" width="170" height="56" rx="8"/>
+      <text class="svg-label" x="355" y="134" text-anchor="middle">kustomize</text>
+      <text class="svg-sub" x="355" y="152" text-anchor="middle">out NAME.gen.yaml</text>
+
+      <!-- column 3: validator and sink -->
+      <rect x="550" y="20" width="190" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="645" y="44" text-anchor="middle" style="fill:var(--accent-2)">validate</text>
+      <text class="svg-sub" x="645" y="62" text-anchor="middle">kind Command, no output</text>
+
+      <rect x="550" y="110" width="190" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="645" y="134" text-anchor="middle" style="fill:var(--accent)">deploy</text>
+      <text class="svg-sub" x="645" y="152" text-anchor="middle">kind Artifact (sink)</text>
+
+      <rect class="svg-box" x="550" y="210" width="190" height="56" rx="8"/>
+      <text class="svg-label" x="645" y="234" text-anchor="middle">final artifact</text>
+      <text class="svg-sub" x="645" y="252" text-anchor="middle">deploy/components/NAME/</text>
+
+      <!-- data edges -->
+      <line x1="190" y1="48" x2="270" y2="128" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="190" y1="138" x2="270" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="190" y1="228" x2="270" y2="148" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="440" y1="138" x2="550" y2="138" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="440" y1="128" x2="550" y2="52" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <!-- dependsOn edge -->
+      <line x1="645" y1="76" x2="645" y2="110" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="655" y="97">dependsOn</text>
+      <!-- write -->
+      <line x1="645" y1="166" x2="645" y2="210" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#ah3)"/>
+      <text class="svg-sub" x="655" y="192">atomic write</text>
+    </svg>
+    <figcaption>The author <code>#Helm</code> TaskSet, with a validation command mixed in. Solid edges come from matching inputs to outputs. The dashed edge comes from <code>deploy.dependsOn: validate: {}</code>. The dashed <code>File</code> task exists only when <code>KustomizeConfig.Files</code> names a file.</figcaption>
+  </figure>
+
+  <h2 id="schema">The schema</h2>
+  <p>The Go types in <code>api/core/v1beta1/types.go</code> generate the CUE schema. A TaskSet has
+  the usual type meta plus a <code>buildContext</code> that holos injects just before evaluation.</p>
+  <dl class="kv">
+    <dt>apiVersion, kind</dt><dd>Fixed to <code>"v1beta1"</code> and <code>"TaskSet"</code> by CUE constraints (<code>types.go:52</code>).</dd>
+    <dt>metadata</dt><dd>Name, labels and annotations. The <code>app.holos.run/description</code> annotation customizes the log line.</dd>
+    <dt>spec.tasks</dt><dd><code>map[string]Task</code>. Each key is a task name, an RFC 1123 label (<code>taskNamePattern</code>, <code>v1beta1.go:34</code>).</dd>
+    <dt>spec.disabled</dt><dd>Skips the TaskSet. <code>Build</code> logs a warning and returns nil.</dd>
+    <dt>buildContext</dt><dd><code>tempDir</code>, <code>rootDir</code>, <code>leafDir</code> and <code>holosExecutable</code>, injected as JSON through the <code>holos_build_context</code> tag (<code>BuildContextTag</code>, <code>types.go:9</code>; <code>BuildContext.Tags</code>, <code>v1beta1.go:171</code>).</dd>
+  </dl>
+
+  <h3 id="task-fields">Task fields</h3>
+  <dl class="kv">
+    <dt>kind</dt><dd>The discriminator: <code>Resources</code>, <code>Helm</code>, <code>File</code>, <code>Kustomize</code>, <code>Join</code>, <code>Command</code> or <code>Artifact</code>.</dd>
+    <dt>inputs</dt><dd>Store paths the task consumes. An input no task produces must exist in the component directory.</dd>
+    <dt>output</dt><dd>The one store path the task produces. Outputs are write-once within a TaskSet.</dd>
+    <dt>dependsOn</dt><dd>Ordering edges keyed by task name, or by canonical ID <code>&lt;component-key&gt;:&lt;task&gt;</code> for a task of another component. The value is the empty struct <code>Dependency</code>, kept empty so fields can be added later.</dd>
+    <dt>dedupe</dt><dd>Opt-in. <code>true</code> shares one run with every task of the same identity in the render. <code>false</code> by default (<code>types.go:162</code>).</dd>
+    <dt>identity</dt><dd>A user string that replaces the computed identity. It has no effect unless <code>dedupe</code> is <code>true</code> (<code>types.go:169</code>).</dd>
+    <dt>resources, helm, file, kustomize, join, command, artifact</dt><dd>The kind-specific config. Exactly one is set, matching <code>kind</code>.</dd>
+  </dl>
+  <p>The Go struct does not enforce the one-of rule. The hand-written
+  <code>task_constraints.cue</code> under <code>internal/generate/platforms/cue.mod/gen/.../core/v1beta1/</code>
+  adds per-kind guards: the matching config field is required and every other one is bottom.
+  <code>validateTask</code> (<code>graph.go:322</code>) checks the same rules again at run time, so a
+  TaskSet built without the published schema still fails early.</p>
+
+  <h3 id="kinds">Task kinds</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Kind</th><th>Inputs</th><th>Output</th><th>What runs</th></tr></thead>
+    <tbody>
+      <tr><td><code>Resources</code></td><td>none</td><td>required</td><td><code>resources()</code> marshals the CUE resources to multi-document YAML (<code>task.go:133</code>).</td></tr>
+      <tr><td><code>Helm</code></td><td>none</td><td>required</td><td><code>helm()</code> runs <code>helm template</code> on the chart directory (<code>helm.go:74</code>).</td></tr>
+      <tr><td><code>File</code></td><td>none</td><td>required</td><td><code>file()</code> reads <code>file.source</code> from the component directory (<code>task.go:164</code>).</td></tr>
+      <tr><td><code>Kustomize</code></td><td>1 or more</td><td>required</td><td><code>kustomize()</code> runs <code>kubectl kustomize</code> in a private temp dir (<code>task.go:177</code>).</td></tr>
+      <tr><td><code>Join</code></td><td>1 or more</td><td>required</td><td><code>join()</code> concatenates inputs with <code>join.separator</code> (<code>task.go:231</code>).</td></tr>
+      <tr><td><code>Command</code></td><td>0 or more</td><td>required when <code>isStdoutOutput</code></td><td><code>command()</code> executes <code>args</code> with the platform root as working directory (<code>task.go:266</code>).</td></tr>
+      <tr><td><code>Artifact</code></td><td>exactly 1</td><td>forbidden</td><td><code>artifact()</code> writes the input to the write-to directory atomically (<code>sink.go:35</code>).</td></tr>
+    </tbody>
+  </table></div>
+  <p>A <code>Command</code> with an output generates or transforms. A <code>Command</code> with only
+  inputs validates, and gates later tasks through <code>dependsOn</code>. <code>command.stdin</code>
+  must name one of the task's inputs.</p>
+
+  <h3 id="dedupe-fields">Dedupe and identity</h3>
+  <p>As of v0.108.0 dedupe is opt-in (merge <code>c47be937</code>). Every task runs alone on its own
+  inputs unless it sets <code>dedupe: true</code>. Two settings fail validation:</p>
+  <ul class="feature-list">
+    <li>A <code>Command</code> with <code>dedupe: true</code> and no <code>identity</code>. A command is not hermetic, so holos cannot compute its identity (<code>graph.go:371</code>).</li>
+    <li>A <code>Kustomize</code> task with <code>dedupe: true</code> that holos cannot prove hermetic and no <code>identity</code>. The engine checks this when the task runs.</li>
+  </ul>
+  <p><code>helm.pull</code> is a separate pair of <code>dedupe</code> and <code>identity</code> fields
+  (<code>Pull</code>, <code>types.go:273</code>). It controls the chart pull task the platform engine
+  makes from a Helm task, not the render. Its core default is <code>false</code>. The author
+  <code>#Helm</code> wrapper sets it to <code>true</code>. <a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a>
+  covers identities and shared runs.</p>
+
+  <h2 id="author">Author wrappers</h2>
+  <p>Most components do not write a TaskSet by hand. They fill an author wrapper and export its
+  <code>TaskSet</code> field. The Go file <code>api/author/v1beta1/definitions.go</code> declares
+  types only. The assembly is hand-written CUE that the <code>holos init platform</code> scaffold
+  vendors into <code>cue.mod/pkg</code>. The scaffold's <code>schema.cue</code> closes each wrapper
+  over <code>#ComponentConfig</code>, which fills <code>Name</code>, <code>Path</code>, labels and
+  annotations from the tag variables in <code>tags.cue</code>.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Wrapper</th><th>Tasks it produces</th></tr></thead>
+    <tbody>
+      <tr><td><code>#Helm</code></td><td><code>helm</code> (output <code>helm.gen.yaml</code>), <code>resources</code> (output <code>resources.gen.yaml</code>), one <code>file-*</code> task per <code>KustomizeConfig.Files</code> entry, <code>kustomize</code> (output <code>&lt;Name&gt;.gen.yaml</code>), <code>deploy</code>.</td></tr>
+      <tr><td><code>#Kubernetes</code></td><td>The same without <code>helm</code>.</td></tr>
+      <tr><td><code>#Kustomize</code></td><td>Identical to <code>#Kubernetes</code> (<code>#Kustomize: #Kubernetes</code>).</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>#ComponentConfig</code> always adds the sink <code>deploy</code>: an <code>Artifact</code> task
+  with input <code>&lt;Name&gt;.gen.yaml</code> and path
+  <code>&lt;OutputBaseDir&gt;/components/&lt;Name&gt;/&lt;Name&gt;.gen.yaml</code>. Extra tasks mix in
+  through the <code>Tasks</code> field, which replaces the v1alpha6 <code>Artifacts</code> and
+  <code>Validators</code> mixins. CUE checks each extra task name with <code>_TaskKey</code>, so an
+  invalid name fails evaluation with <code>undefined field: out</code> instead of exporting.</p>
+  <p>On <code>#Helm</code>, <code>Dedupe</code> defaults to <code>false</code> and the wrapper copies it
+  to the <code>helm</code> task only when true. <code>Pull: dedupe: bool | *true</code> makes every
+  component that reads one chart share one pull. Set <code>Pull.dedupe: false</code> to give each
+  component its own pull.</p>
+
+  <h2 id="load">Loading a TaskSet</h2>
+  <p>Holos picks the loader from the component's <code>typemeta.yaml</code>, before it evaluates any
+  CUE. Two guards stop one version from decoding into the Go type of another.</p>
+  <ul class="feature-list">
+    <li><code>CheckTypeMeta</code> (<code>typemeta.go:31</code>) runs only for a v1beta1 component. The exported <code>apiVersion</code> and <code>kind</code> must equal <code>typemeta.yaml</code>. The error names the component, the file, each mismatched field and its CUE position.</li>
+    <li><code>RejectTaskSet</code> (<code>typemeta.go:48</code>) runs for v1alpha5 and v1alpha6 loaders. It fails only on an exported v1beta1 <code>TaskSet</code>, which those loaders would decode into an empty BuildPlan that renders nothing. Anything else loads as it did before.</li>
+  </ul>
+  <p><code>TaskSet.Load</code> (<code>v1beta1.go:72</code>) validates the value as concrete, then runs
+  <code>checkFields</code> (<code>typemeta.go:148</code>), then decodes. <code>checkFields</code> exists
+  because CUE's <code>Decode</code>, like <code>encoding/json</code>, drops unknown fields and matches
+  names case-insensitively. A TaskSet that is not unified with the closed schema could carry a
+  v1alpha6 <code>spec.artifacts</code> that holos never reads. <code>checkFields</code> walks the value
+  against the Go type by JSON field name, fails on the first unknown field, and hints at a
+  case-folded match: <code>(did you mean "spec"?)</code>.</p>
+
+  <h2 id="graph">Deriving the graph</h2>
+  <p><code>TaskSet.Graph(allowCanonical)</code> (<code>graph.go:61</code>) returns a <code>Graph</code>
+  keyed by task name: sorted <code>Names</code>, <code>Succ</code> and <code>Pred</code> edge sets,
+  <code>External</code> canonical targets, <code>Files</code> read from the component directory, and
+  <code>Sinks</code> mapping each final path to its Artifact task.</p>
+  <ol class="steps">
+    <li><b>Index and validate</b> <code>index</code> runs <code>validateTask</code> on each task, then records the producer of every output. A second task with the same output fails, naming both. Two sinks with the same final path fail the same way. Outputs and final paths must be prefix-free: <code>checkPrefixFree</code> rejects <code>out</code> next to <code>out/a.yaml</code>.</li>
+    <li><b>Data edges</b> <code>dataEdges</code> matches each input with <code>matchProducers</code>. Rule 1 is an exact match. Rule 2 is a directory input: every output under <code>input/</code> is a producer. Rule 3 is a directory output: the input falls under a produced directory. The first rule with a match wins. An input with no producer must exist under the component directory, and goes into <code>Files</code>.</li>
+    <li><b>dependsOn edges</b> <code>dependsOnEdges</code> adds an edge from each named task. A key with a colon is a canonical ID. With <code>allowCanonical</code> false, as in <code>holos render component</code>, it is an error. With it true, the key goes into <code>External</code> for the platform engine.</li>
+    <li><b>Cycles</b> <code>checkCycles</code> loads the graph into a <code>dag.Graph</code> and calls its <code>Check</code>, which reports the full cycle path.</li>
+  </ol>
+  <p><code>LoadFiles</code> (<code>graph.go:230</code>) then copies each component file into the
+  artifact store. The store is write-once, so a file under an already loaded directory is skipped.
+  <code>Schedule</code> (<code>graph.go:249</code>) adds every task and edge to a <code>dag.Graph</code>
+  under an ID that the caller chooses: the bare name here, the canonical ID in the
+  <a href="/docs/holos/v1beta1/codemap/engine/">platform engine</a>.</p>
+  <div class="callout safety">
+    <div class="co-title">⚠ Load-bearing decision</div>
+    <p>Every declared path must stay local to its root. <code>validLocalPath</code> uses
+    <code>filepath.IsLocal</code> and rejects <code>.</code>. Store paths resolve under the build temp
+    dir, file sources under the component directory, artifact paths under the write-to directory.
+    A task cannot write outside the tree it owns.</p>
+  </div>
+
+  <h2 id="runners">Task runners</h2>
+  <p><code>TaskSet.Runner(name, env)</code> (<code>task.go:38</code>) returns a closure for the DAG
+  scheduler. <code>TaskEnv</code> is the seam for the platform engine: <code>ID</code> names the task in
+  messages, <code>ChartDir</code> overrides the Helm chart path, and <code>OnWrite</code> records each
+  final path for the manifest. The zero value runs the task as <code>holos render component</code>
+  does.</p>
+  <dl class="kv">
+    <dt>Resources</dt><dd>Iterates kinds with <code>slices.Sorted(maps.Keys(...))</code>, then labels within each kind the same way, and encodes each resource as one YAML document (<code>task.go:140</code>). The output bytes are identical on every run, whatever Go's map order. Byte-stable output matters for the computed identity of a downstream task.</dd>
+    <dt>Helm</dt><dd>Writes each <code>valueFiles</code> entry and then <code>values.yaml</code> into a <code>holos.helm</code> temp dir. Runs <code>helm template</code> with <code>--no-hooks</code> unless <code>enableHooks</code>, <code>--include-crds</code>, each <code>--values</code> in order, <code>--namespace</code>, <code>--kubeconfig /dev/null</code> and <code>--version</code>. Lines of helm's stderr that start with <code>Error:</code> join the returned error.</dd>
+    <dt>File</dt><dd>Reads the source from the component directory into the output.</dd>
+    <dt>Kustomize</dt><dd>Makes a private <code>holos.kustomize</code> temp dir, writes <code>kustomization.yaml</code> and <code>kustomize.files</code>, saves each input there, and runs <code>kubectl kustomize</code> with stderr routed to <code>Opts.Stderr</code>. Stdout becomes the output.</dd>
+    <dt>Join</dt><dd>Reads each input from the store, joins with <code>bytes.Join</code>, writes the result to the build temp dir, and loads it into the store.</dd>
+    <dt>Command</dt><dd>Materializes inputs into the shared build temp dir through <code>sharedSave</code>, which writes each path at most once under a mutex so concurrent commands never truncate a file another one reads. Wires <code>stdin</code> from the store. With <code>isStdoutOutput</code>, stdout becomes the output. Otherwise the command writes the output path itself under <code>buildContext.tempDir</code>, and holos loads it from there.</dd>
+    <dt>Artifact</dt><dd>See <a href="#sink">Atomic sinks</a>.</dd>
+  </dl>
+
+  <h2 id="helm-pull">Chart pull and onceWithLock</h2>
+  <p>A Helm task renders the chart at <code>vendor/&lt;version&gt;/&lt;chart&gt;</code> under the
+  component directory (<code>ComponentChartDir</code>, <code>helm.go:26</code>). A component may commit
+  its chart there. When <code>TaskEnv.ChartDir</code> is empty, the task calls <code>PullChart</code>
+  (<code>helm.go:34</code>), which returns early when the path exists. Otherwise it resolves
+  repository credentials from <code>value</code> or <code>fromEnv</code> and pulls under a five
+  minute timeout.</p>
+  <p><code>onceWithLock</code> (<code>helm.go:179</code>) makes the pull safe across processes. It
+  takes a lock with <code>os.Mkdir(path + ".lock")</code>, which is atomic on every filesystem. The
+  holder runs the pull and removes the lock whether it succeeded or not. A waiter polls every 100ms,
+  warns after 5s and again after 10s, and returns once the lock dir is gone. The waiter then checks
+  that the chart path exists. A holder that failed leaves no chart, so the waiter returns an error
+  instead of rendering a missing chart.</p>
+  <p>In a platform render the engine moves the pull into its own graph node and sets
+  <code>ChartDir</code>, so the Helm task never pulls. See <a href="/docs/holos/v1beta1/codemap/engine/#vendor">shared chart
+  pulls</a>.</p>
+
+  <h2 id="sink">Atomic sinks</h2>
+  <p>The <code>Artifact</code> task writes its single input to <code>SinkPath</code>: the
+  <code>artifact.path</code>, or the input path when empty, under the write-to directory. A reader of
+  the write-to directory, such as Argo CD watching a Git checkout, never sees a half-written file.
+  Rule R8 of <code>doc/design/v1beta1/rendering.md</code> defines the sequence.</p>
+  <ul class="feature-list">
+    <li>A file input goes through <code>writeFileAtomic</code> (<code>sink.go:81</code>): write <code>dest.holos-new</code> on the same filesystem, remove a directory left at <code>dest</code> by an earlier render, then <code>rename(2)</code> over <code>dest</code>.</li>
+    <li>A directory input goes through <code>writeDirAtomic</code> (<code>sink.go:112</code>), because POSIX has no atomic directory swap. It uses two renames, shown below.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 270" role="img" aria-label="The four-step atomic directory write and its recovery rule">
+      <defs>
+        <marker id="bh" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="bh3" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-3)"/>
+        </marker>
+      </defs>
+      <rect class="svg-box" x="20" y="30" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="102" y="54" text-anchor="middle">1 materialize</text>
+      <text class="svg-sub" x="102" y="72" text-anchor="middle">write dest.holos-new</text>
+
+      <rect class="svg-box" x="205" y="30" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="287" y="54" text-anchor="middle">2 move aside</text>
+      <text class="svg-sub" x="287" y="72" text-anchor="middle">dest to dest.holos-old</text>
+
+      <rect x="390" y="30" width="165" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="472" y="54" text-anchor="middle" style="fill:var(--accent)">3 swap in</text>
+      <text class="svg-sub" x="472" y="72" text-anchor="middle">dest.holos-new to dest</text>
+
+      <rect class="svg-box" x="575" y="30" width="165" height="56" rx="8"/>
+      <text class="svg-label" x="657" y="54" text-anchor="middle">4 clean up</text>
+      <text class="svg-sub" x="657" y="72" text-anchor="middle">remove dest.holos-old</text>
+
+      <line x1="185" y1="58" x2="205" y2="58" stroke="var(--accent)" stroke-width="2" marker-end="url(#bh)"/>
+      <line x1="370" y1="58" x2="390" y2="58" stroke="var(--accent)" stroke-width="2" marker-end="url(#bh)"/>
+      <line x1="555" y1="58" x2="575" y2="58" stroke="var(--accent)" stroke-width="2" marker-end="url(#bh)"/>
+
+      <!-- crash window -->
+      <line x1="380" y1="86" x2="380" y2="160" stroke="var(--accent-3)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#bh3)"/>
+      <text class="svg-sub" x="390" y="128">crash between 2 and 3</text>
+
+      <rect x="120" y="160" width="520" height="92" rx="8" fill="var(--bg-elev)" stroke="var(--accent-3)"/>
+      <text class="svg-label" x="380" y="184" text-anchor="middle" style="fill:var(--accent-3)">RecoverArtifact, before the next render runs</text>
+      <text class="svg-sub" x="380" y="204" text-anchor="middle">always delete a leftover dest.holos-new</text>
+      <text class="svg-sub" x="380" y="222" text-anchor="middle">dest missing and dest.holos-old present: rename old back</text>
+      <text class="svg-sub" x="380" y="240" text-anchor="middle">dest present: delete dest.holos-old</text>
+    </svg>
+    <figcaption>At every instant at least one complete tree exists at <code>dest</code> or <code>dest.holos-old</code>. <code>RecoverArtifact</code> restores the old tree if a crash lands between the two renames.</figcaption>
+  </figure>
+
+  <p><code>RecoverArtifact</code> (<code>sink.go:149</code>) runs on the final path of every sink before
+  any task runs: <code>TaskSet.RecoverSinks</code> for a single component, <code>engine.recover</code>
+  for a platform. It never deletes <code>dest.holos-old</code> while <code>dest</code> is missing, so
+  the last complete render survives any crash. An empty directory input written in place removes
+  <code>dest</code>, as it did before writes were atomic (<code>sink.go:68</code>).</p>
+  <div class="callout warn">
+    <div class="co-title">△ Caveat</div>
+    <p><code>artifactDir</code> lists directory inputs through the store's <code>Keys</code> method. A
+    store that does not implement it fails with <code>store does not list its paths</code>. The default
+    <code>artifact.MapStore</code> implements it.</p>
+  </div>
+
+  <h2 id="render-component">holos render component</h2>
+  <p><code>holos render component</code> renders one TaskSet on its own, with no manifest and no
+  prune. It is the path for a single component, and the way to debug one.</p>
+  <ol class="steps">
+    <li><b>Pick the version</b> <code>Component.Render</code> (<code>internal/component/component.go:88</code>) reads <code>typemeta.yaml</code> and dispatches <code>v1beta1</code> to <code>renderBeta1</code> (<code>component.go:212</code>). The kind must be <code>TaskSet</code>.</li>
+    <li><b>Resolve paths</b> <code>RelWriteTo</code> (<code>writeto.go:16</code>) makes an absolute <code>--write-to</code> relative to the platform root, so <code>AbsWriteTo</code> resolves it back to itself. The engine calls the same function, so both paths agree on the directory. A <code>holos.render</code> temp dir becomes the build context <code>tempDir</code>.</li>
+    <li><b>Evaluate</b> <code>Component.BuildPlan</code> (<code>component.go:114</code>) adds the <code>--inject</code> tags, the component tags and the build context tag, and builds the CUE instance. It passes the <code>holos_component_key</code> tag variable only when <code>opts.ComponentKey</code> is set, which <code>renderBeta1</code> does not do. The scaffold's default <code>no-key</code> applies unless <code>--inject</code> sets the tag.</li>
+    <li><b>Check and load</b> <code>CheckTypeMeta</code>, then <code>TaskSet.Load</code>.</li>
+    <li><b>Build</b> <code>TaskSet.Build</code> (<code>v1beta1.go:106</code>) calls <code>Graph(false)</code>, <code>LoadFiles</code> and <code>RecoverSinks</code>, schedules the tasks into a <code>dag.Graph</code>, and runs it with <code>Opts.Concurrency</code>. Each task ID is <code>&lt;leaf&gt;:&lt;name&gt;/&lt;task&gt;</code> for log and error messages.</li>
+  </ol>
+  <p>A canonical <code>dependsOn</code> key fails here with <code>canonical task ids are not supported by
+  intra-component execution</code>. Only the platform engine can resolve a task of another
+  component.</p>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p><a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a> merges every component's <code>Graph</code> into one
+    platform-wide DAG, adds shared chart pulls, and wraps v1alpha5 and v1alpha6 components as opaque
+    nodes.</p>
+  </div>
+</div>

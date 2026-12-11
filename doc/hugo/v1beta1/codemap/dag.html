@@ -1,0 +1,265 @@
+---
+title: "The DAG scheduler"
+linkTitle: "The DAG scheduler"
+weight: 40
+description: "internal/dag is a small, generic task graph. It rejects cycles, runs nodes with Kahn's algorithm over a min-heap ready queue, bounds the nodes running at once, and fails fast. Both a single v1beta1 component and the whole platform run on it."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p><code>internal/dag</code>: <code>dag.go</code> holds the <code>Graph</code> and its cycle check;
+    <code>run.go</code> holds <code>Run</code>, <code>Options</code> and <code>TaskError</code>.
+    The package knows nothing of components or tasks. Its callers are
+    <code>internal/component/v1beta1/graph.go</code> and the platform engine's
+    <code>merge.go</code>.</p>
+  </div>
+
+  <h2 id="model">Mental model</h2>
+  <p>A <code>Graph</code> is a map of string IDs to nodes. Each node has a <code>RunFunc</code> and
+  two sets: successors and predecessors. An edge <code>from -&gt; to</code> means <code>to</code> runs
+  only after <code>from</code> succeeds. The scheduler never asks what a node is. Callers choose the
+  IDs, and the IDs set the order.</p>
+  <p>The platform engine uses canonical IDs of the form <code>&lt;component-key&gt;:&lt;task&gt;</code>
+  (<code>CanonicalID</code>, <code>internal/platform/v1beta1/engine/merge.go:25</code>). Because the
+  ready queue sorts by ID, the component key is the major sort key and the task name the minor one.</p>
+
+  <h2 id="graph">Building a graph</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Method</th><th>Location</th><th>Behavior</th></tr></thead>
+    <tbody>
+      <tr><td><code>New</code></td><td><code>dag.go:38</code></td><td>Returns an empty graph. The zero value is not usable.</td></tr>
+      <tr><td><code>Add(id, run)</code></td><td><code>dag.go:43</code></td><td>Adds a node. A duplicate ID is an error.</td></tr>
+      <tr><td><code>Edge(from, to)</code></td><td><code>dag.go:79</code></td><td>Both nodes must exist. A self edge is an error. A duplicate edge is harmless, since the sets are maps.</td></tr>
+      <tr><td><code>IDs</code></td><td><code>dag.go:68</code></td><td>Every ID in byte-wise lexicographic order.</td></tr>
+      <tr><td><code>Successors</code>, <code>Predecessors</code></td><td><code>dag.go:97</code>, <code>dag.go:102</code></td><td>Sorted neighbor IDs.</td></tr>
+      <tr><td><code>Check</code></td><td><code>dag.go:118</code></td><td>Kahn's algorithm; a cycle is an error naming the full cycle.</td></tr>
+    </tbody>
+  </table></div>
+  <p>A <code>Graph</code> is not safe for concurrent mutation. Callers build it on one goroutine,
+  then call <code>Run</code>.</p>
+
+  <h3 id="check">Cycle check and the rotated report</h3>
+  <p><code>Check</code> seeds a queue with every node of in-degree zero, in sorted order, and
+  removes nodes while decrementing their successors. If it processes every node, the graph is
+  acyclic. Otherwise <code>cycleError</code> (<code>dag.go:149</code>) finds one cycle among the
+  leftovers:</p>
+  <ol class="steps">
+    <li><b>Start small</b> The walk starts at the smallest ID that still has in-degree above zero.</li>
+    <li><b>Walk predecessors</b> At each step it moves to the smallest remaining predecessor until a
+    node repeats. Every leftover node is in a cycle or depends on one, so the walk always ends.</li>
+    <li><b>Reverse and rotate</b> The predecessor walk yields the cycle backward, so it is reversed
+    into execution order, then rotated to begin at its smallest ID.</li>
+  </ol>
+  <p>The message is a deterministic function of the graph, for example
+  <code>cycle detected: a:x -&gt; b:y -&gt; c:z -&gt; a:x</code> (<code>TestCycle</code>). A cycle fails
+  before any node runs, because <code>Run</code> calls <code>Check</code> first.</p>
+
+  <h2 id="run">Run: the scheduler loop</h2>
+  <p><code>Run</code> (<code>run.go:60</code>) is Kahn's algorithm with a bounded pool. The main
+  goroutine owns all scheduler state: the in-degree map, the ready heap, and the
+  <code>running</code> and <code>pending</code> counters. Workers only run nodes and report back on a
+  channel.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 400" role="img" aria-label="The scheduler loop: check, seed the ready heap, dispatch the smallest ready ID while a worker is free, wait for a completion, release successors, repeat.">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-2)"/>
+        </marker>
+        <marker id="ah3" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-3)"/>
+        </marker>
+      </defs>
+
+      <!-- Row 1 -->
+      <rect class="svg-box" x="20" y="30" width="150" height="50" rx="8"/>
+      <text class="svg-label" x="95" y="52" text-anchor="middle">Graph.Check</text>
+      <text class="svg-sub" x="95" y="69" text-anchor="middle">Kahn, cycle error</text>
+
+      <rect class="svg-box" x="200" y="30" width="160" height="50" rx="8"/>
+      <text class="svg-label" x="280" y="52" text-anchor="middle">Seed ready heap</text>
+      <text class="svg-sub" x="280" y="69" text-anchor="middle">in-degree 0 nodes</text>
+
+      <polygon points="470,15 560,55 470,95 380,55" fill="var(--bg-elev)" stroke="var(--accent)" stroke-width="1.5"/>
+      <text class="svg-label" x="470" y="53" text-anchor="middle">worker free</text>
+      <text class="svg-sub" x="470" y="69" text-anchor="middle">and ready?</text>
+
+      <rect x="600" y="30" width="150" height="50" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="675" y="52" text-anchor="middle" style="fill:var(--accent)">heap.Pop</text>
+      <text class="svg-sub" x="675" y="69" text-anchor="middle">smallest ID, R7</text>
+
+      <line x1="170" y1="55" x2="198" y2="55" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="360" y1="55" x2="378" y2="55" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="560" y1="55" x2="598" y2="55" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="568" y="47">yes</text>
+
+      <!-- Row 2: worker -->
+      <rect class="svg-box" x="600" y="130" width="150" height="50" rx="8"/>
+      <text class="svg-label" x="675" y="152" text-anchor="middle">eg.Go worker</text>
+      <text class="svg-sub" x="675" y="169" text-anchor="middle">Dispatch(id, run)</text>
+      <line x1="675" y1="80" x2="675" y2="128" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <path d="M600,160 C548,160 526,118 514,79" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="540" y="192">running++</text>
+
+      <!-- Row 3 -->
+      <rect class="svg-box" x="600" y="240" width="150" height="50" rx="8"/>
+      <text class="svg-label" x="675" y="262" text-anchor="middle">completions</text>
+      <text class="svg-sub" x="675" y="279" text-anchor="middle">buffered chan</text>
+      <line x1="675" y1="180" x2="675" y2="238" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="667" y="214" text-anchor="end">id on success</text>
+
+      <rect x="380" y="240" width="180" height="50" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="470" y="262" text-anchor="middle" style="fill:var(--accent-2)">select</text>
+      <text class="svg-sub" x="470" y="279" text-anchor="middle">completion or Done</text>
+      <line x1="470" y1="95" x2="470" y2="238" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="478" y="200">no</text>
+      <line x1="600" y1="265" x2="562" y2="265" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+
+      <rect class="svg-box" x="200" y="240" width="160" height="50" rx="8"/>
+      <text class="svg-label" x="280" y="262" text-anchor="middle">Release succs</text>
+      <text class="svg-sub" x="280" y="279" text-anchor="middle">in-degree 0 to heap</text>
+      <line x1="380" y1="265" x2="362" y2="265" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <path d="M280,240 V120 H430 V80" fill="none" stroke="var(--accent-2)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="290" y="114">running--, pending--</text>
+
+      <!-- Row 4: exit -->
+      <rect x="380" y="330" width="180" height="50" rx="8" fill="var(--bg-elev)" stroke="var(--accent-3)"/>
+      <text class="svg-label" x="470" y="352" text-anchor="middle" style="fill:var(--accent-3)">g.wait</text>
+      <text class="svg-sub" x="470" y="369" text-anchor="middle">TaskError or ctx.Err</text>
+      <line x1="470" y1="290" x2="470" y2="328" stroke="var(--accent-3)" stroke-width="2" marker-end="url(#ah3)"/>
+      <text class="svg-sub" x="478" y="314">egctx.Done</text>
+      <path d="M675,180 C760,220 740,355 562,355" fill="none" stroke="var(--accent-3)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah3)"/>
+      <text class="svg-sub" x="580" y="324">error cancels</text>
+    </svg>
+    <figcaption>The main goroutine dispatches the smallest ready ID only while a worker is free, then
+    blocks in <code>select</code>. A completion releases successors into the heap and the loop
+    repeats until <code>pending</code> is zero. A failed worker cancels <code>egctx</code>, which ends
+    the loop.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>Check</b> <code>Run</code> calls <code>g.Check()</code>. A cycle returns before any node
+    runs.</li>
+    <li><b>Seed</b> <code>limit := max(1, opts.Concurrency)</code>, so values below 1 mean 1. Every
+    in-degree-zero node goes onto a <code>minHeap</code>, a <code>container/heap</code> of strings
+    whose <code>Less</code> is plain <code>&lt;</code> (<code>run.go:138</code>).</li>
+    <li><b>Dispatch while a worker is free</b> The inner loop runs while
+    <code>running &lt; limit</code>, the heap is not empty, and <code>egctx</code> is live
+    (<code>run.go:90</code>). It pops the smallest ID and starts it with <code>eg.Go</code>. The
+    errgroup has no <code>SetLimit</code>; the <code>running</code> counter is the bound.</li>
+    <li><b>Wait for one event</b> <code>select</code> takes either an ID from
+    <code>completions</code> or <code>egctx.Done()</code>. The channel is buffered for every node,
+    so a worker never blocks sending.</li>
+    <li><b>Release successors</b> On a completion, <code>running</code> and <code>pending</code>
+    drop by one, and each successor whose in-degree reaches zero is pushed onto the heap. The loop
+    ends when <code>pending</code> is zero.</li>
+  </ol>
+
+  <h3 id="r7">Deterministic ordering (R7)</h3>
+  <div class="callout safety">
+    <div class="co-title">⚠ Load-bearing decision: R7</div>
+    <p>The ready queue is a min-heap ordered by canonical ID, byte-wise lexicographic. Dispatch order
+    is a deterministic function of completion order. Outputs do not depend on the schedule; the
+    order buys reproducible logs, reproducible failure attribution and diffable traces.</p>
+  </div>
+  <p>Byte-wise means upper case sorts before lower case, and a key holding a colon sorts by its bytes
+  too. <code>TestOrderByCanonicalID</code> expects <code>B:x</code> before <code>a:a</code>, and
+  <code>east:app:helm</code> before <code>holos.internal:pull-x</code>. The order is not
+  makespan-optimal. Optimal order would need duration estimates the scheduler does not have.</p>
+
+  <h3 id="dispatch-when-free">Why dispatch only when a worker is free</h3>
+  <p>The executor this package replaced (<code>TaskSet.execute</code> in
+  <code>internal/component/v1beta1/v1beta1.go</code> before commit <code>ef613ddd</code>) kept a
+  sorted slice and dispatched every ready task at once on an errgroup with <code>SetLimit</code>.
+  <code>eg.Go</code> blocks when the pool is full. The loop was therefore committed to the next task
+  in the slice before any running task finished. A task released by that completion could sort
+  earlier, but it waited behind the task already committed.</p>
+  <p>At concurrency 1 this breaks R7. <code>TestOrderFollowsCompletion</code> encodes the worked
+  example of rendering.md:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Step</th><th>Old executor</th><th><code>dag.Run</code></th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>holos.internal:pull-argo</code></td><td><code>holos.internal:pull-argo</code></td></tr>
+      <tr><td>2</td><td><code>holos.internal:pull-valkey</code>, committed while step 1 ran</td><td><code>argocd:helm</code>, released by step 1 and smallest</td></tr>
+      <tr><td>3</td><td><code>argocd:helm</code></td><td><code>argocd:deploy</code></td></tr>
+      <tr><td>4</td><td>...</td><td><code>holos.internal:pull-valkey</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>The new loop never blocks on a full pool. It returns to <code>select</code>, so a node that
+  becomes ready competes with every other ready node by ID.</p>
+
+  <h3 id="r8">Fail fast (R8)</h3>
+  <p>A worker wraps a failure as <code>&amp;TaskError{ID: id, Err: err}</code>. The errgroup cancels
+  <code>egctx</code>, the inner loop stops dispatching, a worker that starts late returns
+  <code>egctx.Err()</code> without running, and running nodes see their context cancelled.
+  <code>select</code> then takes <code>egctx.Done()</code> and returns <code>g.wait</code>.</p>
+  <dl class="kv">
+    <dt>TaskError.Error</dt><dd>Reads <code>task &lt;id&gt; failed: &lt;err&gt;</code>. When the error
+    is itself a holos <code>*errors.ErrorAt</code>, the source location is dropped so the message is
+    one line naming the node first (<code>run.go:37</code>).</dd>
+    <dt>TaskError.Unwrap</dt><dd>Returns the node's error, so <code>errors.Is</code> and
+    <code>errors.As</code> see through it.</dd>
+  </dl>
+  <p>Fail fast is deliberate. Continue-on-error is out of scope: a partial deploy tree that looks
+  complete is a deployment hazard. Any future <code>--keep-going</code> would be an explicit
+  opt-in (rendering.md, R8).</p>
+
+  <h3 id="cancellation">Cancellation returns ctx.Err()</h3>
+  <p><code>wait</code> (<code>run.go:127</code>) calls <code>eg.Wait()</code>. When the caller's own
+  context has ended and the group's error is nil or is <code>context.Canceled</code> or
+  <code>context.DeadlineExceeded</code>, it returns <code>ctx.Err()</code> itself. A node that failed
+  only because it was cancelled is not the cause, so naming it in a <code>TaskError</code> would
+  mislead. <code>TestCancellationIsNotATaskError</code> asserts the result is exactly
+  <code>context.Canceled</code>. A real task failure that raced the cancellation still surfaces as
+  its <code>TaskError</code>.</p>
+
+  <h3 id="dispatch-hook">The Dispatch hook</h3>
+  <p><code>Options.Dispatch</code> is a <code>DispatchFunc(ctx, id, run)</code>. When set, the
+  scheduler calls it in place of the node's <code>RunFunc</code>, so a caller may observe, share or
+  replace a run. When nil, <code>Run</code> installs a default that calls <code>run(ctx)</code>.</p>
+  <ul class="feature-list">
+    <li>The platform engine wires <code>e.dispatch</code> (<code>engine/dedupe.go:50</code>), which
+    counts every dispatched node for the closing info line, then runs it. Task sharing lives in the
+    node's own <code>RunFunc</code>, wrapped by <code>e.dedupe</code>, not in the hook.</li>
+    <li><code>TaskSet.Build</code> wires its <code>runHook</code> test seam through it.</li>
+    <li>The scheduler tests use it to record start order and to measure peak concurrency
+    (<code>TestConcurrencyBound</code>).</li>
+  </ul>
+
+  <h2 id="callers">Two graphs on one scheduler</h2>
+  <p>The same package runs a component alone and the whole platform. Both feed it through
+  <code>Graph.Schedule</code> (<code>internal/component/v1beta1/graph.go:249</code>), which adds each
+  task as a node with <code>id(name)</code> as its ID and each derived edge between them. The caller
+  picks the ID function.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th></th><th>Component graph</th><th>Platform graph</th></tr></thead>
+    <tbody>
+      <tr><td>Entry</td><td><code>TaskSet.Build</code>, <code>v1beta1.go:106</code></td><td><code>engine.merge</code>, <code>merge.go:53</code>; run in <code>engine.run</code>, <code>engine.go:229</code></td></tr>
+      <tr><td>Command</td><td><code>holos render component</code></td><td><code>holos render platform</code> on a v1beta1 platform</td></tr>
+      <tr><td>Node ID</td><td>task name</td><td><code>&lt;component-key&gt;:&lt;task&gt;</code></td></tr>
+      <tr><td>Cross-component <code>dependsOn</code></td><td>error (<code>Graph(false)</code>)</td><td>recorded in <code>External</code>, resolved by the engine (<code>Graph(true)</code>)</td></tr>
+      <tr><td>Other nodes</td><td>none</td><td>one opaque node per v1alpha5 or v1alpha6 component, keyed by component key; chart pulls under <code>holos.internal:&lt;task&gt;</code></td></tr>
+      <tr><td>Dispatch</td><td><code>runHook</code> in tests, else default</td><td><code>e.dispatch</code></td></tr>
+    </tbody>
+  </table></div>
+  <p><code>TaskSet.Graph</code> derives edges from inputs, outputs and <code>dependsOn</code>
+  (schema.md D1). Its <code>checkCycles</code> (<code>graph.go:207</code>) builds a throwaway
+  <code>dag.Graph</code> with nil runs and calls <code>Check</code>, so a component's cycle report
+  uses the same rotated format as the platform's. The engine calls <code>Check</code> once more on
+  the merged graph, after cross-component edges and vendor nodes join.</p>
+
+  <div class="callout warn">
+    <div class="co-title">△ One concurrency knob, two phases</div>
+    <p><code>engine.Config.Concurrency</code> bounds both the components compiling at once and the
+    graph nodes running at once. Compile finishes before the graph runs, so the two never stack.</p>
+  </div>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>The nodes the scheduler runs are v1beta1 tasks. <a href="/docs/holos/v1beta1/codemap/tasksets/">TaskSets and tasks</a>
+    covers what a task declares and how its edges are derived.</p>
+  </div>
+</div>

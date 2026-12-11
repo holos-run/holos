@@ -1,0 +1,10 @@
+[main 4a8f824] add httpbin
+ 8 files changed, 142 insertions(+)
+ create mode 100644 components/httpbin/httpbin.cue
+ create mode 100644 components/httpbin/httpbin.yaml
+ create mode 100644 components/httpbin/typemeta.cue
+ create mode 100644 components/httpbin/typemeta.yaml
+ create mode 100644 deploy/components/httpbin/httpbin.gen.yaml
+ create mode 100644 deploy/holos.manifest.json
+ create mode 100644 deploy/holos.manifest.json.sha256
+ create mode 100644 platform/httpbin.cue

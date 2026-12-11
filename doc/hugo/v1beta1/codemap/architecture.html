@@ -1,0 +1,385 @@
+---
+title: "Architecture"
+linkTitle: "Architecture"
+weight: 20
+description: "v1beta1 lives beside v1alpha5 and v1alpha6 in one binary. A small set of version switches decides which code runs, and nothing below a v1beta1 case is shared with v1alpha6. This page maps those switches, the package layers under them, and the two render flows they lead to."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p><code>internal/platform/platform.go</code> and <code>internal/component/component.go</code>
+    hold the version switches. <code>internal/platform/v1beta1/engine</code> renders a v1beta1
+    platform. <code>doc/design/v1beta1/</code> is the design authority.</p>
+  </div>
+
+  <h2 id="boundary">The compatibility boundary</h2>
+  <p>
+    The type meta switches are the compatibility boundary. Each reads an <code>apiVersion</code>
+    and has one case per version. The rule in <code>CLAUDE.md</code>: v1beta1 has its own case at
+    each switch, and the code below a v1beta1 case shares nothing with v1alpha6. New v1beta1
+    behavior goes below its own case; a v1alpha5 or v1alpha6 path never changes to make room for it.
+  </p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Switch</th><th>Where</th><th>What the v1beta1 case does</th></tr></thead>
+    <tbody>
+      <tr><td>Platform</td><td><code>(*Platform).Load</code>,
+        <code>internal/platform/platform.go:146</code></td><td>A missing <code>typemeta.yaml</code>
+        reads as v1alpha5 (line 150). The <code>"v1beta1"</code> case (line 162) calls
+        <code>(*v1beta1.Platform).LoadDir</code>, its own lock-free loader that fails on a bottom
+        platform. Any other value fails, naming the file and <code>SupportedVersions</code>.</td></tr>
+      <tr><td>Component type meta</td><td><code>(*Component).LoadTypeMeta</code>,
+        <code>internal/component/component.go:60</code></td><td>Reads the component's
+        <code>typemeta.yaml</code>; a missing file means v1alpha5 <code>BuildPlan</code>. In a v1beta1
+        platform it logs at debug only, and the engine warns once for every such component
+        (<code>warnNoTypeMeta</code>, <code>engine/compile.go:81</code>).</td></tr>
+      <tr><td>Component render</td><td><code>(*Component).Render</code>,
+        <code>component.go:88</code></td><td>Sends v1beta1 to <code>renderBeta1</code> (line 212),
+        which loads a <code>TaskSet</code> and runs <code>(*TaskSet).Build</code>. v1alpha6 goes to
+        <code>render</code>, v1alpha5 to <code>renderAlpha5</code>.</td></tr>
+      <tr><td>Component load</td><td><code>(*Component).BuildPlan</code>,
+        <code>component.go:114</code></td><td>Its own <code>case "v1beta1"</code> (line 123) builds
+        the build context tags, offers the component key as the tag variable
+        <code>holos_component_key</code>, and later runs <code>v1beta1.CheckTypeMeta</code> (line 190).</td></tr>
+      <tr><td>Render</td><td><code>(*renderPlatform).Run</code>,
+        <code>internal/cli/render/render.go:60</code></td><td>Sends a v1beta1 platform to
+        <code>runBeta1</code> (line 122), which calls <code>engine.Render</code>. Other platforms keep
+        the subprocess loop.</td></tr>
+      <tr><td>Show</td><td><code>(*showBuildPlans).Run</code>,
+        <code>internal/cli/show.go:86</code></td><td>Checks the kind in each version's own case; the
+        v1beta1 case (line 139) wants <code>TaskSet</code> and decodes a <code>v1beta1.TaskSet</code>.</td></tr>
+      <tr><td>Compiler</td><td><code>(*Compiler).Run</code>,
+        <code>internal/compile/compile.go:73</code></td><td>The JSON compiler subprocess accepts
+        only v1alpha6 <code>BuildPlanRequest</code>s. Its v1beta1 case (line 122) rejects the
+        request: a v1beta1 platform does not use this protocol.</td></tr>
+      <tr><td>Engine</td><td><code>(*engine).load</code>,
+        <code>internal/platform/v1beta1/engine/compile.go:168</code></td><td>The engine's own switch
+        over each component of a v1beta1 platform: <code>loadTaskSet</code>,
+        <code>loadAlpha6</code> or <code>loadAlpha5</code>.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ Load-bearing decision</div>
+    <p>A v1alpha6 platform renders as it did before v1beta1. The engine and every package under a
+    v1beta1 case are new code; the v1alpha5 and v1alpha6 loaders keep their <code>cueMutex</code>
+    (<code>internal/component/cue.go:20</code>). The testscript
+    <code>cmd/holos/tests/v1beta1/dispatch/regression.txt</code> renders the same bytes through a
+    v1alpha6 platform and a mixed v1beta1 platform to guard the split.</p>
+  </div>
+
+  <h2 id="layers">Package layers</h2>
+  <p>
+    The CLI sits on two dispatch packages, <code>internal/platform</code> and
+    <code>internal/component</code>. Below the v1beta1 cases are the platform loader, the engine
+    and the component executor. The engine and the executor share one scheduler in
+    <code>internal/dag</code>. <code>internal/identity</code> and <code>internal/manifest</code>
+    know nothing of components; the engine feeds them.
+  </p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 410" role="img" aria-label="Package layers: cmd/holos over internal/cli and internal/cli/render, over internal/platform and internal/component, over platform/v1beta1, component/v1beta1 and the engine, over internal/dag, internal/identity and internal/manifest, with api/core and api/author types beside them">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+
+      <rect class="svg-box" x="280" y="20" width="200" height="50" rx="8"/>
+      <text class="svg-label" x="380" y="41" text-anchor="middle">cmd/holos</text>
+      <text class="svg-sub" x="380" y="58" text-anchor="middle">main.go</text>
+
+      <rect class="svg-box" x="80" y="100" width="200" height="50" rx="8"/>
+      <text class="svg-label" x="180" y="121" text-anchor="middle">internal/cli</text>
+      <text class="svg-sub" x="180" y="138" text-anchor="middle">root.go, show.go</text>
+      <rect class="svg-box" x="440" y="100" width="200" height="50" rx="8"/>
+      <text class="svg-label" x="540" y="121" text-anchor="middle">internal/cli/render</text>
+      <text class="svg-sub" x="540" y="138" text-anchor="middle">render.go</text>
+
+      <rect class="svg-box" x="80" y="180" width="200" height="50" rx="8"/>
+      <text class="svg-label" x="180" y="201" text-anchor="middle">internal/platform</text>
+      <text class="svg-sub" x="180" y="218" text-anchor="middle">platform.go Load</text>
+      <rect class="svg-box" x="300" y="180" width="180" height="50" rx="8"/>
+      <text class="svg-label" x="390" y="201" text-anchor="middle">internal/component</text>
+      <text class="svg-sub" x="390" y="218" text-anchor="middle">component.go switches</text>
+
+      <rect class="svg-box" x="20" y="260" width="170" height="50" rx="8"/>
+      <text class="svg-label" x="105" y="281" text-anchor="middle">platform/v1beta1</text>
+      <text class="svg-sub" x="105" y="298" text-anchor="middle">LoadDir, Select</text>
+      <rect x="215" y="260" width="190" height="50" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="310" y="281" text-anchor="middle" style="fill:var(--accent-2)">component/v1beta1</text>
+      <text class="svg-sub" x="310" y="298" text-anchor="middle">TaskSet, Graph, sinks</text>
+      <rect x="430" y="260" width="200" height="50" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="530" y="281" text-anchor="middle" style="fill:var(--accent)">v1beta1/engine</text>
+      <text class="svg-sub" x="530" y="298" text-anchor="middle">compile, merge, run</text>
+
+      <rect class="svg-box" x="120" y="340" width="160" height="50" rx="8"/>
+      <text class="svg-label" x="200" y="361" text-anchor="middle">internal/dag</text>
+      <text class="svg-sub" x="200" y="378" text-anchor="middle">Kahn, min-heap</text>
+      <rect class="svg-box" x="300" y="340" width="170" height="50" rx="8"/>
+      <text class="svg-label" x="385" y="361" text-anchor="middle">internal/identity</text>
+      <text class="svg-sub" x="385" y="378" text-anchor="middle">JCS, sha256</text>
+      <rect class="svg-box" x="490" y="340" width="170" height="50" rx="8"/>
+      <text class="svg-label" x="575" y="361" text-anchor="middle">internal/manifest</text>
+      <text class="svg-sub" x="575" y="378" text-anchor="middle">manifest, lock</text>
+
+      <rect x="642" y="160" width="114" height="160" rx="10" fill="none" stroke="var(--border-strong)" stroke-dasharray="5 4"/>
+      <text class="svg-sub" x="652" y="176">types</text>
+      <rect class="svg-box" x="649" y="186" width="100" height="50" rx="8"/>
+      <text class="svg-label" x="699" y="207" text-anchor="middle">api/core</text>
+      <text class="svg-sub" x="699" y="224" text-anchor="middle">v1beta1</text>
+      <rect class="svg-box" x="649" y="250" width="100" height="50" rx="8"/>
+      <text class="svg-label" x="699" y="271" text-anchor="middle">api/author</text>
+      <text class="svg-sub" x="699" y="288" text-anchor="middle">v1beta1</text>
+
+      <line x1="340" y1="70" x2="220" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="420" y1="70" x2="520" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="180" y1="150" x2="180" y2="178" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="460" y1="150" x2="330" y2="178" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="560" y1="150" x2="560" y2="258" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="150" y1="230" x2="110" y2="258" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="380" y1="230" x2="340" y2="258" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="190" y1="285" x2="213" y2="285" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="430" y1="285" x2="407" y2="285" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="260" y1="310" x2="220" y2="338" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="450" y1="310" x2="282" y2="340" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="500" y1="310" x2="420" y2="338" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="560" y1="310" x2="575" y2="338" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+    </svg>
+    <figcaption>Arrows point from importer to import. The engine drives the component executor, the scheduler, identity and the manifest. Every layer reads the types in api/core/v1beta1.</figcaption>
+  </figure>
+
+  <div class="table-wrap"><table>
+    <thead><tr><th>Package</th><th>Owns</th></tr></thead>
+    <tbody>
+      <tr><td><code>internal/platform/v1beta1</code></td><td>The v1beta1 platform loader:
+        <code>LoadDir</code>, component key rules, <code>Select</code> by key order. Shares no code
+        with the v1alpha6 loader.</td></tr>
+      <tr><td><code>internal/platform/v1beta1/engine</code></td><td><code>Render</code>: the
+        platform-wide graph, chart pull nodes, dedupe, pruning and the manifest. See
+        <a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a>.</td></tr>
+      <tr><td><code>internal/component/v1beta1</code></td><td>One component's
+        <code>TaskSet</code>: its <code>Graph</code> (schema.md D1), the task runners, atomic sinks
+        and the lock-free loader <code>BuildValue</code>.</td></tr>
+      <tr><td><code>internal/dag</code></td><td>The graph and scheduler that both a single component
+        and the whole platform use. Knows nothing of components or tasks.</td></tr>
+      <tr><td><code>internal/identity</code></td><td>The identity of a task: sha256 over the JCS
+        form of <code>{kind, options, inputs}</code>.</td></tr>
+      <tr><td><code>internal/manifest</code></td><td>Encode, decode, check and write
+        <code>holos.manifest.json</code> and its sidecar; the write-to lock.</td></tr>
+      <tr><td><code>api/core/v1beta1</code></td><td>The core schema: <code>TaskSet</code>,
+        <code>Task</code>, <code>Platform</code>, <code>Manifest</code>.</td></tr>
+      <tr><td><code>api/author/v1beta1</code></td><td>The author wrappers <code>Helm</code>,
+        <code>Kubernetes</code> and <code>Kustomize</code>, each producing a TaskSet.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="flows">Two render flows</h2>
+  <p>
+    <code>holos render platform</code> starts the same way for every platform: cobra parses the
+    flags, <code>platform.NewCommand</code> calls <code>(*Platform).Load</code>, then
+    <code>(*renderPlatform).Run</code>. The platform's <code>APIVersion()</code> picks the flow.
+  </p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 250" role="img" aria-label="A v1alpha6 platform runs Platform.Build, one holos render component subprocess per component, then BuildPlan.Build. A v1beta1 platform runs runBeta1, compiles in goroutines, merges one graph, then runs and writes">
+      <defs>
+        <marker id="bh" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--text-faint)"/>
+        </marker>
+        <marker id="bh2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+      </defs>
+      <text class="svg-label" x="20" y="62">v1alpha6</text>
+      <text class="svg-sub" x="100" y="24">one process per component, cueMutex in each</text>
+      <rect class="svg-box" x="100" y="36" width="135" height="56" rx="8"/>
+      <text class="svg-label" x="167" y="60" text-anchor="middle">Platform.Build</text>
+      <text class="svg-sub" x="167" y="78" text-anchor="middle">errgroup</text>
+      <rect class="svg-box" x="260" y="36" width="135" height="56" rx="8" stroke-dasharray="5 4"/>
+      <text class="svg-label" x="327" y="60" text-anchor="middle">subprocess</text>
+      <text class="svg-sub" x="327" y="78" text-anchor="middle">render component</text>
+      <rect class="svg-box" x="420" y="36" width="135" height="56" rx="8"/>
+      <text class="svg-label" x="487" y="60" text-anchor="middle">render()</text>
+      <text class="svg-sub" x="487" y="78" text-anchor="middle">v1alpha6 case</text>
+      <rect class="svg-box" x="580" y="36" width="135" height="56" rx="8"/>
+      <text class="svg-label" x="647" y="60" text-anchor="middle">BuildPlan.Build</text>
+      <text class="svg-sub" x="647" y="78" text-anchor="middle">one component</text>
+      <line x1="235" y1="64" x2="258" y2="64" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#bh)"/>
+      <line x1="395" y1="64" x2="418" y2="64" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#bh)"/>
+      <line x1="555" y1="64" x2="578" y2="64" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#bh)"/>
+
+      <line x1="20" y1="124" x2="740" y2="124" stroke="var(--border-strong)" stroke-dasharray="3 5"/>
+
+      <text class="svg-label" x="20" y="192" style="fill:var(--accent)">v1beta1</text>
+      <text class="svg-sub" x="100" y="154" style="fill:var(--accent)">one process, one graph, no cueMutex</text>
+      <rect class="svg-box" x="100" y="166" width="135" height="56" rx="8"/>
+      <text class="svg-label" x="167" y="190" text-anchor="middle">runBeta1</text>
+      <text class="svg-sub" x="167" y="208" text-anchor="middle">render.go:122</text>
+      <rect x="260" y="166" width="135" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="327" y="190" text-anchor="middle" style="fill:var(--accent)">compile</text>
+      <text class="svg-sub" x="327" y="208" text-anchor="middle">goroutine each</text>
+      <rect class="svg-box" x="420" y="166" width="135" height="56" rx="8"/>
+      <text class="svg-label" x="487" y="190" text-anchor="middle">merge, vendor</text>
+      <text class="svg-sub" x="487" y="208" text-anchor="middle">one dag.Graph</text>
+      <rect class="svg-box" x="580" y="166" width="135" height="56" rx="8"/>
+      <text class="svg-label" x="647" y="190" text-anchor="middle">run, write</text>
+      <text class="svg-sub" x="647" y="208" text-anchor="middle">prune, manifest</text>
+      <line x1="235" y1="194" x2="258" y2="194" stroke="var(--accent)" stroke-width="2" marker-end="url(#bh2)"/>
+      <line x1="395" y1="194" x2="418" y2="194" stroke="var(--accent)" stroke-width="2" marker-end="url(#bh2)"/>
+      <line x1="555" y1="194" x2="578" y2="194" stroke="var(--accent)" stroke-width="2" marker-end="url(#bh2)"/>
+    </svg>
+    <figcaption>The v1alpha6 flow forks one holos process per component and builds each alone. The v1beta1 flow keeps every component in one process and runs one graph.</figcaption>
+  </figure>
+
+  <h3 id="flow-alpha">A v1alpha6 platform</h3>
+  <ol class="steps">
+    <li><b>Fan out</b> <code>(*Platform).Build</code> (<code>platform.go:276</code>) runs
+      <code>PerComponentFunc</code> for each selected component on an <code>errgroup</code> limited
+      to <code>--concurrency</code>.</li>
+    <li><b>Fork</b> Each call execs <code>holos render component</code> with
+      <code>--write-to</code>, the platform <code>--inject</code> tags and the component's own tags
+      (<code>render.go:76</code> to <code>113</code>).</li>
+    <li><b>Build alone</b> The child runs <code>(*Component).Render</code>, which loads the
+      BuildPlan and runs its phase-ordered <code>Build</code>. The parent logs
+      <code>rendered &lt;component&gt; in &lt;duration&gt;</code>. No manifest is written, nothing is
+      pruned, and <code>--no-prune</code> is ignored with a debug line.</li>
+  </ol>
+
+  <h3 id="flow-beta">A v1beta1 platform</h3>
+  <ol class="steps">
+    <li><b>Load</b> <code>(*v1beta1.Platform).LoadDir</code> (<code>internal/platform/v1beta1/v1beta1.go:154</code>)
+      builds the instance with <code>BuildValue</code>, validates it including hidden fields, and
+      decodes the <code>holos</code> field. A bottom platform fails with CUE's positions.</li>
+    <li><b>Select</b> <code>Select</code> (line 221) returns the matching components sorted by
+      component key. <code>runBeta1</code> passes them to <code>engine.Render</code> with
+      <code>Subset</code> set when a selector was given.</li>
+    <li><b>Compile</b> <code>(*engine).compile</code> (<code>engine/compile.go:37</code>) compiles
+      each component in a goroutine, at most <code>Concurrency</code> at once. See
+      <a href="/docs/holos/v1beta1/codemap/goroutines/">Subprocesses to goroutines</a>.</li>
+    <li><b>Lock and read</b> <code>manifest.Lock</code> takes the write-to directory, then
+      <code>readPrevious</code> reads the previous manifest.</li>
+    <li><b>Merge</b> <code>(*engine).merge</code> (<code>engine/merge.go:53</code>) adds every task
+      under its canonical ID, one opaque node per legacy component, and the chart pull nodes. It
+      checks for cycles and colliding artifact paths before any task runs.</li>
+    <li><b>Run</b> <code>(*engine).run</code> calls <code>dag.Graph.Run</code>. A task with
+      <code>dedupe: true</code> goes through <code>(*engine).dedupe</code>. See
+      <a href="/docs/holos/v1beta1/codemap/dag/">The DAG scheduler</a> and <a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a>.</li>
+    <li><b>Write</b> <code>writeManifest</code> prunes stale files, then writes the manifest and the
+      sidecar. The lock is released, and the summary line is logged. See
+      <a href="/docs/holos/v1beta1/codemap/manifest/">Manifest, prune and lock</a>.</li>
+  </ol>
+
+  <h2 id="mixed">Mixed-version platforms</h2>
+  <p>
+    One platform can mix components of different API versions. A component without a
+    <code>typemeta.yaml</code> is v1alpha5. Migration proceeds one component at a time, with no flag
+    day (<code>rendering-migration.md</code>).
+  </p>
+  <dl class="kv">
+    <dt>v1beta1 platform</dt><dd>Each v1alpha5 or v1alpha6 component becomes one opaque node in the
+      platform graph, named by its component key (<code>(*merger).addOpaque</code>,
+      <code>engine/merge.go:213</code>). The node runs the legacy <code>BuildPlan.Build</code>
+      in-process. It has no task-level edges, no shared chart pull and no dedupe.</dd>
+    <dt>Legacy loaders</dt><dd><code>loadAlpha6</code> and <code>loadAlpha5</code> compile through the
+      lock-free <code>v1beta1.BuildValue</code> under the engine's own switch, not the
+      <code>cueMutex</code> loaders. <code>v1beta1.RejectTaskSet</code> refuses only a component that
+      exports a v1beta1 TaskSet, so a legacy component that renders today keeps rendering.</dd>
+    <dt>Opaque writes</dt><dd><code>hookLegacy</code> (<code>engine/compile.go:278</code>) wraps the
+      BuildPlan's store in a <code>legacyStore</code>, which records every file the node writes for
+      the manifest and fails a file that two components write (<code>engine/legacy.go</code>).</dd>
+    <dt>v1alpha6 platform</dt><dd>A v1beta1 component still renders: its subprocess runs
+      <code>renderBeta1</code> and <code>(*TaskSet).Build</code> on the same scheduler, one
+      component alone. There is no manifest.</dd>
+  </dl>
+
+  <h2 id="keys">Component keys</h2>
+  <p>
+    A v1beta1 platform keys <code>spec.components</code> by component key, a struct rather than the
+    v1alpha6 list (<code>PlatformSpec.Components</code>, <code>api/core/v1beta1/types.go:426</code>).
+    The key names one instance, so one component path can render once per cluster. distro keys
+    each instance <code>&lt;cluster&gt;:&lt;name&gt;</code>.
+  </p>
+  <ul class="feature-list">
+    <li><code>ValidateComponentKey</code> (<code>internal/platform/v1beta1/v1beta1.go:184</code>)
+      requires a non-empty, valid UTF-8 key with no control characters. Colons and slashes are
+      allowed.</li>
+    <li><code>holos.internal</code> is reserved (<code>InternalComponentKey</code>, line 26) for the
+      tasks holos adds itself, such as chart pulls (rendering.md R6).</li>
+    <li>A task's canonical ID is <code>&lt;component-key&gt;:&lt;task-name&gt;</code>
+      (<code>CanonicalID</code>, <code>engine/merge.go:25</code>; schema.md D3). A task name is an
+      RFC 1123 label with no colon, so the ID splits at its last colon.</li>
+    <li>A bare <code>dependsOn</code> key names a task in the same TaskSet. A key with a colon is a
+      canonical ID in another component, which only the platform engine resolves.</li>
+    <li>The key reaches CUE as the tag variable <code>holos_component_key</code>, not as a tag, so a
+      component that does not declare it still renders.</li>
+    <li>A list-shaped <code>spec.components</code> under a v1beta1 type meta fails with an
+      explanation (<code>checkComponentsShape</code>, <code>v1beta1.go:94</code>).</li>
+    <li>The reverse also fails with an explanation. A struct-shaped <code>spec.components</code>
+      under a v1alpha5 or v1alpha6 type meta, or with no <code>typemeta.yaml</code>, names the type
+      meta file and the <code>apiVersion</code> to set, with the CUE positions of
+      <code>spec.components</code>, and never prints the value (<code>checkComponentsStruct</code>,
+      <code>internal/platform/platform.go:209</code>, since v0.108.1). The old loaders decode a
+      list, so the check changes only the message of a load that fails anyway.</li>
+  </ul>
+  <pre><code><span class="tok-key">for</span> CLUSTER <span class="tok-key">in</span> clusters <span class="tok-key">for</span> C <span class="tok-key">in</span> clusterRegistry[CLUSTER.name] {
+	platform: components: <span class="tok-str">"\(CLUSTER.name):\(C.name)"</span>: {
+		name: C.name
+		path: <span class="tok-str">"components/\(C.component)"</span>
+		parameters: C.parameters &amp; {clusterName: CLUSTER.name}
+		labels: {
+			cluster:   CLUSTER.name
+			component: C.name
+		}
+	}
+}</code></pre>
+  <p class="small">From <code>doc/hugo/v1beta1/upgrade.md</code>, lines 123 to 134.</p>
+
+  <h2 id="design">The design authority</h2>
+  <p>
+    <code>doc/design/v1beta1/</code> is the design authority for v1beta1. Code comments cite its
+    decision IDs, such as R8 or F7. Start at the README, then read the chapter for the work.
+  </p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Document</th><th>Covers</th><th>Decisions</th></tr></thead>
+    <tbody>
+      <tr><td><code>README.md</code></td><td>Document map, design inputs, the layer model.
+        The Go tooling knows only Platform and Component; Profile and Role are CUE conventions.</td><td>none</td></tr>
+      <tr><td><code>schema.md</code></td><td>TaskSet, Task and Command core schema</td><td>D1 to D6</td></tr>
+      <tr><td><code>rendering.md</code></td><td>Parallel compile and the platform-wide DAG (Phase 2)</td><td>R1 to R9</td></tr>
+      <tr><td><code>rendering-migration.md</code></td><td>v1alpha5 and v1alpha6 components as opaque nodes</td><td>none</td></tr>
+      <tr><td><code>identity.md</code></td><td>Task identity and dedupe</td><td>I1 to I10</td></tr>
+      <tr><td><code>manifest.md</code></td><td><code>holos.manifest.json</code> and pruning</td><td>F1 to F8</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">The same directory also holds <code>resources.md</code>, <code>modules.md</code> and
+  <code>use-case.md</code>, which this map does not cover.</p>
+
+  <div class="callout warn">
+    <div class="co-title">△ Unused protocol</div>
+    <p>rendering.md R1 to R5 specify a protobuf compiler pool as a fallback in case parallel
+    compile in goroutines failed its spike. R9 chose goroutines; the protobuf protocol is not
+    implemented.</p>
+  </div>
+
+  <h2 id="rules">Rules for changes</h2>
+  <p>The repository's <code>CLAUDE.md</code> sets these rules for v1beta1 work.</p>
+  <ul class="feature-list">
+    <li>v1beta1 is the development target. New functionality goes into
+      <code>api/core/v1beta1</code>, <code>api/author/v1beta1</code> and
+      <code>internal/component/v1beta1</code>.</li>
+    <li>v1alpha5 and v1alpha6 are kept for backward compatibility and do not change. A v1alpha6
+      platform renders as it did before v1beta1.</li>
+    <li>v1beta1 has its own case at each version switch, and the code below it shares nothing with
+      v1alpha6.</li>
+    <li>A Go bool field or CLI flag defaults to false, so its zero value carries the default meaning
+      (schema.md D6). <code>dedupe</code> and <code>--no-prune</code> are named so that false is the
+      default behavior.</li>
+    <li>Profile and Role are CUE conventions and must not appear in Go.</li>
+  </ul>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>Read <a href="/docs/holos/v1beta1/codemap/goroutines/">Subprocesses to goroutines</a> for why v1alpha6 forks a
+    process per component and how the engine compiles in goroutines instead.</p>
+  </div>
+</div>

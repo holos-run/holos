@@ -1,0 +1,2 @@
+15:	es "external-secrets.io/externalsecret/v1beta1"
+33:	ExternalSecret?: [_]:     es.#ExternalSecret

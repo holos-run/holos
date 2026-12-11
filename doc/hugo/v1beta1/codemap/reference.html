@@ -1,0 +1,326 @@
+---
+title: "Reference & Map"
+linkTitle: "Reference & Map"
+weight: 90
+description: "A lookup page for the v1beta1 render path: the CLI surface, one line for each source file, the key types, the design decision IDs that the code cites, the tests, and a glossary."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p>Line numbers are from commit <code>72694c4b</code> (holos v0.108.1). Paths are relative to
+    the root of <code>github.com/holos-run/holos</code>.</p>
+  </div>
+
+  <h2 id="cli">CLI surface</h2>
+  <p>The commands that reach v1beta1 code, with the flags that matter to it.</p>
+
+  <h3 id="cli-render-platform">holos render platform</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Flag</th><th>Default</th><th>Effect on a v1beta1 platform</th></tr></thead>
+    <tbody>
+      <tr><td><code>--concurrency</code></td><td><code>runtime.NumCPU()</code></td><td>Bounds both the
+        components compiling at once and the graph nodes running at once (<code>engine.Config.Concurrency</code>).
+        Values below 1 mean 1.</td></tr>
+      <tr><td><code>--selector</code>, <code>-l</code></td><td>none</td><td>Label selector such as
+        <code>label==string,label!=string</code>. Any selector sets <code>Config.Subset</code>, so the
+        previous manifest entries of the components not selected carry over (F7).</td></tr>
+      <tr><td><code>--write-to</code></td><td><code>$HOLOS_WRITE_TO</code>, else <code>deploy</code></td><td>Output
+        directory, relative to the platform root or absolute. The manifest, the sidecar and the lock
+        live at its root.</td></tr>
+      <tr><td><code>--inject</code>, <code>-t</code></td><td>none</td><td>CUE tags for every component.
+        A component's own tags override a platform tag of the same name (<code>(*engine).tags</code>).</td></tr>
+      <tr><td><code>--no-prune</code></td><td><code>false</code></td><td>Keeps the stale files for this
+        render; the new manifest keeps listing them, so the next render prunes them. Ignored, with a
+        debug line, by v1alpha5 and v1alpha6 platforms (<code>internal/cli/render/render.go:34</code>).</td></tr>
+      <tr><td><code>--log-level</code></td><td><code>$HOLOS_LOG_LEVEL</code>, else <code>info</code></td><td>Global
+        flag (<code>internal/logger/logger.go:161</code>): <code>debug|info|warn|error</code>. At
+        <code>debug</code> each shared run logs <code>task &lt;id&gt; reused the run of task &lt;id&gt;</code>,
+        and each task that runs alone logs why.</td></tr>
+      <tr><td><code>--log-format</code></td><td><code>$HOLOS_LOG_FORMAT</code>, else <code>console</code></td><td>Global
+        flag: <code>text|json|console</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">The long help is <code>internal/cli/render/long-render-platform.txt</code>. The
+  platform flags come from <code>(*platform.Config).FlagSet</code>, <code>internal/platform/platform.go:114</code>.</p>
+
+  <h3 id="cli-other">Other commands</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Command</th><th>Flags</th><th>v1beta1 behavior</th></tr></thead>
+    <tbody>
+      <tr><td><code>holos render component DIRECTORY</code></td><td><code>--write-to</code>,
+        <code>--inject</code>/<code>-t</code>, <code>--concurrency</code></td><td>Runs one v1beta1
+        component with <code>(*TaskSet).Build</code> on the same scheduler. An absolute
+        <code>--write-to</code> is honored (<code>RelWriteTo</code>). Writes no manifest and prunes
+        nothing. A cross-component <code>dependsOn</code> fails.
+        (<code>internal/component/component_cmd.go:50</code>)</td></tr>
+      <tr><td><code>holos show buildplans</code></td><td>platform flags, <code>--format yaml|json</code></td><td>Emits
+        one <code>TaskSet</code> for each v1beta1 component and one <code>BuildPlan</code> for each
+        legacy one, in component key order. It compiles through the <code>holos compile</code>
+        subprocess with v1alpha6 <code>BuildPlanRequest</code>s that carry the component key
+        (<code>internal/cli/show.go:86</code>).</td></tr>
+      <tr><td><code>holos show platform</code></td><td><code>--inject</code>, <code>--format</code></td><td>Prints
+        the loaded platform resource with <code>(*v1beta1.Platform).Export</code>.</td></tr>
+      <tr><td><code>holos init platform v1beta1</code></td><td><code>--force</code></td><td>Writes
+        the embedded v1beta1 scaffold from <code>internal/generate/platforms/v1beta1</code>. Refuses a
+        non-empty directory without <code>--force</code> (<code>internal/cli/init.go:26</code>).</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="files">Source file map</h2>
+  <p>One line for each non-test Go file of the v1beta1 packages.</p>
+
+  <h3 id="files-dag">internal/dag</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>dag.go</code></td><td><code>Graph</code>, <code>Add</code>, <code>Edge</code>, and
+        <code>Check</code>, which rejects a cycle with its full path.</td></tr>
+      <tr><td><code>run.go</code></td><td><code>Run</code>: Kahn's algorithm over a <code>minHeap</code>
+        by ID, <code>Options</code>, <code>DispatchFunc</code>, <code>TaskError</code>.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="files-identity">internal/identity</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>identity.go</code></td><td><code>Of</code> and <code>Canonical</code> (JCS over
+        <code>{kind, options, inputs}</code>), <code>Input</code>, <code>Tree</code> and
+        <code>Dir</code> digests, <code>Decode</code> with <code>UseNumber</code>,
+        <code>AloneError</code>.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="files-manifest">internal/manifest</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>manifest.go</code></td><td><code>New</code>, <code>Encode</code>, <code>Decode</code>,
+        <code>Read</code>, <code>Write</code>, <code>Tree</code>, <code>Sidecar</code>,
+        <code>CheckPath</code>, reserved names, conflict-marker detection.</td></tr>
+      <tr><td><code>lock.go</code></td><td><code>Lock</code> and <code>DirLock.Release</code>:
+        the write-to lock, polled every 100ms, <code>LockTimeout</code> of 10 minutes.</td></tr>
+      <tr><td><code>lock_unix.go</code></td><td><code>tryLock</code>: <code>unix.Flock</code> with
+        <code>LOCK_EX|LOCK_NB</code> on the directory descriptor.</td></tr>
+      <tr><td><code>lock_other.go</code></td><td>No lock on other platforms (<code>lockSupported = false</code>).</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="files-component">internal/component/v1beta1</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>v1beta1.go</code></td><td><code>TaskSet</code> (the executor), <code>Load</code>,
+        <code>Build</code> for one component, <code>RecoverSinks</code>, <code>BuildContext</code>.</td></tr>
+      <tr><td><code>graph.go</code></td><td><code>Graph</code> of one TaskSet: data edges from
+        <code>inputs</code>/<code>output</code>, <code>dependsOn</code> edges, <code>Schedule</code>
+        onto a <code>dag.Graph</code>, task validation.</td></tr>
+      <tr><td><code>task.go</code></td><td><code>TaskEnv</code>, <code>Runner</code>,
+        <code>taskRunner</code> with one method per kind: <code>resources</code>, <code>file</code>,
+        <code>kustomize</code>, <code>join</code>, <code>command</code>.</td></tr>
+      <tr><td><code>helm.go</code></td><td>The <code>Helm</code> task: <code>PullChart</code>,
+        <code>ComponentChartDir</code>, <code>helm template</code>.</td></tr>
+      <tr><td><code>sink.go</code></td><td>The <code>Artifact</code> sink: atomic file and directory
+        writes with <code>.holos-new</code> and <code>.holos-old</code>, <code>RecoverArtifact</code>.</td></tr>
+      <tr><td><code>typemeta.go</code></td><td><code>CheckTypeMeta</code> and <code>RejectTaskSet</code>:
+        the exported type meta must agree with <code>typemeta.yaml</code>.</td></tr>
+      <tr><td><code>load.go</code></td><td><code>BuildValue</code>, the lock-free loader with its own
+        <code>cue.Context</code>; <code>HolosValue</code>.</td></tr>
+      <tr><td><code>component.go</code></td><td><code>Component</code> of a v1beta1 platform:
+        <code>Key</code>, <code>Tags</code>, <code>ComponentKeyer</code>.</td></tr>
+      <tr><td><code>writeto.go</code></td><td><code>RelWriteTo</code>: resolves an absolute write-to
+        once for sinks, opaque nodes and the store hook.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="files-platform">internal/platform/v1beta1</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>v1beta1.go</code></td><td><code>Platform</code>, <code>LoadDir</code>,
+        <code>ValidateComponentKey</code>, <code>InternalComponentKey</code>, <code>Select</code>,
+        the list-shape check.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="files-engine">internal/platform/v1beta1/engine</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>engine.go</code></td><td><code>Config</code>, <code>Render</code> (the five steps),
+        <code>engine</code> state, <code>recover</code>, <code>run</code>, the summary line.</td></tr>
+      <tr><td><code>compile.go</code></td><td><code>compile</code> in goroutines, the engine's version
+        switch <code>load</code>, <code>loadTaskSet</code>, <code>loadAlpha6</code>,
+        <code>loadAlpha5</code>, <code>warnNoTypeMeta</code>.</td></tr>
+      <tr><td><code>unit.go</code></td><td><code>unit</code>: one compiled component, its nodes, sinks
+        and written files.</td></tr>
+      <tr><td><code>merge.go</code></td><td><code>CanonicalID</code>, <code>merger</code>,
+        <code>addTaskSet</code>, <code>addOpaque</code>, the artifact path collision check,
+        cross-component edges.</td></tr>
+      <tr><td><code>vendor.go</code></td><td>Chart pull nodes under <code>holos.internal</code>:
+        <code>VendorTaskName</code>, <code>addNodes</code>, <code>pull</code>, the chart cache.</td></tr>
+      <tr><td><code>dedupe.go</code></td><td><code>memo</code>, <code>sharedRun</code>,
+        <code>dispatch</code>, <code>dedupe</code>, <code>reuse</code>.</td></tr>
+      <tr><td><code>identity.go</code></td><td>The engine's <code>task</code>: user or computed
+        identity, Helm options, input digests, the Kustomize hermetic check.</td></tr>
+      <tr><td><code>manifest.go</code></td><td><code>readPrevious</code>, <code>entries</code>,
+        <code>carryOver</code>, <code>prune</code>, <code>keepStale</code>,
+        <code>writeManifest</code>.</td></tr>
+      <tr><td><code>legacy.go</code></td><td><code>writtenFiles</code> and <code>legacyStore</code>:
+        records and claims the files an opaque node writes.</td></tr>
+      <tr><td><code>stderr.go</code></td><td><code>lineWriter</code>: whole stderr lines, prefixed with
+        the component key.</td></tr>
+      <tr><td><code>errors.go</code></td><td><code>surface</code> and <code>annotate</code>, which keep
+        the component key or canonical ID in the reported error.</td></tr>
+      <tr><td><code>fileid_unix.go</code></td><td><code>fileID</code>: device and inode, so prune sees
+        another name of a file the render wrote.</td></tr>
+      <tr><td><code>fileid_other.go</code></td><td><code>fileID</code> that reports no ID.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="files-api">api/core/v1beta1 and api/author/v1beta1</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>api/core/v1beta1/types.go</code></td><td>Tag names, <code>TaskSet</code>,
+        <code>Task</code> and the kind configs, <code>Pull</code>, <code>Platform</code>,
+        <code>Component</code>, <code>Manifest</code>, <code>ManifestEntry</code>.</td></tr>
+      <tr><td><code>api/author/v1beta1/definitions.go</code></td><td>Author types <code>Platform</code>,
+        <code>ComponentConfig</code>, <code>Helm</code>, <code>Kubernetes</code>,
+        <code>Kustomize</code>. The CUE that assembles a TaskSet from them ships in the
+        <code>holos init</code> scaffold.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="types">Key types</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Type</th><th>Where</th><th>Explained in</th></tr></thead>
+    <tbody>
+      <tr><td><code>core.TaskSet</code>, <code>core.Task</code></td><td><code>api/core/v1beta1/types.go:50</code>, <code>:147</code></td><td><a href="/docs/holos/v1beta1/codemap/tasksets/">TaskSets and tasks</a></td></tr>
+      <tr><td><code>core.Pull</code></td><td><code>api/core/v1beta1/types.go:273</code></td><td><a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a></td></tr>
+      <tr><td><code>core.Platform</code>, <code>PlatformSpec</code></td><td><code>api/core/v1beta1/types.go:405</code>, <code>:418</code></td><td><a href="/docs/holos/v1beta1/codemap/architecture/#keys">Architecture</a></td></tr>
+      <tr><td><code>core.Manifest</code>, <code>ManifestEntry</code></td><td><code>api/core/v1beta1/types.go:459</code>, <code>:473</code></td><td><a href="/docs/holos/v1beta1/codemap/manifest/">Manifest, prune and lock</a></td></tr>
+      <tr><td><code>author.Helm</code></td><td><code>api/author/v1beta1/definitions.go:89</code></td><td><a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a></td></tr>
+      <tr><td><code>dag.Graph</code>, <code>dag.Options</code>, <code>dag.TaskError</code></td><td><code>internal/dag/dag.go:26</code>, <code>run.go:17</code>, <code>run.go:27</code></td><td><a href="/docs/holos/v1beta1/codemap/dag/">The DAG scheduler</a></td></tr>
+      <tr><td><code>v1beta1.TaskSet</code> (executor)</td><td><code>internal/component/v1beta1/v1beta1.go:37</code></td><td><a href="/docs/holos/v1beta1/codemap/tasksets/">TaskSets and tasks</a></td></tr>
+      <tr><td><code>v1beta1.Graph</code></td><td><code>internal/component/v1beta1/graph.go:18</code></td><td><a href="/docs/holos/v1beta1/codemap/tasksets/">TaskSets and tasks</a></td></tr>
+      <tr><td><code>v1beta1.TaskEnv</code></td><td><code>internal/component/v1beta1/task.go:23</code></td><td><a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a></td></tr>
+      <tr><td><code>BuildValue</code></td><td><code>internal/component/v1beta1/load.go:21</code></td><td><a href="/docs/holos/v1beta1/codemap/goroutines/">Subprocesses to goroutines</a></td></tr>
+      <tr><td><code>engine.Config</code>, <code>Render</code></td><td><code>internal/platform/v1beta1/engine/engine.go:69</code>, <code>:105</code></td><td><a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a></td></tr>
+      <tr><td><code>unit</code></td><td><code>engine/unit.go:18</code></td><td><a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a></td></tr>
+      <tr><td><code>merger</code></td><td><code>engine/merge.go:30</code></td><td><a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a></td></tr>
+      <tr><td><code>memo</code>, <code>sharedRun</code></td><td><code>engine/dedupe.go:21</code>, <code>:35</code></td><td><a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a></td></tr>
+      <tr><td><code>task</code> (identity)</td><td><code>engine/identity.go:19</code></td><td><a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a></td></tr>
+      <tr><td><code>identity.Input</code></td><td><code>internal/identity/identity.go:29</code></td><td><a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a></td></tr>
+      <tr><td><code>manifest.DirLock</code>, <code>manifest.Previous</code></td><td><code>internal/manifest/lock.go:24</code>, <code>manifest.go:219</code></td><td><a href="/docs/holos/v1beta1/codemap/manifest/">Manifest, prune and lock</a></td></tr>
+      <tr><td><code>v1beta1.Platform</code> (loader)</td><td><code>internal/platform/v1beta1/v1beta1.go:29</code></td><td><a href="/docs/holos/v1beta1/codemap/architecture/#flow-beta">Architecture</a></td></tr>
+    </tbody>
+  </table></div>
+  <p class="small"><code>engine/</code> stands for <code>internal/platform/v1beta1/engine/</code>.</p>
+
+  <h2 id="decisions">Design decisions</h2>
+  <p>The decision IDs that code comments cite, from <code>doc/design/v1beta1/</code>.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Decision</th><th>Doc</th></tr></thead>
+    <tbody>
+      <tr><td>D1</td><td>Edges come from <code>inputs</code>/<code>output</code> matching plus <code>dependsOn</code>; cycles are an error.</td><td><code>schema.md</code></td></tr>
+      <tr><td>D2</td><td>Artifact writing is a task kind, <code>Artifact</code>, a sink node.</td><td><code>schema.md</code></td></tr>
+      <tr><td>D3</td><td>Task names are unique within a TaskSet; the canonical ID is <code>&lt;component-key&gt;:&lt;task-name&gt;</code>.</td><td><code>schema.md</code></td></tr>
+      <tr><td>D6</td><td>Every new v1beta1 bool field and CLI bool flag defaults to false.</td><td><code>schema.md</code></td></tr>
+      <tr><td>R6</td><td>Chart pull tasks live under the reserved key <code>holos.internal</code>, named <code>pull-&lt;chart&gt;-&lt;12 hex&gt;</code>.</td><td><code>rendering.md</code></td></tr>
+      <tr><td>R7</td><td>The ready queue is a min-heap by canonical ID, byte-wise; dispatch order is a function of completion order.</td><td><code>rendering.md</code></td></tr>
+      <tr><td>R8</td><td>Fail fast: the first failure cancels the shared context and the render exits nonzero naming the task. Sinks write atomically.</td><td><code>rendering.md</code></td></tr>
+      <tr><td>R9</td><td>Compile components in goroutines, each with its own <code>cue.Context</code>.</td><td><code>rendering.md</code></td></tr>
+      <tr><td>I1</td><td>The identity is the lowercase hex sha256 over the JCS form of <code>{kind, options, inputs}</code>.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I2</td><td>Each input is a pair of name and digest; every file a task reads is an input.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I3</td><td>A chart's digest is the tree digest of the unpacked chart directory.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I4</td><td>Options are the kind config as CUE exports it; a Helm task leaves out <code>chart.version</code>, <code>chart.repository</code> and <code>pull</code>.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I5</td><td>Only a task with <code>dedupe: true</code> shares a run; its identity is computed at dispatch and a memo shares the run.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I6</td><td>Tasks with <code>dedupe</code> false and <code>Artifact</code> sinks never share; a <code>Command</code> or unproven <code>Kustomize</code> shares only with a user identity.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I7</td><td>Dedupe happens within one render; nothing is cached across renders.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I8</td><td>A workflow task computes its identity and input digest the same way.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I9</td><td>Every task has an <code>identity</code> string; with <code>dedupe: true</code> a non-empty one replaces the computed identity, namespaced by kind.</td><td><code>identity.md</code></td></tr>
+      <tr><td>I10</td><td>The chart pull is a task of the platform graph, with its own <code>dedupe</code> and <code>identity</code>.</td><td><code>identity.md</code></td></tr>
+      <tr><td>F1</td><td><code>holos.manifest.json</code> sits at the root of the write-to directory, with no holos version and no time.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F2</td><td>The specification fixes the bytes of the pretty-printed file.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F3</td><td>Paths are relative, use <code>/</code>, and sort by raw bytes.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F4</td><td>One entry per file; a v1beta1 entry carries the canonical task ID and identity, an opaque entry the component only.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F5</td><td><code>tree</code> is the sha256 over the lines <code>&lt;hex&gt;  &lt;path&gt;\n</code>.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F6</td><td><code>holos.manifest.json.sha256</code> holds the sha256 of the manifest bytes in <code>sha256sum</code> form.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F7</td><td>After a render, delete each file the previous manifest lists for a selected component that this render did not write, with a warning if it was changed by hand.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F8</td><td>Only after every task succeeds: prune, then the manifest, then the sidecar, each atomically.</td><td><code>manifest.md</code></td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">R1 to R5 specify a protobuf compiler pool that R9 made unnecessary; it is not
+  implemented. D4 and D5 cover field naming and open or closed structs.</p>
+
+  <h2 id="tests">Tests</h2>
+  <p>
+    <code>cmd/holos/main_test.go</code> runs each directory under
+    <code>cmd/holos/tests/v1beta1/</code> as a testscript suite. The scripts exec the
+    <code>holos</code> binary, which <code>util.Executable()</code> finds, so a stale install fails
+    them.
+  </p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Suite</th><th>Scripts</th><th>Guards</th></tr></thead>
+    <tbody>
+      <tr><td><code>schemas/</code></td><td><code>init</code>, <code>render</code>, <code>mixed</code>, <code>component-keys</code></td><td>The init scaffold, a v1beta1 render, mixed versions, one path per key.</td></tr>
+      <tr><td><code>dispatch/</code></td><td><code>regression</code>, <code>unknown-version</code>, <code>typemeta-mismatch</code>, <code>warn</code>, <code>components-list</code>, <code>component-write-to-abs</code></td><td>The version switches and their error messages.</td></tr>
+      <tr><td><code>engine/</code></td><td><code>beta-only</code>, <code>mixed</code>, <code>cycle</code>, <code>failure</code>, <code>bottom</code>, <code>shared-dir</code>, <code>write-to-abs</code></td><td>The platform graph, opaque nodes, fail fast, cycles across components.</td></tr>
+      <tr><td><code>dedupe/</code></td><td><code>helm</code>, <code>author</code>, <code>alone</code>, <code>inputs</code>, <code>pull</code></td><td>Opt-in shared runs, the Kustomize allowlist, the pull task.</td></tr>
+      <tr><td><code>manifest/</code></td><td><code>manifest</code>, <code>lock</code></td><td>The manifest bytes, pruning, the write-to lock.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Unit tests sit beside the code: <code>internal/dag/dag_test.go</code>,
+  <code>internal/identity/identity_test.go</code>, <code>internal/manifest/manifest_test.go</code>
+  and <code>lock_test.go</code>, <code>internal/component/v1beta1/*_test.go</code>,
+  <code>internal/platform/v1beta1/v1beta1_test.go</code>, and
+  <code>internal/platform/v1beta1/engine/{engine,dedupe,manifest,lock}_test.go</code>. The
+  scaffold has <code>internal/generate/platforms/v1beta1_*_test.go</code>.</p>
+
+  <h2 id="glossary">Glossary</h2>
+  <dl class="kv">
+    <dt>component key</dt><dd>The key of a component instance in the platform's
+      <code>spec.components</code> struct. Unique in the platform, unlike name and path. Reaches CUE
+      as the tag variable <code>holos_component_key</code>.</dd>
+    <dt>canonical ID</dt><dd><code>&lt;component-key&gt;:&lt;task-name&gt;</code>, the ID of a task in
+      the platform graph (D3). It splits at its last colon.</dd>
+    <dt>opaque node</dt><dd>One graph node for a whole v1alpha5 or v1alpha6 component, named by its
+      key. It runs the legacy <code>BuildPlan.Build</code> in-process and has no task-level edges or
+      dedupe.</dd>
+    <dt>vendor node, pull node</dt><dd>A task holos adds under <code>holos.internal</code> to pull and
+      unpack a chart that is not committed, such as <code>holos.internal:pull-&lt;chart&gt;-&lt;12 hex&gt;</code>
+      (R6, I10). Helm tasks with <code>helm.pull.dedupe: true</code> share one per chart.</dd>
+    <dt>identity</dt><dd>The sha256 over the JCS form of a task's kind, options and inputs (I1), or the
+      task's own <code>identity</code> string namespaced by kind (I9). Only used when
+      <code>dedupe</code> is true.</dd>
+    <dt>user identity</dt><dd>A non-empty <code>identity</code> string on a task. With
+      <code>dedupe: true</code>, tasks of one kind with the same string share a run even if their
+      inputs differ.</dd>
+    <dt>memo</dt><dd>The engine's map from identity key to <code>sharedRun</code>. It keeps every run
+      until the render ends, so a late task still finds a finished run.</dd>
+    <dt>sink</dt><dd>An <code>Artifact</code> task: it writes its one input to a final path under the
+      write-to directory, atomically, and never shares a run.</dd>
+    <dt>manifest</dt><dd><code>holos.manifest.json</code>: one entry per file the render manages, with
+      its digest, component, task and identity.</dd>
+    <dt>sidecar</dt><dd><code>holos.manifest.json.sha256</code>: the sha256 of the manifest bytes in
+      <code>sha256sum</code> form (F6).</dd>
+    <dt>tree</dt><dd>The <code>tree</code> field: one digest over every entry's digest and path, in
+      entry order (F5).</dd>
+    <dt>prune</dt><dd>Deleting the stale files after a successful render, before the manifest is
+      written (F7, F8).</dd>
+    <dt>stale</dt><dd>A file the previous manifest lists for a selected component that this render
+      did not write. Every file of a disabled component is stale, and so is every file of a component removed from the platform in a render without a selector.</dd>
+    <dt>write-to lock</dt><dd>An exclusive <code>flock</code> on the write-to directory itself,
+      held from before the previous manifest is read until the sidecar is written
+      (<code>manifest.Lock</code>).</dd>
+    <dt>unit</dt><dd>The engine's record of one compiled component: its TaskSet or BuildPlan, build
+      options, sinks and written files.</dd>
+  </dl>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>Return to the <a href="/docs/holos/v1beta1/codemap/">Overview</a>, or start the subsystem pages at
+    <a href="/docs/holos/v1beta1/codemap/goroutines/">Subprocesses to goroutines</a>.</p>
+  </div>
+</div>

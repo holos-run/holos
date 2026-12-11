@@ -1,0 +1,40 @@
+apiVersion: v1beta1
+kind: TaskSet
+metadata:
+  name: httpbin
+spec:
+  tasks:
+    deploy:
+      kind: Artifact
+      inputs:
+        - httpbin.gen.yaml
+      artifact:
+        path: components/httpbin/httpbin.gen.yaml
+    file-httpbin-yaml:
+      kind: File
+      output: httpbin.yaml
+      file:
+        source: httpbin.yaml
+    kustomize:
+      kind: Kustomize
+      inputs:
+        - resources.gen.yaml
+        - httpbin.yaml
+      output: httpbin.gen.yaml
+      kustomize:
+        kustomization:
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          images:
+            - name: mccutchen/go-httpbin
+          kind: Kustomization
+          labels:
+            - includeSelectors: false
+              pairs:
+                app.kubernetes.io/name: httpbin
+          patches: []
+          resources:
+            - resources.gen.yaml
+            - httpbin.yaml
+    resources:
+      kind: Resources
+      output: resources.gen.yaml
