@@ -3,7 +3,7 @@
 <!-- cspell:ignore Docsy errorf goldmark testscripts docsite relref -->
 
 This directory holds the documentation of the `holos` command line tool as Hugo
-markdown.  holos.run publishes it under the [docsite contract], whose source is
+markdown.  holos.run publishes it under the docsite contract,
 [docs/contract.md] in holos-run/holos.run.  The Docusaurus site in
 `doc/website` is frozen: its pages in `doc/md` and `doc/website/versioned_docs`
 are no longer generated or fixed.  Make every docs change here.
@@ -98,5 +98,4 @@ A release publishes the docs.  holos.run publishes the highest `vX.Y.Z` tag
 of holos-run/holos, and follows within a day of the release, after a
 maintainer merges the pull request that moves its pin.
 
-[docsite contract]: https://holos.run/docs/contract/
 [docs/contract.md]: https://github.com/holos-run/holos.run/blob/main/docs/contract.md
