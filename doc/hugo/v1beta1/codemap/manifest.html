@@ -1,0 +1,477 @@
+---
+title: "Manifest, prune and lock"
+linkTitle: "Manifest, prune and lock"
+weight: 80
+description: "A render of a v1beta1 platform records every file it manages in holos.manifest.json at the root of the write-to directory. The next render reads that record, deletes the files a selected component no longer renders, and writes a new record. An exclusive lock on the directory keeps two holos processes from doing this at once."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p><code>internal/manifest</code> owns the file format: types, path rules, encoding, strict decoding,
+    atomic writes and the directory lock (<code>manifest.go</code>, <code>lock.go</code>,
+    <code>lock_unix.go</code>). It knows nothing of components or tasks.
+    <code>internal/platform/v1beta1/engine/manifest.go</code> gathers the entries, decides what carries
+    over and prunes. The schema is in <code>api/core/v1beta1/types.go:459</code>. The design authority is
+    <code>doc/design/v1beta1/manifest.md</code>, decisions F1 to F8.</p>
+  </div>
+
+  <h2 id="mental-model">Mental model</h2>
+  <p>Holos owns exactly the paths a manifest lists. Before the manifest existed, a render kept no record
+  of what it wrote, so repositories ran <code>rm -rf</code> over part of the deploy tree before each
+  render. The manifest replaces that with a precise list.</p>
+  <ul class="feature-list">
+    <li>The previous manifest says what holos owned before this render.</li>
+    <li>The files this render wrote say what it owns now.</li>
+    <li>A file the previous manifest lists for a selected component, and this render did not write, is
+      stale. Holos deletes it.</li>
+    <li>Two digests make the record checkable with standard tools: <code>tree</code> covers the managed
+      files, and the sidecar <code>holos.manifest.json.sha256</code> covers the manifest bytes.</li>
+  </ul>
+  <p>Only <code>holos render platform</code> of a v1beta1 platform does any of this. A v1alpha5 or v1alpha6
+  platform, and <code>holos render component</code>, write no manifest, prune nothing and take no lock.
+  <code>renderPlatform.Run</code> sends a v1beta1 platform to <code>runBeta1</code> and logs at debug
+  level that a legacy platform ignores <code>--no-prune</code> (<code>internal/cli/render/render.go:68</code>).</p>
+
+  <h2 id="format">The file format</h2>
+
+  <h3 id="types">Types (F1)</h3>
+  <p>The types live in <code>api/core/v1beta1/types.go</code>. Their field order is the key order of the
+  file. The header holds no holos version and no time, so a holos upgrade that renders the same files
+  writes the same bytes.</p>
+  <dl class="kv">
+    <dt>Manifest</dt><dd><code>apiVersion</code> (<code>"v1beta1"</code>), <code>kind</code>
+      (<code>"Manifest"</code>), <code>tree</code>, <code>entries</code>. Line 459.</dd>
+    <dt>ManifestEntry</dt><dd><code>path</code>, <code>digest</code>, <code>component</code>, then
+      <code>task</code> and <code>identity</code>, both <code>omitempty</code>. Line 473.</dd>
+    <dt>Digest</dt><dd>An in-toto DigestSet with one key, <code>sha256</code>, lowercase hex. Never the
+      <code>sha256:&lt;hex&gt;</code> string form. Line 492.</dd>
+  </dl>
+  <p><code>internal/manifest/manifest.go:29</code> fixes the names: <code>Name</code> is
+  <code>holos.manifest.json</code>, <code>SidecarName</code> appends <code>.sha256</code>, and
+  <code>APIVersion</code> and <code>Kind</code> match the header.</p>
+
+  <h3 id="example">A worked example</h3>
+  <p>This is the worked example of the design doc. The instances <code>east:valkey</code> and
+  <code>west:valkey</code> render one chart with one shared <code>helm</code> run, so both entries carry
+  the same identity. <code>east:legacy</code> is a v1alpha6 component, an opaque node, so its entry has no
+  task and no identity.</p>
+<pre><code>{
+  <span class="tok-key">"apiVersion"</span>: <span class="tok-str">"v1beta1"</span>,
+  <span class="tok-key">"kind"</span>: <span class="tok-str">"Manifest"</span>,
+  <span class="tok-key">"tree"</span>: <span class="tok-str">"af80da0e5fcde35aa364d065430149892487a2f71d7396adfcf7c042a9f40bae"</span>,
+  <span class="tok-key">"entries"</span>: [
+    {
+      <span class="tok-key">"path"</span>: <span class="tok-str">"clusters/east/components/legacy/legacy.gen.yaml"</span>,
+      <span class="tok-key">"digest"</span>: {
+        <span class="tok-key">"sha256"</span>: <span class="tok-str">"98030662fb34d155edfdd255f7102b9b150a5c7fdd2e8802e2301a9c77d1056c"</span>
+      },
+      <span class="tok-key">"component"</span>: <span class="tok-str">"east:legacy"</span>
+    },
+    {
+      <span class="tok-key">"path"</span>: <span class="tok-str">"clusters/east/components/valkey/valkey.gen.yaml"</span>,
+      <span class="tok-key">"digest"</span>: {
+        <span class="tok-key">"sha256"</span>: <span class="tok-str">"b58fe32da957b7066543a116e065dc69ba1fe83ab23def14c24be4303df001d7"</span>
+      },
+      <span class="tok-key">"component"</span>: <span class="tok-str">"east:valkey"</span>,
+      <span class="tok-key">"task"</span>: <span class="tok-str">"east:valkey:helm"</span>,
+      <span class="tok-key">"identity"</span>: <span class="tok-str">"c128b3717eef5746ef2a2f0f276d789a2eeab1d06019849bd768c966a080cc78"</span>
+    },
+    {
+      <span class="tok-key">"path"</span>: <span class="tok-str">"clusters/west/components/valkey/valkey.gen.yaml"</span>,
+      <span class="tok-key">"digest"</span>: {
+        <span class="tok-key">"sha256"</span>: <span class="tok-str">"b58fe32da957b7066543a116e065dc69ba1fe83ab23def14c24be4303df001d7"</span>
+      },
+      <span class="tok-key">"component"</span>: <span class="tok-str">"west:valkey"</span>,
+      <span class="tok-key">"task"</span>: <span class="tok-str">"west:valkey:helm"</span>,
+      <span class="tok-key">"identity"</span>: <span class="tok-str">"c128b3717eef5746ef2a2f0f276d789a2eeab1d06019849bd768c966a080cc78"</span>
+    }
+  ]
+}</code></pre>
+  <p>The sidecar next to it holds one line:</p>
+<pre><code>a10f5fe38a276ddb55d4a9720f19c40e6fe15edd7d874bb8c02fff145e4c7aa3  holos.manifest.json</code></pre>
+
+  <h3 id="bytes">Byte format (F2)</h3>
+  <p><code>Encode</code> (<code>manifest.go:195</code>) fixes the bytes, so a diff of the manifest is
+  readable and its digest is reproducible. It uses <code>json.Encoder</code> with
+  <code>SetIndent("", "  ")</code> and <code>SetEscapeHTML(false)</code>. The result has a two-space
+  indent, the key order of the Go types, LF line endings and one final newline. A nil
+  <code>Entries</code> encodes as <code>"entries": []</code>. The design rejects RFC 8785 (JCS) and TUF
+  canonical JSON because both print one line, so every change touches the whole file.</p>
+
+  <h3 id="paths">Path rules (F3)</h3>
+  <p><code>CheckPath</code> (<code>manifest.go:76</code>) accepts a path only when it is valid UTF-8,
+  holds no backslash, no C0 control character and no DEL, is not empty or <code>.</code>, equals
+  <code>path.Clean(p)</code>, and passes <code>filepath.IsLocal</code> after
+  <code>filepath.FromSlash</code>. The character rule keeps the tree and sidecar line formats intact:
+  GNU <code>sha256sum</code> escapes a name that holds a backslash or a newline, which would break the
+  lines.</p>
+  <p><code>Reserved</code> (<code>manifest.go:62</code>) reports whether a path is the manifest, the
+  sidecar, the <code>.holos-new</code> temporary file of either, or a path under one of them.
+  <code>ReservedNames</code> returns a clone of that list of four names. Three places enforce the
+  rules:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>When</th><th>Where</th><th>What fails</th></tr></thead>
+    <tbody>
+      <tr><td>Graph build</td><td><code>checkManifestPath</code>, <code>engine/merge.go:161</code></td>
+        <td>A v1beta1 sink path that is reserved or breaks F3, naming the canonical task ID.</td></tr>
+      <tr><td>Graph build</td><td><code>engine/merge.go:223</code></td>
+        <td>A v1alpha5 or v1alpha6 component that declares a reserved path.</td></tr>
+      <tr><td>After the tasks ran</td><td><code>relPath</code> and <code>fileEntry</code>,
+        <code>engine/manifest.go:655</code></td>
+        <td>A file under a directory artifact, or a file an opaque node wrote, that breaks F3 or is
+        reserved. The render fails and writes no manifest.</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>New</code> (<code>manifest.go:107</code>) sorts entries by the raw bytes of their paths with
+  <code>strings.Compare</code>, runs <code>checkEntry</code> on each (path, reserved name, 64 lowercase
+  hex digits, non-empty component), then <code>checkTree</code>, which fails on a path listed twice or a
+  path under another entry's path. A file cannot be both a file and a directory.</p>
+
+  <h3 id="tree">Tree digest (F5) and sidecar (F6)</h3>
+  <p><code>Tree</code> (<code>manifest.go:184</code>) is the sha256 over the lines
+  <code>&lt;hex&gt;  &lt;path&gt;\n</code>, one for each entry, in entry order. That is the in-toto
+  <code>dirHash</code> form, printed as hex. With no entries it is the sha256 of no bytes. The tree means
+  "this set of files with this content". It does not change when only a task ID, an identity or the
+  formatting changes.</p>
+  <p><code>Sidecar</code> (<code>manifest.go:213</code>) returns <code>&lt;hex&gt;  holos.manifest.json\n</code>,
+  the GNU <code>sha256sum</code> form of the exact manifest bytes. The sidecar means "these exact
+  manifest bytes". The manifest holds no digest of itself, since a file cannot contain its own hash.</p>
+  <p>Both digests check from the write-to directory with standard tools:</p>
+<div class="terminal">
+  <div class="tbar"><i class="r"></i><i class="y"></i><i class="g"></i>
+    <span style="margin-left:.6rem;color:#6b7688">$ cd deploy</span></div>
+  <div class="tbody"><span class="c-dim">$</span> sha256sum -c holos.manifest.json.sha256
+holos.manifest.json: <span class="c-ok">OK</span>
+<span class="c-dim">$</span> jq -j '.entries[].path + "\u0000"' holos.manifest.json | xargs -0 sha256sum | sha256sum
+<span class="c-accent">af80da0e5fcde35aa364d065430149892487a2f71d7396adfcf7c042a9f40bae</span>  -</div>
+</div>
+  <p>The second command hashes the files in entry order. <code>sha256sum</code> prints exactly the tree
+  lines of F5, so hashing its output gives the tree.</p>
+  <div class="callout warn">
+    <div class="co-title">△ Caveat</div>
+    <p>After a <code>--selector</code> render, the entries of components not selected carry over without
+    a fresh hash. If one of those files was changed by hand, the tree describes the recorded content, not
+    the disk.</p>
+  </div>
+
+  <h2 id="reading">Reading the previous manifest</h2>
+  <p><code>Read</code> (<code>manifest.go:260</code>) opens the write-to directory with
+  <code>os.OpenRoot</code> and reads the manifest through it. A missing directory or a missing manifest
+  returns <code>nil, nil</code>: a first render, which prunes nothing. The file comes from disk, so
+  holos does not trust it. <code>Decode</code> (<code>manifest.go:296</code>) is strict:</p>
+  <ul class="feature-list">
+    <li><code>checkKeys</code> (<code>manifest.go:338</code>) walks the JSON tokens first and fails on a
+      key not spelled exactly as a field tag, or a key repeated in one object. <code>encoding/json</code>
+      matches keys without regard to case and keeps the last of a repeated key, so it would accept
+      both.</li>
+    <li><code>DisallowUnknownFields</code> rejects a known key at the wrong level.</li>
+    <li>A second <code>dec.Token()</code> that is not <code>io.EOF</code> means data after the
+      object.</li>
+    <li>Another <code>apiVersion</code> or <code>kind</code> fails.</li>
+    <li>Each entry runs <code>checkEntry</code>, then the whole list runs <code>checkTree</code>, the same
+      checks <code>New</code> applies.</li>
+  </ul>
+  <p><code>Read</code> returns a <code>Previous</code> with three flags: <code>SidecarMissing</code>,
+  <code>SidecarMatches</code> and <code>TreeMatches</code>. <code>engine.readPrevious</code>
+  (<code>engine/manifest.go:69</code>) turns each mismatch into a warning and changes nothing else. A
+  decode error fails the render.</p>
+
+  <h3 id="advice">Error advice</h3>
+  <p>The error tells the person what to do. When the bytes hold a line that starts a git conflict
+  (<code>hasConflictMarkers</code>, <code>manifest.go:244</code>), the message carries
+  <code>conflictAdvice</code>: take both manifest files from one side with <code>git checkout --ours</code>
+  and render, then take both from the other side with <code>git checkout --theirs</code> and render again,
+  so each render prunes the old files its side lists. Any other decode error says to restore the file
+  with <code>git checkout</code>. Both end with <code>deleteCaveat</code>: do not delete the manifest,
+  because without it holos no longer prunes the old files it lists.</p>
+
+  <h2 id="sequence">The end-of-render sequence</h2>
+  <p><code>engine.Render</code> (<code>engine/engine.go:105</code>) compiles the components first.
+  Compiling writes nothing to the write-to directory, so two renders compile CUE at the same time. Then
+  it takes the lock (line 123), reads the previous manifest (line 132), runs the graph, and calls
+  <code>writeManifest</code> (line 145). The deferred <code>Release</code> runs on every return.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 370" role="img" aria-label="The steps of a v1beta1 render from the lock to its release">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-2)"/>
+        </marker>
+      </defs>
+      <!-- lock region -->
+      <rect x="150" y="30" width="595" height="250" rx="12" fill="none" stroke="var(--accent-3)" stroke-width="1.5" stroke-dasharray="6 4"/>
+      <text class="svg-sub" x="162" y="50" style="fill:var(--accent-3)">held under DirLock: flock on the write-to dir</text>
+
+      <!-- row 1 -->
+      <rect class="svg-box" x="15" y="70" width="115" height="56" rx="8"/>
+      <text class="svg-label" x="72" y="94" text-anchor="middle">compile</text>
+      <text class="svg-sub" x="72" y="112" text-anchor="middle">no lock yet</text>
+
+      <rect x="165" y="70" width="130" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="230" y="94" text-anchor="middle" style="fill:var(--accent-2)">manifest.Lock</text>
+      <text class="svg-sub" x="230" y="112" text-anchor="middle">LOCK_EX, 10m</text>
+
+      <rect class="svg-box" x="315" y="70" width="130" height="56" rx="8"/>
+      <text class="svg-label" x="380" y="94" text-anchor="middle">readPrevious</text>
+      <text class="svg-sub" x="380" y="112" text-anchor="middle">strict decode</text>
+
+      <rect class="svg-box" x="465" y="70" width="130" height="56" rx="8"/>
+      <text class="svg-label" x="530" y="94" text-anchor="middle">run tasks</text>
+      <text class="svg-sub" x="530" y="112" text-anchor="middle">sinks write R8</text>
+
+      <rect class="svg-box" x="615" y="70" width="115" height="56" rx="8"/>
+      <text class="svg-label" x="672" y="94" text-anchor="middle">entries</text>
+      <text class="svg-sub" x="672" y="112" text-anchor="middle">hash from disk</text>
+
+      <line x1="130" y1="98" x2="165" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="295" y1="98" x2="315" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="445" y1="98" x2="465" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="595" y1="98" x2="615" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <polyline points="672,126 672,158 230,158 230,190" fill="none" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- row 2 -->
+      <rect class="svg-box" x="165" y="190" width="130" height="56" rx="8"/>
+      <text class="svg-label" x="230" y="214" text-anchor="middle">carryOver</text>
+      <text class="svg-sub" x="230" y="232" text-anchor="middle">stale vs carried</text>
+
+      <rect x="315" y="190" width="130" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="380" y="214" text-anchor="middle" style="fill:var(--accent)">1. prune</text>
+      <text class="svg-sub" x="380" y="232" text-anchor="middle">or keepStale</text>
+
+      <rect class="svg-box" x="465" y="190" width="130" height="56" rx="8"/>
+      <text class="svg-label" x="530" y="214" text-anchor="middle">New + Encode</text>
+      <text class="svg-sub" x="530" y="232" text-anchor="middle">sort, tree, F2</text>
+
+      <rect x="615" y="190" width="120" height="56" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="675" y="214" text-anchor="middle" style="fill:var(--accent)">2-3. Write</text>
+      <text class="svg-sub" x="675" y="232" text-anchor="middle">json, sha256</text>
+
+      <line x1="295" y1="218" x2="315" y2="218" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="445" y1="218" x2="465" y2="218" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="595" y1="218" x2="615" y2="218" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- release -->
+      <rect x="615" y="300" width="120" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="675" y="324" text-anchor="middle" style="fill:var(--accent-2)">Release</text>
+      <text class="svg-sub" x="675" y="342" text-anchor="middle">close the fd</text>
+      <line x1="675" y1="246" x2="675" y2="300" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- failure path -->
+      <polyline points="530,126 530,146 455,146 455,328 615,328" fill="none" stroke="var(--accent-2)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="465" y="300" style="fill:var(--accent-2)">task fails:</text>
+      <text class="svg-sub" x="465" y="316" style="fill:var(--accent-2)">no prune, old</text>
+      <text class="svg-sub" x="465" y="350" style="fill:var(--accent-2)">manifest stays</text>
+    </svg>
+    <figcaption>Everything from reading the previous manifest to writing the sidecar runs under one lock.
+    The numbered boxes are the F8 order: prune, then the manifest, then the sidecar. A failed render
+    skips straight to <code>Release</code>.</figcaption>
+  </figure>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ Load-bearing decision: the F8 order</div>
+    <p>Only after every task succeeded does holos prune, then write the manifest, then the sidecar.
+    <code>writeManifest</code> runs after <code>e.run</code> returns no error, so a failed render never
+    deletes a file and leaves the previous manifest in place. That manifest still lists every path holos
+    owned, so the next render prunes what this one would have. A crash between the manifest and the
+    sidecar leaves a sidecar that does not match; <code>sha256sum -c</code> reports it and the next
+    render writes both again.</p>
+  </div>
+
+  <h2 id="entries">Gathering entries</h2>
+  <p><code>engine.entries</code> (<code>engine/manifest.go:542</code>) walks each unit's
+  <code>Written()</code> paths, the absolute final paths each sink or opaque node recorded
+  (<code>engine/unit.go:71</code>). It hashes every file as it is on disk now that its node finished.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Writer</th><th>Entries</th><th>task</th><th>identity</th></tr></thead>
+    <tbody>
+      <tr><td>Opaque node (a v1alpha5 or v1alpha6 component in a v1beta1 platform)</td>
+        <td>One per file written</td><td>empty</td><td>empty</td></tr>
+      <tr><td>v1beta1 <code>Artifact</code> sink, file</td><td>One</td>
+        <td>The producer of the sink's input</td><td>That task's identity</td></tr>
+      <tr><td>v1beta1 <code>Artifact</code> sink, directory</td><td>One per regular file under it
+        (<code>artifactFiles</code>, line 615)</td><td>Each file's own producer</td><td>Each producer's
+        identity</td></tr>
+      <tr><td>Sink whose input no task produced</td><td>One</td><td>The sink's own ID</td>
+        <td>empty, the sink runs alone</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>unit.producer</code> (line 598) walks up the store path until it finds a task output equal to
+  the path or a directory above it. Outputs are prefix-free, so at most one task matches. The entry task
+  becomes <code>CanonicalID(u.key, producer)</code>. <code>engine.identity</code> looks up the identity
+  that <code>recordIdentity</code> stored at dispatch (<code>engine/dedupe.go:82</code>). The task named
+  is the producer, not the sink, because the sink only copies bytes.</p>
+  <p>A directory artifact, or a sink whose empty input removed its path, adds its relative path to the
+  <code>dirs</code> list. That list feeds the replaced-entry rule below.</p>
+
+  <h2 id="carry-over">Carry over and stale (F7 rule 2)</h2>
+  <p><code>carryOver</code> (<code>engine/manifest.go:496</code>) splits the previous entries three ways.
+  A first render has no previous manifest and returns nothing.</p>
+  <ol class="steps">
+    <li><b>Replaced, dropped</b> The entry is at a path this render wrote, at or under a directory
+      artifact in <code>dirs</code>, under a file this render wrote, or above one (its path is a
+      directory now). The path belongs to its new writer, whatever the old entry said.</li>
+    <li><b>Stale</b> The component is selected. <code>Config.Subset</code> is false without
+      <code>--selector</code> (<code>internal/cli/render/render.go:129</code>), so every component is
+      selected and the files of a component removed from the platform are stale. A disabled component is
+      selected and writes nothing, so its old files are stale too.</li>
+    <li><b>Carried</b> A <code>--selector</code> render did not select the component. The entry goes into
+      the new manifest unchanged and is not hashed again.</li>
+  </ol>
+
+  <h2 id="prune">Pruning (F7 rules 3 and 4)</h2>
+  <p><code>prune</code> (<code>engine/manifest.go:151</code>) opens an <code>os.Root</code> of the write-to
+  directory, builds the owned set, and calls <code>pruneFile</code> (line 388) for each stale entry. Every
+  file operation goes through the root, so no path and no symlink reaches outside the directory.</p>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ Pruning deletes files</div>
+    <p>A stale file is deleted even when someone changed it by hand. The stale entries come from a file
+    on disk, so <code>pruneFile</code> checks each path again with <code>CheckPath</code> and
+    <code>Reserved</code>: the manifest, its sidecar and their temporary files are never touched. Holos
+    never calls <code>RemoveAll</code>. The root stops an escape, not a concurrent writer that swaps a
+    checked parent for a symlink within the directory; the lock keeps other holos processes out.</p>
+  </div>
+
+  <ol class="steps">
+    <li><b>Check the path</b> A path that breaks F3 or is reserved is refused with a warning, and holos
+      stops owning it.</li>
+    <li><b>Walk the parents</b> <code>walkStale</code> (line 270) calls <code>root.Lstat</code> on each
+      parent. A symlink or non-directory parent is refused with a reason. A missing parent, or
+      <code>ENOTDIR</code>, means the file is already gone.</li>
+    <li><b>Check aliases</b> <code>owned.has</code> asks whether the stale path is another name of a file
+      this render owns. If so, it logs an info line naming both paths and leaves the file.</li>
+    <li><b>Regular files only</b> A symlink, directory or other non-regular file is left in place with a
+      warning, and the entry is dropped.</li>
+    <li><b>Hash, then remove</b> <code>rootDigest</code> streams the file through sha256, then
+      <code>root.Remove</code> deletes it. A digest that differs from the recorded one logs the hand-edit
+      warning. A file that cannot be hashed is deleted with a warning too.</li>
+    <li><b>Remove empty parents</b> <code>removeEmptyParents</code> (line 466) removes each parent deepest
+      first, passing over one already gone, stopping at the first that is not empty or not a directory,
+      and never removing the write-to directory itself.</li>
+  </ol>
+  <p>The hand-edit warning names both digests (<code>engine/manifest.go:438</code>):</p>
+<pre><code>pruned stale file &lt;path&gt; of component &lt;key&gt;, which was changed by hand: sha256 &lt;now&gt;, recorded &lt;manifest&gt;; recover it with git checkout</code></pre>
+
+  <h3 id="aliases">Alias protection</h3>
+  <p>On a case- or normalization-insensitive filesystem, a stale <code>Foo.yaml</code> can be the
+  <code>foo.yaml</code> this render just wrote. Deleting it would delete the new file. <code>ownedBy</code>
+  (line 359) therefore collects, by identity, every file this render wrote or carried over plus the four
+  reserved names that exist. <code>ownedFiles</code> (line 302) keys them two ways:</p>
+  <dl class="kv">
+    <dt>ids</dt><dd>Keyed by <code>fileID</code>. On Unix, <code>fileid_unix.go:14</code> returns
+      <code>[2]uint64{Dev, Ino}</code> from <code>syscall.Stat_t</code>, which names one file whatever
+      path reached it.</dd>
+    <dt>byKey, all</dt><dd>Used where <code>fileid_other.go:9</code> reports no identity. <code>has</code>
+      tries owned files with the same <code>foldKey</code> (lowercased NFC) first, then scans every owned
+      file, confirming each with <code>os.SameFile</code>, since a filesystem may fold names in ways
+      <code>foldKey</code> does not.</dd>
+  </dl>
+
+  <h3 id="prune-errors">Errors keep the entry</h3>
+  <p>A prune error never fails the render. An entry whose file could not be checked or deleted stays in
+  the new manifest with a warning, so holos still owns the file and the next render tries again. If the
+  root cannot be opened or the owned set cannot be built, <code>keepAll</code> keeps every stale entry. An
+  entry is dropped only when its file was deleted, was already gone, is an alias of an owned file, or was
+  refused with a warning. The summary line counts the deletes: <code>pruned 2 stale files</code>
+  (<code>engine/engine.go:155</code>).</p>
+
+  <h3 id="no-prune">--no-prune and keepStale</h3>
+  <p><code>holos render platform --no-prune</code> (<code>internal/cli/render/render.go:34</code>, default
+  false) sets <code>Config.NoPrune</code>, and <code>writeManifest</code> calls <code>keepStale</code>
+  (<code>engine/manifest.go:200</code>) instead of <code>prune</code>. It deletes nothing and removes no
+  directory. It runs the same <code>walkStale</code> and alias checks and drops an entry where pruning
+  would drop it. Each kept entry is re-hashed from disk, so the manifest records the file as it is now. A
+  changed file warns at once, with both digests and <code>the next render without --no-prune deletes
+  it</code>, because the next prune sees the new digest and does not warn again. The summary line says
+  <code>kept N stale files (--no-prune)</code>.</p>
+
+  <h2 id="write">Writing the manifest</h2>
+  <p><code>writeManifest</code> (<code>engine/manifest.go:95</code>) concatenates written, carried and
+  kept entries, builds the manifest with <code>New</code>, encodes it, and calls <code>Write</code>
+  (<code>manifest.go:386</code>). <code>Write</code> opens an <code>os.Root</code> and calls
+  <code>writeAtomic</code> (line 411) twice, manifest first, then the sidecar of those exact bytes.</p>
+  <ol class="steps">
+    <li><b>Clear the temp name</b> Remove a leftover <code>&lt;name&gt;.holos-new</code>.</li>
+    <li><b>Materialize</b> Open it with <code>O_CREATE|O_EXCL</code>, write, <code>Sync</code>, close.</li>
+    <li><b>Rename into place</b> <code>root.Rename</code>, so a reader sees the old file or the new one,
+      never a partial write.</li>
+    <li><b>Sync the directory</b> After both renames, <code>root.Open(".")</code> and <code>Sync</code>,
+      best effort, to make the renames durable.</li>
+  </ol>
+  <p>The render then logs <code>wrote deploy/holos.manifest.json: N entries, tree &lt;hex&gt;</code>,
+  naming the file relative to the platform root.</p>
+
+  <h2 id="lock">The directory lock</h2>
+  <p><code>Lock</code> (<code>internal/manifest/lock.go:54</code>) returns a <code>DirLock</code>. On Unix
+  <code>lockSupported</code> is true and <code>tryLock</code> (<code>lock_unix.go:17</code>) calls
+  <code>unix.Flock(fd, LOCK_EX|LOCK_NB)</code> on a read-only descriptor of the write-to directory itself,
+  retrying on <code>EINTR</code>. <code>EWOULDBLOCK</code> means another process holds it.</p>
+  <ul class="feature-list">
+    <li>No lock file exists, so the lock never shows in the manifest, in pruning or in
+      <code>git status</code>, and no name is reserved for it.</li>
+    <li>The kernel releases a flock when the holder exits, so the lock cannot go stale.</li>
+    <li>Go opens the descriptor close-on-exec, so a command a task runs does not inherit it.</li>
+    <li><code>Release</code> (line 143) closes the only descriptor, which releases the flock. Releasing
+      twice does nothing.</li>
+  </ul>
+
+  <h3 id="lock-wait">Waiting and timeout</h3>
+  <p>A second process logs the directory once at info level, then retries every <code>lockPoll</code>,
+  100ms. It stops when its context is done. It fails after <code>LockTimeout</code>, 10 minutes
+  (<code>lock.go:16</code>), used when <code>Config.LockTimeout</code> is not positive. No CLI flag sets
+  it. The timeout message says the lock cannot be stale and suggests <code>lsof &lt;dir&gt;</code> to
+  find the holder (<code>lock.go:135</code>).</p>
+
+  <h3 id="lock-replaced">A replaced directory</h3>
+  <p><code>Lock</code> makes the directory if it is missing, and <code>mkdirAll</code> records which
+  directories it made, deepest first. <code>Release</code> removes those while they are empty, so a failed
+  first render leaves no empty <code>deploy</code>. That creates a race: a waiter can lock a directory the
+  holder then removes, and another process can make it again. After each successful flock,
+  <code>sameDir</code> (line 193) compares the open descriptor with the path through
+  <code>os.SameFile</code>. When they differ, <code>Lock</code> drops the lock, makes and opens the
+  directory now at the path, and tries again at the next tick (line 91).</p>
+
+  <h3 id="lock-fallback">Where there is no lock</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Case</th><th>Behavior</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td>Windows and other non-Unix</td><td><code>lockSupported</code> is false; debug line, no
+        lock</td><td><code>lock_other.go:9</code></td></tr>
+      <tr><td>Filesystem refuses flock, such as some NFS mounts</td><td>Warning
+        <code>rendering without a lock</code>; the render goes on</td><td><code>lock.go:111</code></td></tr>
+      <tr><td>v1alpha5 or v1alpha6 platform, <code>holos render component</code></td><td>No lock, no
+        manifest, no prune</td><td><code>render.go:64</code></td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout warn">
+    <div class="co-title">△ Caveat</div>
+    <p>Without a lock, two renders of one directory can read the same previous manifest and prune
+    against it concurrently. The NFS fallback trades that risk for not failing a render that worked
+    before the lock existed.</p>
+  </div>
+
+  <h2 id="ci">Verification in distro CI</h2>
+  <p>holos-run/distro checks the committed manifest in <code>.github/workflows/ci.yaml</code>, in the
+  <code>holos/deploy</code> directory. It reads the manifest with <code>cue</code>, since the runner may
+  have no <code>jq</code>.</p>
+  <dl class="kv">
+    <dt>every file in deploy/ is in the manifest</dt><dd>Line 352. <code>comm -23</code> of
+      <code>git ls-files -co --exclude-standard</code> against the entry paths. A file no component renders
+      fails the job, because no render would ever prune it.</dd>
+    <dt>the manifest matches the files in deploy/</dt><dd>Line 375. <code>sha256sum -c</code> on the
+      sidecar, then <code>sha256sum -c</code> over the <code>&lt;sha256&gt;  &lt;path&gt;</code> lines of
+      every entry, then the tree recomputed from disk with paths sorted under <code>LC_ALL=C</code> and
+      compared with the recorded <code>tree</code>.</dd>
+  </dl>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>The <a href="/docs/holos/v1beta1/codemap/reference/">Reference &amp; Map</a> lists every package and file. For how
+    <code>identity</code> values come to be shared across entries, see
+    <a href="/docs/holos/v1beta1/codemap/dedupe/">Optional task dedupe</a>; for where <code>writeManifest</code> sits in a render,
+    see <a href="/docs/holos/v1beta1/codemap/engine/">The platform engine</a>.</p>
+  </div>
+</div>

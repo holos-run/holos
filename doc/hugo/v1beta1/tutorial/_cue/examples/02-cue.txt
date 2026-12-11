@@ -1,0 +1,226 @@
+# Set $HOME because:
+#   - Helm uses it for temporary files
+#   - Git requires it for setting author name/email globally
+env HOME=$WORK/.tmp
+# Make the sort order of tree the same everywhere.
+env LC_ALL=C
+# Fix the dates of the commits, so the hash of each commit is the same on every
+# run, and the page does not change when the test rewrites its files.
+env GIT_AUTHOR_DATE=2025-01-01T00:00:00+00:00
+env GIT_COMMITTER_DATE=2025-01-01T00:00:00+00:00
+chmod 0755 $WORK/update.sh
+
+# Configure git author for testscript execution
+exec git config --global user.name 'Holos Docs'
+exec git config --global user.email 'hello@holos.run'
+exec git config --global commit.gpgsign false
+
+# Remove the tutorial directory if it already exists
+exec rm -rf holos-cue-tutorial
+
+# Create and change to the tutorial directory, and then initialize the Holos platform
+exec bash -c 'bash -euo pipefail $WORK/mkdir-and-init.sh'
+cd holos-cue-tutorial
+
+# Initialize git
+exec bash -c 'bash -euo pipefail $WORK/git-init.sh'
+
+# Create the component directory
+exec bash -c 'bash -euo pipefail $WORK/mkdir-component.sh'
+
+# Combine and execute the multiline typemeta files
+exec cat $WORK/typemeta-yaml-header.sh ../typemeta-yaml-body.yaml ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+exec cat $WORK/typemeta-cue-header.sh ../typemeta-cue-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Combine and execute the multiline podinfo component header/body/trailer files
+exec cat $WORK/podinfo-component-header.sh ../podinfo-component-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Combine and execute the multiline registration header/body/trailer files
+exec cat $WORK/register-podinfo-header.sh ../register-podinfo-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Render the platform, capture stdout, and use update.sh to gate whether the
+# output file should be updated.  The page leaves out how long each step took,
+# which differs on every run.
+#
+# NOTE: The [net] condition will test whether external network access is available
+[net] exec bash -c 'bash -euo pipefail $WORK/render.sh 2>&1'
+[net] stdin stdout
+[net] exec sed -E 's/,? in [0-9.]+(ns|µs|ms|s)$//'
+[net] stdin stdout
+exec $WORK/update.sh $WORK/render-output.txt
+
+# Git commit and capture output
+exec bash -c 'bash -euo pipefail $WORK/git-commit-initial.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/git-commit-initial-output.txt
+
+# Combine and execute the multiline mixins header/body/trailer files
+exec cat $WORK/mixins-header.sh ../mixins-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# List the directory the platform has
+exec bash -c 'bash -euo pipefail $WORK/ls-platform.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/ls-platform-output.txt
+
+# List the schemas that holos init platform wrote for ExternalSecret
+exec bash -c 'bash -euo pipefail $WORK/ls-gen.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/ls-gen-output.txt
+
+# Show where the Resources field gets its schemas
+exec bash -c 'bash -euo pipefail $WORK/grep-resources.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/grep-resources-output.txt
+
+# Import a CRD with cue.
+# NOTE: The [net] condition will test whether external network access is available
+[net] exec bash -c 'bash -euo pipefail $WORK/import-crd.sh 2>&1'
+[net] stdin stdout
+exec $WORK/update.sh $WORK/import-crd-output.txt
+
+# Show the lines of the shipped file that set apiVersion and kind
+exec bash -c 'bash -euo pipefail $WORK/grep-shipped.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/grep-shipped-output.txt
+
+# Render the platform and capture output
+[net] exec bash -c 'bash -euo pipefail $WORK/render.sh 2>&1'
+[net] stdin stdout
+[net] exec sed -E 's/,? in [0-9.]+(ns|µs|ms|s)$//'
+[net] stdin stdout
+exec $WORK/update.sh $WORK/mixin-render-output.txt
+
+# Git diff and capture output
+exec bash -c 'bash -euo pipefail $WORK/git-diff.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/git.diff
+
+# Clean up the tutorial directory and tmp $HOME directory
+cd $WORK
+exec rm -rf holos-cue-tutorial
+exec rm -rf $HOME
+
+-- update.sh --
+#! /bin/bash
+set -euo pipefail
+[[ -s "$1" ]] && [[ -z "${HOLOS_UPDATE_SCRIPTS:-}" ]] && exit 0
+cat > "$1"
+-- mkdir-and-init.sh --
+mkdir holos-cue-tutorial && cd holos-cue-tutorial
+holos init platform v1beta1
+-- git-init.sh --
+git init -b main . && git add . && git commit -m "initial commit"
+-- mkdir-component.sh --
+mkdir -p components/podinfo
+-- typemeta-yaml-header.sh --
+cat <<EOF > components/podinfo/typemeta.yaml
+-- typemeta-yaml-body.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- typemeta-cue-header.sh --
+cat <<EOF > components/podinfo/typemeta.cue
+-- typemeta-cue-body.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- eof-trailer.sh --
+EOF
+-- podinfo-component-header.sh --
+cat <<EOF > components/podinfo/podinfo.cue
+-- podinfo-component-body.cue --
+package holos
+
+// export the component's TaskSet to holos
+holos: Component.TaskSet
+
+// Component is a Helm chart
+Component: #Helm & {
+	Name:      "podinfo"
+	Namespace: "default"
+	// Add metadata.namespace to all resources with kustomize.
+	KustomizeConfig: Kustomization: namespace: Namespace
+	Chart: {
+		version: "6.6.2"
+		repository: {
+			name: "podinfo"
+			url:  "https://stefanprodan.github.io/podinfo"
+		}
+	}
+}
+-- register-podinfo-header.sh --
+cat <<EOF > platform/podinfo.cue
+-- register-podinfo-body.cue --
+package holos
+
+// The key podinfo names this component in the platform.
+platform: components: podinfo: {
+	name: "podinfo"
+	path: "components/podinfo"
+}
+-- render.sh --
+holos render platform
+-- git-commit-initial.sh --
+git add . && git commit -m 'add podinfo'
+-- mixins-header.sh --
+cat <<EOF > components/podinfo/mixins.cue
+-- mixins-body.cue --
+package holos
+
+// Component fields are unified with podinfo.cue
+Component: {
+	// Concrete values are defined in podinfo.cue
+	Name:      string
+	Namespace: string
+
+	// Resources represents mix-in resources organized as a struct.
+	Resources: ExternalSecret: (Name): {
+		// Name is consistent with the component name.
+		metadata: name: Name
+		// Namespace is consistent with the component namespace.
+		metadata: namespace: Namespace
+		spec: {
+			// Ensure the target secret name is consistent.
+			target: name: metadata.name
+			// Ensure the name in the SecretStore is consistent.
+			dataFrom: [{extract: {key: metadata.name}}]
+			refreshInterval: "30s"
+			secretStoreRef: kind: "SecretStore"
+			secretStoreRef: name: "default"
+		}
+	}
+}
+-- ls-platform.sh --
+ls
+-- ls-gen.sh --
+ls cue.mod/gen/external-secrets.io/externalsecret/v1beta1
+-- grep-resources.sh --
+grep -n -E 'ExternalSecret|es "' resources.cue
+-- import-crd.sh --
+mkdir -p crd-import
+curl -fsSL -o crd-import/bundle.yaml https://raw.githubusercontent.com/external-secrets/external-secrets/v0.10.5/deploy/crds/bundle.yaml
+awk 'BEGIN {RS="\n---\n"} /name: externalsecrets.external-secrets.io/ {print}' crd-import/bundle.yaml > crd-import/crd.yaml
+cue export crd-import/crd.yaml --out json -e '[for v in spec.versions if v.name == "v1beta1" {v.schema.openAPIV3Schema}][0]' > crd-import/schema.json
+cue import -f -p v1beta1 --path '#ExternalSecret:' -o crd-import/types_gen.cue jsonschema: crd-import/schema.json
+head -n 14 crd-import/types_gen.cue
+-- grep-shipped.sh --
+grep -n -E '^[[:blank:]](apiVersion|kind): "' cue.mod/gen/external-secrets.io/externalsecret/v1beta1/types_gen.cue
+-- git-diff.sh --
+git diff -- deploy/components

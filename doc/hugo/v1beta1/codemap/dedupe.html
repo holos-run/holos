@@ -1,0 +1,402 @@
+---
+title: "Optional task dedupe"
+linkTitle: "Optional task dedupe"
+weight: 70
+description: "A task that sets dedupe: true shares one run with every task of the render that has the same identity. The first task runs. The others wait and take a copy of its output. Since holos v0.108.0 dedupe is opt-in: every task runs alone unless it asks to share."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Where it lives</div>
+    <p><code>internal/identity/identity.go</code> computes an identity: the sha256 of the RFC 8785
+    JCS form of <code>{kind, options, inputs}</code>. <code>internal/platform/v1beta1/engine/identity.go</code>
+    holds the per-kind rules, and <code>engine/dedupe.go</code> holds the memo that shares runs.
+    The chart pull, which has its own dedupe, lives in <code>engine/vendor.go</code>. The design
+    authority is <code>doc/design/v1beta1/identity.md</code>, decisions I1 to I10.</p>
+  </div>
+
+  <h2 id="opt-in">Opt-in since v0.108.0</h2>
+  <p>PR #523 (merge <code>c47be937</code>) reversed the default. Before it, v0.107.0 shared every
+  task with the same identity unless the task set <code>allowDuplicates: true</code>. The field is
+  gone with no alias. The TaskSet schema is closed, so a platform that still sets it fails CUE
+  validation with <code>allowDuplicates: field not allowed</code>
+  (<code>cmd/holos/tests/v1beta1/dedupe/helm.txt</code>).</p>
+  <p>Every <code>core.Task</code> now carries two fields (<code>api/core/v1beta1/types.go:162-174</code>):</p>
+  <dl class="kv">
+    <dt>dedupe</dt><dd><code>bool</code>, false by default (schema.md D6). True asks to share one
+    run with every task of the same identity in the render.</dd>
+    <dt>identity</dt><dd><code>string</code>, empty by default. With <code>dedupe: true</code> it
+    replaces the computed identity as the dedupe key. Without <code>dedupe: true</code> it has no
+    effect, and holos does not warn.</dd>
+  </dl>
+  <p>A Helm task also has <code>helm.pull: {dedupe, identity}</code>, the <code>core.Pull</code>
+  type at <code>types.go:271-288</code>. The chart pull is its own task of the platform graph, with
+  its own switch, apart from the <code>helm template</code> render. The core type defaults
+  <code>pull.dedupe</code> to false like every bool. The author <code>#Helm</code> wrapper sets
+  <code>Pull: dedupe: bool | *true</code>
+  (<code>internal/generate/platforms/cue.mod/pkg/github.com/holos-run/holos/api/author/v1beta1/definitions.cue:128</code>),
+  so components written with the author API share chart pulls by default. Its <code>Dedupe</code>
+  field for the render itself defaults to false (<code>api/author/v1beta1/definitions.go:107-111</code>).</p>
+  <p>The distro measured 246 tasks, 224 ran and 22 reused a run under the old opt-out default. That
+  number is history: under opt-in, a platform reuses only what it marks.</p>
+
+  <h2 id="dispatch">The dispatch decision</h2>
+  <p><code>merger.addTaskSet</code> wraps the runner of every v1beta1 task in
+  <code>engine.dedupe</code> (<code>engine/merge.go:116-127</code>). For a Helm task the wrapper sits
+  inside a closure that first resolves the chart directory, because the pull tasks are known only
+  after every component merged. The decision itself runs when the scheduler dispatches the task,
+  not when the graph is built: the chart bytes do not exist before the pull.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 450" role="img" aria-label="Dispatch decision of a v1beta1 task: dedupe flag, key choice, memo lookup">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="ahf" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--text-faint)"/>
+        </marker>
+        <marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent-2)"/>
+        </marker>
+      </defs>
+
+      <!-- start -->
+      <rect class="svg-box" x="20" y="30" width="160" height="50" rx="8"/>
+      <text class="svg-label" x="100" y="52" text-anchor="middle">Task dispatched</text>
+      <text class="svg-sub" x="100" y="69" text-anchor="middle">dispatched++</text>
+      <line x1="180" y1="55" x2="225" y2="55" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- D1 dedupe? -->
+      <polygon points="225,55 300,20 375,55 300,90" fill="var(--bg-elev)" stroke="var(--border-strong)"/>
+      <text class="svg-label" x="300" y="60" text-anchor="middle">dedupe?</text>
+
+      <!-- run alone -->
+      <rect class="svg-box" x="560" y="30" width="180" height="50" rx="8"/>
+      <text class="svg-label" x="650" y="52" text-anchor="middle">Run alone</text>
+      <text class="svg-sub" x="650" y="69" text-anchor="middle">no identity recorded</text>
+      <line x1="375" y1="55" x2="560" y2="55" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#ahf)"/>
+      <text class="svg-sub" x="468" y="47" text-anchor="middle">no, or Artifact</text>
+
+      <!-- D2 identity set? -->
+      <line x1="300" y1="90" x2="300" y2="135" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="308" y="117">yes</text>
+      <polygon points="210,170 300,135 390,170 300,205" fill="var(--bg-elev)" stroke="var(--border-strong)"/>
+      <text class="svg-label" x="300" y="175" text-anchor="middle">identity set?</text>
+
+      <!-- user key -->
+      <rect x="20" y="145" width="150" height="50" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="95" y="167" text-anchor="middle" style="fill:var(--accent-2)">User key</text>
+      <text class="svg-sub" x="95" y="184" text-anchor="middle">kind + string</text>
+      <line x1="210" y1="170" x2="170" y2="170" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="190" y="162" text-anchor="middle">yes</text>
+
+      <!-- compute -->
+      <rect x="480" y="145" width="260" height="50" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="610" y="167" text-anchor="middle" style="fill:var(--accent)">Compute identity</text>
+      <text class="svg-sub" x="610" y="184" text-anchor="middle">sha256(JCS{kind,options,inputs})</text>
+      <line x1="390" y1="170" x2="480" y2="170" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="435" y="162" text-anchor="middle">no</text>
+
+      <!-- compute -> alone -->
+      <line x1="690" y1="145" x2="690" y2="80" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#ahf)"/>
+      <text class="svg-sub" x="682" y="117" text-anchor="end">AloneError</text>
+
+      <!-- compute -> fail -->
+      <rect class="svg-box" x="560" y="250" width="180" height="50" rx="8"/>
+      <text class="svg-label" x="650" y="272" text-anchor="middle">Fail the task</text>
+      <text class="svg-sub" x="650" y="289" text-anchor="middle">Command, Kustomize</text>
+      <line x1="690" y1="195" x2="690" y2="250" stroke="var(--text-faint)" stroke-width="2" marker-end="url(#ahf)"/>
+      <text class="svg-sub" x="682" y="226" text-anchor="end">not hermetic</text>
+
+      <!-- D3 memo hit? -->
+      <polygon points="215,290 300,255 385,290 300,325" fill="var(--bg-elev)" stroke="var(--border-strong)"/>
+      <text class="svg-label" x="300" y="295" text-anchor="middle">memo hit?</text>
+      <polyline points="95,195 95,290 215,290" fill="none" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <polyline points="520,195 520,290 385,290" fill="none" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="452" y="282" text-anchor="middle">key = identity</text>
+
+      <!-- run and capture -->
+      <rect x="40" y="380" width="220" height="50" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="150" y="402" text-anchor="middle" style="fill:var(--accent)">Run and capture</text>
+      <text class="svg-sub" x="150" y="419" text-anchor="middle">owner, then close(done)</text>
+      <line x1="270" y1="315" x2="175" y2="380" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="205" y="348" text-anchor="middle">no</text>
+
+      <!-- wait and copy -->
+      <rect x="360" y="380" width="230" height="50" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="475" y="402" text-anchor="middle" style="fill:var(--accent-2)">Wait, then copy</text>
+      <text class="svg-sub" x="475" y="419" text-anchor="middle">bytes.Clone, reused++</text>
+      <line x1="330" y1="315" x2="445" y2="380" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#ah2)"/>
+      <text class="svg-sub" x="400" y="348" text-anchor="middle">yes</text>
+
+      <!-- done signal -->
+      <line x1="260" y1="405" x2="360" y2="405" stroke="var(--text-faint)" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ahf)"/>
+      <text class="svg-sub" x="310" y="398" text-anchor="middle">done</text>
+    </svg>
+    <figcaption>One wrapper decides per task: no dedupe means run alone; with dedupe the key is the
+    user string or the computed identity, and the memo either runs the task or hands it a copy.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li><b>Count the node</b> <code>engine.dispatch</code> wraps every node of the graph through
+    <code>dag.Options.Dispatch</code> and adds one to <code>memo.dispatched</code>
+    (<code>engine/dedupe.go:50-53</code>, wired at <code>engine/engine.go:235</code>). Pull tasks
+    and opaque nodes count too.</li>
+    <li><b>Pick the key</b> <code>task.identity</code> (<code>engine/identity.go:50-62</code>)
+    returns an <code>AloneError</code> for <code>dedupe</code> false and for kind
+    <code>Artifact</code>. A non-empty <code>identity</code> returns the user string and the key
+    <code>userKey(kind, user)</code>. Otherwise it calls <code>task.computed</code>, and the
+    identity is the key.</li>
+    <li><b>Handle a task with no identity</b> <code>engine.dedupe</code>
+    (<code>engine/dedupe.go:66-103</code>) returns a <code>notHermeticError</code> as is, which
+    fails the task. Any other error, an <code>AloneError</code> or a hash failure, logs
+    <code>task &lt;id&gt; runs alone: &lt;reason&gt;</code> at debug level and runs the task.</li>
+    <li><b>Record and look up</b> With an identity, <code>recordIdentity</code> stores it for the
+    manifest. Under <code>memo.mu</code> the wrapper looks up the key. A miss stores a new
+    <code>sharedRun</code> with this task as <code>owner</code>.</li>
+    <li><b>Run or reuse</b> The owner runs, captures its output, sets <code>err</code> and
+    <code>files</code>, then closes <code>done</code>. A hit calls <code>engine.reuse</code>.</li>
+  </ol>
+
+  <h2 id="identity">The computed identity</h2>
+  <p><code>identity.Of</code> (<code>internal/identity/identity.go:83-89</code>) returns the
+  lowercase hex sha256 of <code>identity.Canonical</code> (<code>:61-79</code>). Canonical encodes
+  the <code>document</code> struct <code>{kind, options, inputs}</code> with HTML escaping off,
+  then runs <code>jcs.Transform</code> from <code>github.com/gowebpki/jcs</code>. JCS sorts keys and
+  drops whitespace, so the same values always give the same bytes. A nil input list encodes as
+  <code>[]</code>.</p>
+  <dl class="kv">
+    <dt>kind</dt><dd>The task kind, such as <code>Helm</code>. Two kinds never collide on the same options.</dd>
+    <dt>options</dt><dd>The kind-specific object from the exported task JSON, picked by
+    <code>optionsField</code> (<code>engine/identity.go:33-39</code>): <code>resources</code>,
+    <code>helm</code>, <code>file</code>, <code>kustomize</code> or <code>join</code>. The engine
+    decodes the export with <code>identity.Decode</code>, which uses
+    <code>json.Decoder.UseNumber</code> (<code>engine/compile.go:236</code>).</dd>
+    <dt>inputs</dt><dd>An ordered list of <code>identity.Input</code> pairs,
+    <code>{name, digest}</code> (<code>identity.go:29-32</code>). The digest is the sha256 of a
+    file or the tree digest of a directory.</dd>
+  </dl>
+
+  <h3 id="numbers">Numbers and IsCanonicalNumber</h3>
+  <p>JCS writes every number in its IEEE 754 double form. Two distinct texts such as
+  <code>9007199254740993</code> and <code>9007199254740992</code> would collapse into one identity.
+  <code>checkNumbers</code> (<code>identity.go:110-135</code>) walks the options and asks
+  <code>IsCanonicalNumber</code> (<code>:139-149</code>) whether each <code>json.Number</code> text
+  already equals <code>jcs.NumberToJSON</code> of its parsed value. <code>1.0</code>,
+  <code>1E3</code> and <code>-0</code> fail the check. A failure returns an
+  <code>AloneError</code>, so the task runs alone. A <code>float64</code> in the options is a
+  programming error, because it means the input skipped <code>UseNumber</code>.</p>
+
+  <h3 id="trees">Tree and Dir</h3>
+  <p><code>identity.Tree</code> (<code>identity.go:156-166</code>) hashes a map of relative path to
+  file digest. It sorts the paths and hashes the lines <code>&lt;hex&gt;  &lt;path&gt;\n</code>,
+  the form of Go's dirhash <code>Hash1</code> printed as hex. A path with a newline has no line of
+  its own and returns an <code>AloneError</code>. <code>identity.Dir</code> (<code>:172-200</code>)
+  walks a directory with <code>filepath.WalkDir</code>, does not follow symlinks, and returns an
+  <code>AloneError</code> for any entry that is not a regular file.</p>
+
+  <h3 id="per-kind">Per-kind rules</h3>
+  <p><code>task.computed</code> (<code>engine/identity.go:86-124</code>) applies one rule per kind.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Kind</th><th>Options</th><th>Inputs</th></tr></thead>
+    <tbody>
+      <tr><td><code>Helm</code></td><td><code>helmOptions</code> (<code>:130-145</code>) drops
+      <code>chart.version</code> and <code>chart.repository</code>, which the chart digest replaces
+      and where <code>repository.auth</code> may hold a password. It also drops <code>pull</code>,
+      which configures the pull task, not the render.</td><td>One input named <code>chart</code>:
+      <code>identity.Dir</code> of the chart directory after the pull (<code>chartInput</code>,
+      <code>:149-158</code>).</td></tr>
+      <tr><td><code>File</code></td><td>The <code>file</code> object.</td><td>The source bytes read
+      from the component directory, named by the source path as written (<code>fileInput</code>,
+      <code>:163-170</code>). Two components that read <code>config.yaml</code> with different
+      bytes do not share.</td></tr>
+      <tr><td><code>Kustomize</code></td><td>The <code>kustomize</code> object, after
+      <code>hermetic</code> (<code>:248-305</code>) proves it reads nothing outside its inputs and
+      files.</td><td>Each declared input from the store, in declared order
+      (<code>storeInputs</code>, <code>:180-190</code>).</td></tr>
+      <tr><td><code>Join</code></td><td>The <code>join</code> object.</td><td>Each declared input
+      in declared order. Order matters: a join of <code>b, a</code> differs from <code>a, b</code>.</td></tr>
+      <tr><td><code>Resources</code></td><td>The <code>resources</code> object.</td><td>None.</td></tr>
+      <tr><td><code>Command</code></td><td colspan="2">No computed identity. Returns
+      <code>notHermeticError</code>: a command may read any file and the network.</td></tr>
+      <tr><td><code>Artifact</code>, other</td><td colspan="2">Always runs alone.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The Kustomize check is an allowlist. <code>kustomizeFields</code> (<code>:232-240</code>)
+  names the 22 top-level fields a hermetic Kustomization may use. Any other field, such as
+  <code>helmCharts</code> or <code>generators</code>, fails the check. <code>pathCheck</code>
+  requires every named path to be a clean relative path (<code>cleanPath</code>,
+  <code>:463-467</code>) that is a declared input, a key of <code>files</code>, or a path under one.
+  A <code>resources</code> entry must name a file, since kustomize reads a directory entry as a
+  root and a name shaped like <code>github.com/org/repo</code> as a git remote.
+  <code>nestedKustomization</code> (<code>:309-331</code>) rejects an input or file that is itself
+  a kustomization.</p>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ The hash runs on the bytes, after the pull</div>
+    <p>The identity comes from actual input bytes at dispatch, not from the CUE declaration. The
+    store inputs exist because their producers are predecessors. The chart exists because the pull
+    task is a predecessor of every Helm task that pulls. These edges are what make the hash sound:
+    an identity computed before the bytes exist could not tell two different charts apart.</p>
+  </div>
+
+  <h2 id="memo">The memo for the whole render</h2>
+  <p><code>memo</code> (<code>engine/dedupe.go:21-28</code>) maps a key to a
+  <code>*sharedRun</code> under one mutex. <code>newMemo</code> runs once per render in
+  <code>engine.Render</code> (<code>engine/engine.go:112</code>). The memo keeps every run until the
+  render ends. It is a singleflight in the general sense, not
+  <code>golang.org/x/sync/singleflight</code>, which forgets a key once its call returns. A task
+  dispatched after a run finished still finds it and copies at once.</p>
+  <dl class="kv">
+    <dt>owner</dt><dd>Canonical ID of the task that ran.</dd>
+    <dt>done</dt><dd>Closed when the run ends. <code>err</code> and <code>files</code> are set before.</dd>
+    <dt>files</dt><dd>The output by path relative to the output store path, <code>""</code> for a
+    file output. <code>captureOutput</code> (<code>:141-155</code>) clones every byte slice.</dd>
+  </dl>
+  <p><code>engine.reuse</code> (<code>:107-136</code>) selects on <code>done</code> and on
+  <code>ctx.Done()</code>. On success it writes a fresh <code>bytes.Clone</code> of every file into
+  the task's own output key, then adds one to <code>memo.reused</code>.</p>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ Every sharer gets its own copy</div>
+    <p>The artifact store shares <code>[]byte</code>. An alias would let a later task of one
+    component, such as a Kustomize transform, change the bytes another component reads. The owner
+    clones at capture and each sharer clones again at copy (<code>dedupe.go:129</code>).</p>
+  </div>
+
+  <h3 id="failure">Failure under R8</h3>
+  <p>A failed run fails every task that waits on it. The waiter does not return at once. It blocks
+  on <code>&lt;-ctx.Done()</code> first (<code>dedupe.go:113-118</code>), so the owner's error
+  reaches the scheduler first. <code>dag.Graph.Run</code> cancels the shared context on the first
+  failure (<code>internal/dag/run.go:55-60</code>), and the render names the task that ran, as
+  rendering.md R8 requires. The waiter's own error reads
+  <code>the run of task &lt;owner&gt;, which this task shares, failed: ...</code>.</p>
+
+  <div class="callout safety">
+    <div class="co-title">⚠ Waiting cannot deadlock</div>
+    <p>A waiting task holds its worker. The run it waits on already holds another worker, since the
+    owner stored the <code>sharedRun</code> before it ran. Concurrency 1 never waits at all: the
+    owner finishes before the next task dispatches.</p>
+  </div>
+
+  <h3 id="counters">Counters and log lines</h3>
+  <p><code>engine.Render</code> prints one info line at the end (<code>engine/engine.go:150-167</code>):</p>
+  <div class="terminal">
+    <div class="tbar"><i class="r"></i><i class="y"></i><i class="g"></i>
+      <span style="margin-left:.6rem;color:#6b7688">$ holos render platform --log-level debug</span></div>
+    <div class="tbody"><span class="c-dim">task rand:helm runs alone: dedupe is false</span>
+<span class="c-tool">task sessions:helm reused the run of task cache:helm</span>
+<span class="c-ok">rendered platform: 9 tasks, 8 ran, 1 reused a run, in &lt;duration&gt;</span></div>
+  </div>
+  <p><code>N tasks</code> is <code>memo.dispatched</code>, every node the graph ran or shared.
+  <code>M ran</code> is <code>dispatched - reused</code>. <code>K reused a run</code> is
+  <code>memo.reused</code>. The debug lines come from <code>dedupe.go:76-78</code> for a task that
+  runs alone and <code>:134</code> for a task that reused a run, with the <code>ran</code> and
+  <code>identity</code> attributes. The counts do not depend on concurrency; only which task owns a
+  run can change.</p>
+
+  <h2 id="never-shares">What never shares</h2>
+  <ul class="feature-list">
+    <li>A task with <code>dedupe</code> false, the default.</li>
+    <li>An <code>Artifact</code> sink, with or without an <code>identity</code>. Sinks write
+    platform-global paths that the merge keeps unique.</li>
+    <li>An opaque v1alpha5 or v1alpha6 node, which has no task and never enters the wrapper.</li>
+    <li>A task whose hash stops on an <code>AloneError</code>: a symlink or other non-regular file in
+    the chart, a path with a newline, a number not in JCS form, a missing input or source file.</li>
+    <li>Nothing across renders. The memo dies with the render (identity.md I7). The identity leaves
+    out the <code>helm</code> and <code>kubectl</code> binaries and the holos version, which a
+    cache across renders would need.</li>
+  </ul>
+  <p>A <code>Command</code> or a non-hermetic <code>Kustomize</code> task with <code>dedupe: true</code>
+  and no <code>identity</code> does not run alone. It fails. <code>validateTask</code> rejects the
+  Command before any task runs (<code>internal/component/v1beta1/graph.go:371</code>), so
+  <code>holos render component</code> rejects it too. The Kustomize check reads the store, so it
+  fails at dispatch through <code>notHermeticError</code> (<code>engine/identity.go:75-82</code>).
+  Failing loudly beats silently running alone: the author asked to share, and holos cannot prove the
+  share is safe.</p>
+
+  <h2 id="user-identity">A user identity</h2>
+  <p>With <code>dedupe: true</code> and a non-empty <code>identity</code>, the string replaces the
+  computed identity (identity.md I9). Holos reads none of the inputs to check it. Two tasks of one
+  kind with the same string share one run even if their values differ. In
+  <code>helm.txt</code>, <code>cache</code> and <code>big</code> set the same identity with different
+  <code>maxmemory</code> values, and <code>cache</code> renders the output of <code>big</code>.</p>
+  <p><code>userKey</code> (<code>engine/identity.go:67-69</code>) builds the memo key
+  <code>"user\x00" + kind + "\x00" + user</code>. A Command and a Helm task with the same string never
+  share, and no user key can equal a computed identity, which is 64 hex digits. The manifest records
+  the string as written, not the namespaced key. This is the only way for a <code>Command</code> or a
+  non-hermetic Kustomize task to share.</p>
+
+  <div class="callout warn">
+    <div class="co-title">△ A user identity is a promise</div>
+    <p>Holos trusts the string. Two tasks under one identity with different real inputs get one
+    output, and nothing warns. Build the string from what the output depends on, such as a chart
+    name and a digest of the values in CUE.</p>
+  </div>
+
+  <h2 id="pull">The chart pull is its own task</h2>
+  <p>For each Helm task whose chart is not committed in its <code>vendor/&lt;version&gt;/&lt;chart&gt;</code>
+  directory, <code>merger.chartDir</code> calls <code>vendors.add</code>
+  (<code>engine/merge.go:198-204</code>). <code>add</code> (<code>engine/vendor.go:139-163</code>)
+  picks a <code>pullKey</code> with exactly one field set:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>helm.pull</th><th>Key</th><th>Behavior</th></tr></thead>
+    <tbody>
+      <tr><td><code>dedupe: false</code></td><td><code>task</code>: the Helm task's canonical ID</td>
+      <td>Own pull task. Pulls and unpacks a private copy in a temp directory under
+      <code>holos/charts-tmp</code>, copies it into the vendor directory, removes the temp directory.
+      Logs <code>runs alone: dedupe is false</code>.</td></tr>
+      <tr><td><code>dedupe: true</code></td><td><code>chart</code>: (repository url, chart name,
+      chart version)</td><td>One pull task per chart key through the user chart cache. Tasks that
+      share a key must declare the same repository auth, or the merge fails.</td></tr>
+      <tr><td><code>dedupe: true</code>, <code>identity</code></td><td><code>user</code>: the string</td>
+      <td>One pull task even for two charts. The least canonical ID owns it, and its chart and auth
+      serve all. A task of another chart key reads the owner's chart from the cache, and holos writes
+      nothing to its vendor directory.</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>vendors.addNodes</code> (<code>vendor.go:228-260</code>) adds one node per key under the
+  reserved component key <code>holos.internal</code>, named <code>pull-&lt;chart&gt;-&lt;12 hex&gt;</code>
+  by <code>vendor.taskName</code>, with an edge to every Helm task that reads it. A shared pull is
+  one node with many out-edges, not a memo entry. It counts as one task that ran, never as a reuse.</p>
+
+  <h3 id="example">Worked example: three components share one pull</h3>
+  <p>Components <code>a</code>, <code>b</code> and <code>c</code> each render <code>valkey</code>
+  1.4.0 from the same repository through the author <code>#Helm</code> wrapper, with nothing in
+  <code>vendor/</code> (<code>cmd/holos/tests/v1beta1/dedupe/pull.txt</code>).</p>
+  <ol class="steps">
+    <li><b>Merge</b> Each Helm task calls <code>vendors.add</code> with <code>pull.dedupe</code>
+    true from the wrapper default. All three map to one <code>chart</code> key.</li>
+    <li><b>Vendor</b> <code>addNodes</code> adds one node,
+    <code>holos.internal:pull-valkey-&lt;digest&gt;</code>, with edges to <code>a:helm</code>,
+    <code>b:helm</code> and <code>c:helm</code>.</li>
+    <li><b>Pull</b> The node pulls into the chart cache under the sha256 of the key, unless the
+    chart is there, then copies it into all three vendor directories.</li>
+    <li><b>Render</b> The three <code>helm</code> tasks run <code>helm template</code> on their own,
+    because their render <code>dedupe</code> is false. The line reads
+    <code>rendered platform: 13 tasks, 13 ran, 0 reused a run</code>: one pull plus four tasks per
+    component.</li>
+  </ol>
+  <p>Setting <code>Dedupe: true</code> on the components with equal values would also share the
+  render. That is the <code>helm.txt</code> case, where <code>sessions:helm</code> reuses the run of
+  <code>cache:helm</code>. Its JCS document and identity
+  <code>c128b371...cc78</code> appear in the worked example of identity.md, and
+  <code>TestWorkedExample</code> in <code>internal/identity/identity_test.go</code> reproduces them.</p>
+
+  <h2 id="manifest">The identity feeds the manifest</h2>
+  <p><code>engine.recordIdentity</code> (<code>engine/manifest.go:48-55</code>) stores the identity of
+  each task that dedupes in <code>engine.identities</code>, by canonical ID. When the manifest is
+  built, each file entry sets <code>Task</code> to the task that produced its bytes and
+  <code>Identity</code> to <code>e.identity(entry.Task)</code> (<code>manifest.go:586</code>). The
+  value is the computed identity, or the user string as written. A task that ran alone has an empty
+  identity, which the JSON omits. Files from one shared run carry one identity across components,
+  so a reader of <code>holos.manifest.json</code> can see which outputs came from a single run. A
+  pull task writes no artifact and has no entry.</p>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>Read <a href="/docs/holos/v1beta1/codemap/manifest/">Manifest, prune and lock</a> for how these entries are written,
+    how stale files are pruned, and how the write-to lock guards the render. The scheduler that
+    dispatches each task is on <a href="/docs/holos/v1beta1/codemap/dag/">The DAG scheduler</a>.</p>
+  </div>
+</div>

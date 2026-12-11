@@ -1,0 +1,240 @@
+---
+title: "Code map: holos v1beta1"
+linkTitle: "Code map: holos v1beta1"
+weight: 10
+description: "holos renders Kubernetes manifests from CUE. A v1beta1 platform renders in one process as one graph of tasks: every component compiles in a goroutine, every task joins one platform-wide DAG, and a bounded scheduler runs it. This map shows how that works at holos v0.108.1, from the version switch at the top of the CLI down to the manifest that each render writes."
+---
+<div class="codemap">
+<div class="callout note">
+    <div class="co-title">◆ Snapshot</div>
+    <p>Generated 2026-12-07 against commit <code>72694c4b</code> (tag <code>v0.108.1</code>) on
+    branch <code>main</code> of <code>github.com/holos-run/holos</code>, with a clean working
+    tree. Commits after this one may make parts of this map stale.</p>
+  </div>
+
+  <div class="callout warn">
+    <div class="co-title">△ Scope</div>
+    <p>This map covers the v1beta1 render path. It shows the v1alpha5 and v1alpha6 code only where
+    it meets v1beta1: at the version switches, and as opaque nodes in a v1beta1 graph. The source
+    was read, not run, for this map.</p>
+  </div>
+
+  <h2 id="model">The mental model</h2>
+  <p>
+    A platform lists component instances by key. A v1beta1 component exports a
+    <code>TaskSet</code>: a struct of named tasks such as <code>Helm</code>,
+    <code>Kustomize</code>, <code>Command</code> and <code>Artifact</code>. Edges come from
+    matching one task's <code>output</code> to another's <code>inputs</code>, plus explicit
+    <code>dependsOn</code>. <code>holos render platform</code> compiles every component at once,
+    merges all the TaskSets into one graph keyed by <code>&lt;component-key&gt;:&lt;task&gt;</code>,
+    runs the graph, and records what it wrote.
+  </p>
+  <ul class="feature-list">
+    <li>Components compile in goroutines, each with its own <code>cue.Context</code>. No
+      subprocess per component (rendering.md R9).</li>
+    <li>Tasks run on one scheduler in <code>internal/dag</code>: Kahn's algorithm over a min-heap
+      ready queue by ID, bounded concurrency, fail fast (R7, R8).</li>
+    <li>Dedupe is opt-in. A task with <code>dedupe: true</code> shares one run with every task of
+      the same identity in the render. The default is <code>false</code>.</li>
+    <li>Every render writes <code>holos.manifest.json</code> and its sidecar
+      <code>holos.manifest.json.sha256</code>, prunes stale files, and holds a lock on the
+      write-to directory.</li>
+    <li>v1alpha5 and v1alpha6 platforms render as before: one <code>holos render component</code>
+      subprocess per component, no manifest, no pruning.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 760 320" role="img" aria-label="holos render platform loads the platform, then a v1beta1 platform renders in one process through compile, merge, vendor, run, dedupe and write steps into the write-to directory">
+      <defs>
+        <marker id="ah" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/>
+        </marker>
+        <marker id="ah2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="var(--text-faint)"/>
+        </marker>
+      </defs>
+
+      <rect class="svg-box" x="20" y="30" width="150" height="56" rx="8"/>
+      <text class="svg-label" x="95" y="54" text-anchor="middle">holos CLI</text>
+      <text class="svg-sub" x="95" y="72" text-anchor="middle">render platform</text>
+
+      <rect class="svg-box" x="20" y="120" width="150" height="56" rx="8"/>
+      <text class="svg-label" x="95" y="144" text-anchor="middle">Platform.Load</text>
+      <text class="svg-sub" x="95" y="162" text-anchor="middle">typemeta switch</text>
+
+      <rect class="svg-box" x="20" y="230" width="150" height="56" rx="8" stroke-dasharray="5 4"/>
+      <text class="svg-label" x="95" y="254" text-anchor="middle">v1alpha5/6</text>
+      <text class="svg-sub" x="95" y="272" text-anchor="middle">subprocess each</text>
+
+      <line x1="95" y1="86" x2="95" y2="118" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="95" y1="176" x2="95" y2="228" stroke="var(--text-faint)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah2)"/>
+      <line x1="170" y1="140" x2="218" y2="92" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <text class="svg-sub" x="150" y="112" style="fill:var(--accent)">v1beta1</text>
+
+      <rect x="200" y="14" width="540" height="296" rx="10" fill="none" stroke="var(--accent)" stroke-dasharray="6 4"/>
+      <text class="svg-sub" x="212" y="32" style="fill:var(--accent)">engine.Render: one process</text>
+
+      <rect x="220" y="50" width="150" height="60" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="295" y="76" text-anchor="middle" style="fill:var(--accent)">Compile</text>
+      <text class="svg-sub" x="295" y="94" text-anchor="middle">goroutine each</text>
+      <rect class="svg-box" x="400" y="50" width="150" height="60" rx="8"/>
+      <text class="svg-label" x="475" y="76" text-anchor="middle">Merge</text>
+      <text class="svg-sub" x="475" y="94" text-anchor="middle">one dag.Graph</text>
+      <rect class="svg-box" x="580" y="50" width="140" height="60" rx="8"/>
+      <text class="svg-label" x="650" y="76" text-anchor="middle">Vendor</text>
+      <text class="svg-sub" x="650" y="94" text-anchor="middle">pull nodes</text>
+
+      <rect x="580" y="150" width="140" height="60" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+      <text class="svg-label" x="650" y="176" text-anchor="middle" style="fill:var(--accent)">Run</text>
+      <text class="svg-sub" x="650" y="194" text-anchor="middle">Kahn, min-heap</text>
+      <rect class="svg-box" x="400" y="150" width="150" height="60" rx="8" stroke-dasharray="5 4"/>
+      <text class="svg-label" x="475" y="176" text-anchor="middle">Dedupe</text>
+      <text class="svg-sub" x="475" y="194" text-anchor="middle">dedupe: true only</text>
+      <rect class="svg-box" x="220" y="150" width="150" height="60" rx="8"/>
+      <text class="svg-label" x="295" y="176" text-anchor="middle">Write</text>
+      <text class="svg-sub" x="295" y="194" text-anchor="middle">atomic sinks</text>
+
+      <rect x="220" y="240" width="320" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+      <text class="svg-label" x="380" y="264" text-anchor="middle" style="fill:var(--accent-2)">write-to directory</text>
+      <text class="svg-sub" x="380" y="282" text-anchor="middle">files, holos.manifest.json, .sha256</text>
+      <rect class="svg-box" x="580" y="240" width="140" height="56" rx="8"/>
+      <text class="svg-label" x="650" y="264" text-anchor="middle">flock</text>
+      <text class="svg-sub" x="650" y="282" text-anchor="middle">on write-to dir</text>
+
+      <line x1="370" y1="80" x2="398" y2="80" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="550" y1="80" x2="578" y2="80" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="650" y1="110" x2="650" y2="148" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="580" y1="180" x2="552" y2="180" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="400" y1="180" x2="372" y2="180" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="295" y1="210" x2="295" y2="238" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+      <line x1="580" y1="268" x2="542" y2="268" stroke="var(--text-faint)" stroke-width="2" stroke-dasharray="5 4"/>
+    </svg>
+    <figcaption>The type meta of the platform picks the path. A v1beta1 platform compiles, merges, pulls charts, runs and writes in one process; v1alpha5 and v1alpha6 keep a subprocess per component.</figcaption>
+  </figure>
+
+  <h2 id="render">A render, end to end</h2>
+  <div class="terminal">
+    <div class="tbar"><i class="r"></i><i class="y"></i><i class="g"></i>
+      <span style="margin-left:.6rem;color:#6b7688">$ holos render platform --concurrency 8</span></div>
+    <div class="tbody"><span class="c-tool">-&gt; Platform.Load</span>      typemeta.yaml says v1beta1    <span class="c-dim">platform.go:168</span>
+<span class="c-tool">-&gt; compile</span>            one goroutine per component   <span class="c-dim">engine/compile.go:37</span>
+<span class="c-tool">-&gt; manifest.Lock</span>      flock on the write-to dir     <span class="c-dim">manifest/lock.go:54</span>
+<span class="c-tool">-&gt; readPrevious</span>       previous holos.manifest.json  <span class="c-dim">engine/manifest.go:69</span>
+<span class="c-tool">-&gt; merge</span>              one graph, canonical IDs      <span class="c-dim">engine/merge.go:53</span>
+<span class="c-tool">-&gt; run</span>                dag.Graph.Run                 <span class="c-ok">rendered &lt;component&gt; in ...</span>
+<span class="c-tool">-&gt; writeManifest</span>      prune, manifest, sidecar      <span class="c-dim">engine/manifest.go:95</span>
+<span class="c-ok">rendered platform: N tasks, M ran, K reused a run, in 1.2s</span></div>
+  </div>
+  <p class="small">This block is a summary of the phases with the source of each. Only the last
+  line has the form of real output; it comes from <code>internal/cli/render/long-render-platform.txt</code>.</p>
+
+  <h2 id="releases">Releases</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Release</th><th>Commit</th><th>What changed for v1beta1</th></tr></thead>
+    <tbody>
+      <tr><td><code>v0.107.0</code></td><td><code>19ae8b13</code></td><td>Introduces the platform
+        graph: component keys (#509), one platform-wide task graph (#510), task identity and shared
+        runs (#513), the manifest (#514), the write-to lock (#515), pruning (#516) and
+        <code>--no-prune</code> (#518). In this release every task with the same identity shares a
+        run.</td></tr>
+      <tr><td><code>v0.108.0</code></td><td><code>0d3221fd</code></td><td>Makes dedupe opt-in
+        (#523, merge <code>c47be937</code>). <code>dedupe</code> is <code>false</code> by default,
+        a task gets a user <code>identity</code> string, and the chart pull becomes a task with its
+        own <code>helm.pull.dedupe</code>, which the author <code>#Helm</code> wrapper sets to
+        <code>true</code>. It also tracks CUE master for two evaluator fixes (#522) and honors an
+        absolute <code>--write-to</code> in <code>holos render component</code> (#521).</td></tr>
+      <tr><td><code>v0.108.1</code></td><td><code>72694c4b</code></td><td>Changes one error
+        message (#526). A platform whose <code>spec.components</code> is a v1beta1 struct, but whose
+        <code>typemeta.yaml</code> says v1alpha6 or is missing, now fails in a few lines that name
+        the type meta file, not in a 97 KB CUE decode error (<code>checkComponentsStruct</code>,
+        <code>internal/platform/platform.go:209</code>). A platform that renders with v0.108.0
+        renders the same.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="distro">Where it runs</h2>
+  <p>
+    holos-run/distro renders as a v1beta1 platform. Its <code>holos/platform/typemeta.yaml</code>
+    declares v1beta1, and its committed <code>holos/deploy/holos.manifest.json</code> lists files
+    from 197 component instances across five clusters: cartography, marina, shipyard, tidepool and
+    treasury. distro keys each instance <code>&lt;cluster&gt;:&lt;name&gt;</code>, so one component
+    path renders once per cluster. Several holos changes exist for distro's sake, such as shared
+    artifact directories for legacy components (#511) and the CUE pin.
+  </p>
+
+  <h2 id="stack">Tech stack</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Concern</th><th>Choice</th></tr></thead>
+    <tbody>
+      <tr><td>Language</td><td>Go 1.27 (<code>go 1.27.0</code> in <code>go.mod</code>), module
+        <code>github.com/holos-run/holos</code>, CLI on <code>spf13/cobra</code></td></tr>
+      <tr><td>Configuration</td><td><code>cuelang.org/go v0.19.0-0.dev.0.20261204105454-efccc26b4e45</code>,
+        pinned to CUE master at <code>efccc26b4e45</code> for two v0.18.0 evaluator regressions
+        that break distro: a false cyclic reference under a guard on a disjunction, and
+        cue-lang/cue#4595 (commit <code>e7dae632</code>). Neither fix is in a release yet.</td></tr>
+      <tr><td>Helm</td><td><code>helm.sh/helm/v3</code> pulls charts (<code>internal/helm</code>);
+        the <code>helm template</code> binary on <code>PATH</code> renders them
+        (<code>internal/component/v1beta1/helm.go:153</code>)</td></tr>
+      <tr><td>Kustomize</td><td><code>kubectl kustomize</code> on <code>PATH</code>
+        (<code>internal/component/v1beta1/task.go:217</code>)</td></tr>
+      <tr><td>Scheduling</td><td><code>container/heap</code> and <code>golang.org/x/sync/errgroup</code>
+        in <code>internal/dag</code></td></tr>
+      <tr><td>Task identity</td><td><code>github.com/gowebpki/jcs</code>: RFC 8785 JSON
+        canonicalization, then sha256 (<code>internal/identity</code>)</td></tr>
+      <tr><td>Write-to lock</td><td><code>golang.org/x/sys/unix</code> <code>Flock</code> on the
+        directory itself (<code>internal/manifest/lock_unix.go</code>); no lock on Windows</td></tr>
+      <tr><td>Tests</td><td><code>rogpeppe/go-internal</code> testscript under
+        <code>cmd/holos/tests/v1beta1/</code>, plus colocated unit tests</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2 id="pages">The pages</h2>
+  <div class="card-grid">
+    <a class="card" href="/docs/holos/v1beta1/codemap/architecture/">
+      <div class="card-ix">01 · START HERE</div>
+      <h4>Architecture</h4>
+      <p>The version switches, the package layers, and the render flow of v1beta1 against v1alpha6.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/goroutines/">
+      <div class="card-ix">02 · THE MOVE</div>
+      <h4>Subprocesses to goroutines</h4>
+      <p>Why v1alpha6 forks one process per component, and how v1beta1 compiles in goroutines instead.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/dag/">
+      <div class="card-ix">03 · THE MOVE</div>
+      <h4>The DAG scheduler</h4>
+      <p><code>internal/dag</code>: Kahn's algorithm, a min-heap ready queue, bounded workers, fail fast.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/tasksets/">
+      <div class="card-ix">04 · THE ENGINE</div>
+      <h4>TaskSets and tasks</h4>
+      <p>The core schema, the task kinds, edge derivation and the atomic Artifact sink.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/engine/">
+      <div class="card-ix">05 · THE ENGINE</div>
+      <h4>The platform engine</h4>
+      <p>Compile, merge, vendor, run and write: one platform-wide graph with canonical task IDs.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/dedupe/">
+      <div class="card-ix">06 · THE ENGINE</div>
+      <h4>Optional task dedupe</h4>
+      <p>Task identity, the memo of shared runs, user identities and the chart pull task.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/manifest/">
+      <div class="card-ix">07 · THE ENGINE</div>
+      <h4>Manifest, prune and lock</h4>
+      <p><code>holos.manifest.json</code>, its sidecar, stale file pruning and the write-to lock.</p>
+    </a>
+    <a class="card" href="/docs/holos/v1beta1/codemap/reference/">
+      <div class="card-ix">08 · REFERENCE</div>
+      <h4>Reference &amp; Map</h4>
+      <p>CLI flags, a file map by package, key types, design decision IDs, tests and a glossary.</p>
+    </a>
+  </div>
+
+  <div class="callout tip">
+    <div class="co-title">▸ Next</div>
+    <p>Read <a href="/docs/holos/v1beta1/codemap/architecture/">Architecture</a> for the compatibility boundary and the
+    package layers before the subsystem pages.</p>
+  </div>
+</div>

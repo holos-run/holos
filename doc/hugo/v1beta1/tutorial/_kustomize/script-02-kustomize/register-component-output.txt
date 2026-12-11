@@ -1,0 +1,3 @@
+rendered httpbin
+wrote deploy/holos.manifest.json: 1 entry, tree 36778810c59a7aa4423ecc6f9d1562c190581f81ae458f3b8938f202846f3bf9
+rendered platform: 4 tasks, 4 ran, 0 reused a run

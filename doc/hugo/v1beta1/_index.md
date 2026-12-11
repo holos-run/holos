@@ -11,3 +11,9 @@ set `dedupe: true` and do the same work share one run.  The render records the f
   or v1alpha6 platform to v1beta1.
 - Read the [schema reference]({{< relref "./api/_index.md" >}}) for the
   `TaskSet`, `Task` and `Platform` types.
+- Follow the [tutorial]({{< relref "./tutorial/_index.md" >}}) to learn
+  Holos by hand, one command at a time.
+- Read the [topics]({{< relref "./topics/_index.md" >}}) for the ideas
+  behind Holos.
+- Read the [code map]({{< relref "./codemap/_index.html" >}}) for how the
+  v1beta1 render works inside `holos`.

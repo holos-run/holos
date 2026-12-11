@@ -2,6 +2,7 @@
 title: example-component
 toc_hide: true
 hide_summary: true
+docsite: false
 ---
 Create a directory for the example `podinfo` component we'll use to render
 platform manifests.

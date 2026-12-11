@@ -1,0 +1,16 @@
+podinfo: namespace.default.deployment.podinfo.spec.template.spec.containers.0.resources.limits: conflicting values null and {[string]:"k8s.io/apimachinery/pkg/api/resource".#Quantity} (mismatched types null and struct):
+podinfo:     ./cue.mod/gen/k8s.io/api/apps/v1/types_go_gen.cue:355:9
+podinfo:     ./cue.mod/gen/k8s.io/api/apps/v1/types_go_gen.cue:376:12
+podinfo:     ./cue.mod/gen/k8s.io/api/core/v1/types_go_gen.cue:2,840:11
+podinfo:     ./cue.mod/gen/k8s.io/api/core/v1/types_go_gen.cue:2,968:14
+podinfo:     ./cue.mod/gen/k8s.io/api/core/v1/types_go_gen.cue:3,882:18
+podinfo:     ./cue.mod/gen/k8s.io/api/core/v1/types_go_gen.cue:5,027:9
+podinfo:     ./cue.mod/gen/k8s.io/api/core/v1/types_go_gen.cue:6,407:16
+podinfo:     ./policy/validation-schema.cue:10:12
+podinfo:     ./policy/validation-schema.cue:11:25
+podinfo:     ./policy/validation-schema.cue:17:24
+podinfo:     ../holos.render/podinfo.gen.yaml:104:19
+podinfo: terminating because of errors
+error at v1beta1/engine/engine.go:240: task podinfo:validate failed: could not run command: component/v1beta1/task.go:303: command failed:
+	holos 'cue' 'vet' './policy' '--path="namespace"' '--path=metadata.namespace' '--path=strings.ToLower(kind)' '--path=metadata.name' '/tmp/holos.render/podinfo.gen.yaml'
+	exit status 1

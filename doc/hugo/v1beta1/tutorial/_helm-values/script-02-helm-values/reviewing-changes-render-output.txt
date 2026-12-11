@@ -1,0 +1,4 @@
+rendered blackbox
+rendered prometheus
+wrote deploy/holos.manifest.json: 2 entries, tree 90b3d7cc7bf43777842c5b2ea122af0152687f25475de7f993ad8d323815e9c8
+rendered platform: 8 tasks, 8 ran, 0 reused a run

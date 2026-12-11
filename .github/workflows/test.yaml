@@ -41,3 +41,20 @@ jobs:
 
       - name: Test
         run: ./scripts/test
+
+  docsite:
+    name: docsite check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: docsite check
+        run: go tool docsite check doc/hugo

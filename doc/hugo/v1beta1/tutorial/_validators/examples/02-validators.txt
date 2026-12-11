@@ -1,0 +1,314 @@
+# Set $HOME because:
+#   - Helm uses it for temporary files
+#   - Git requires it for setting author name/email globally
+env HOME=$WORK/.tmp
+# Make the sort order of tree the same everywhere.
+env LC_ALL=C
+# Fix the dates of the commits, so the hash of each commit is the same on every
+# run, and the page does not change when the test rewrites its files.
+env GIT_AUTHOR_DATE=2025-01-01T00:00:00+00:00
+env GIT_COMMITTER_DATE=2025-01-01T00:00:00+00:00
+chmod 0755 $WORK/update.sh
+
+# Configure git author for testscript execution
+exec git config --global user.name 'Holos Docs'
+exec git config --global user.email 'hello@holos.run'
+exec git config --global commit.gpgsign false
+
+# Remove the tutorial directory if it already exists
+exec rm -rf holos-validators-tutorial
+
+# Create and change to the tutorial directory, and then initialize the Holos platform
+exec bash -c 'bash -euo pipefail $WORK/mkdir-and-init.sh'
+cd holos-validators-tutorial
+
+# Initialize git
+exec bash -c 'bash -euo pipefail $WORK/git-init.sh'
+
+# Create the component directory
+exec bash -c 'bash -euo pipefail $WORK/mkdir-component.sh'
+
+# Combine and execute the multiline typemeta files
+exec cat $WORK/typemeta-yaml-header.sh ../typemeta-yaml-body.yaml ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+exec cat $WORK/typemeta-cue-header.sh ../typemeta-cue-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Combine and execute the multiline podinfo component header/body/trailer files
+exec cat $WORK/podinfo-component-header.sh ../podinfo-component-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Combine and execute the multiline registration header/body/trailer files
+exec cat $WORK/register-podinfo-header.sh ../register-podinfo-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Render the platform, capture stdout, and use update.sh to gate whether the
+# output file should be updated.  normalize.sed leaves out how long each step
+# took and the names of the temporary directories, which differ on every run.
+#
+# NOTE: The [net] condition will test whether external network access is available
+[net] exec bash -c 'bash -euo pipefail $WORK/render.sh 2>&1'
+[net] stdin stdout
+[net] exec sed -E -f $WORK/normalize.sed
+[net] stdin stdout
+[net] exec awk -f $WORK/normalize.awk
+[net] stdin stdout
+exec $WORK/update.sh $WORK/render-output.txt
+
+# Git commit and capture output
+exec bash -c 'bash -euo pipefail $WORK/git-commit-initial.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/git-commit-initial-output.txt
+
+# Write the policy
+exec bash -c 'bash -euo pipefail $WORK/mkdir-policy.sh'
+exec cat $WORK/policy-header.sh ../policy-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Write the validate task at the root of the platform
+exec cat $WORK/validators-header.sh ../validators-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Render the platform, which fails on the null limits
+! exec bash -c 'bash -uo pipefail $WORK/render.sh 2>&1'
+stdin stdout
+exec sed -E -f $WORK/normalize.sed
+stdin stdout
+exec awk -f $WORK/normalize.awk
+stdin stdout
+exec $WORK/update.sh $WORK/render-fail-output.txt
+
+# Patch the null limits
+exec cat $WORK/patch-header.sh ../patch-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Render the platform, which passes
+[net] exec bash -c 'bash -euo pipefail $WORK/render.sh 2>&1'
+[net] stdin stdout
+[net] exec sed -E -f $WORK/normalize.sed
+[net] stdin stdout
+[net] exec awk -f $WORK/normalize.awk
+[net] stdin stdout
+exec $WORK/update.sh $WORK/render-pass-output.txt
+
+# Show the TaskSet
+exec bash -c 'bash -euo pipefail $WORK/show-buildplans.sh'
+stdin stdout
+exec sed -E -f $WORK/normalize.sed
+stdin stdout
+exec awk -f $WORK/normalize.awk
+stdin stdout
+exec $WORK/update.sh $WORK/taskset-output.yaml
+
+# Mix in a Secret
+exec cat $WORK/secret-header.sh ../secret-body.cue ../eof-trailer.sh
+stdin stdout
+exec bash -xeuo pipefail
+
+# Render the platform, which fails on the Secret
+! exec bash -c 'bash -uo pipefail $WORK/render.sh 2>&1'
+stdin stdout
+exec sed -E -f $WORK/normalize.sed
+stdin stdout
+exec awk -f $WORK/normalize.awk
+stdin stdout
+exec $WORK/update.sh $WORK/secret-fail-output.txt
+
+# The deployed file still has no Secret
+exec bash -c 'bash -euo pipefail $WORK/grep-secret.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/grep-secret-output.txt
+
+# Remove the Secret
+exec bash -c 'bash -euo pipefail $WORK/rm-secret.sh'
+
+# Git diff and capture output
+exec bash -c 'bash -euo pipefail $WORK/git-diff.sh'
+stdin stdout
+exec $WORK/update.sh $WORK/git.diff
+
+# Clean up the tutorial directory and tmp $HOME directory
+cd $WORK
+exec rm -rf holos-validators-tutorial
+exec rm -rf $HOME
+
+-- update.sh --
+#! /bin/bash
+set -euo pipefail
+[[ -s "$1" ]] && [[ -z "${HOLOS_UPDATE_SCRIPTS:-}" ]] && exit 0
+cat > "$1"
+-- mkdir-and-init.sh --
+mkdir holos-validators-tutorial && cd holos-validators-tutorial
+holos init platform v1beta1
+-- git-init.sh --
+git init -b main . && git add . && git commit -m "initial commit"
+-- git-commit-initial.sh --
+git add . && git commit -m 'add podinfo'
+-- mkdir-component.sh --
+mkdir -p components/podinfo
+-- typemeta-yaml-header.sh --
+cat <<EOF > components/podinfo/typemeta.yaml
+-- typemeta-yaml-body.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- typemeta-cue-header.sh --
+cat <<EOF > components/podinfo/typemeta.cue
+-- typemeta-cue-body.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- eof-trailer.sh --
+EOF
+-- podinfo-component-header.sh --
+cat <<EOF > components/podinfo/podinfo.cue
+-- podinfo-component-body.cue --
+package holos
+
+// export the component's TaskSet to holos
+holos: Component.TaskSet
+
+// Component is a Helm chart
+Component: #Helm & {
+	Name:      "podinfo"
+	Namespace: "default"
+	// Add metadata.namespace to all resources with kustomize.
+	KustomizeConfig: Kustomization: namespace: Namespace
+	Chart: {
+		version: "6.6.2"
+		repository: {
+			name: "podinfo"
+			url:  "https://stefanprodan.github.io/podinfo"
+		}
+	}
+}
+-- register-podinfo-header.sh --
+cat <<EOF > platform/podinfo.cue
+-- register-podinfo-body.cue --
+package holos
+
+// The key podinfo names this component in the platform.
+platform: components: podinfo: {
+	name: "podinfo"
+	path: "components/podinfo"
+}
+-- render.sh --
+holos render platform
+-- mkdir-policy.sh --
+mkdir -p policy
+-- policy-header.sh --
+cat <<'EOF' > policy/validation-schema.cue
+-- policy-body.cue --
+package policy
+
+import apps "k8s.io/api/apps/v1"
+
+// Organize by kind then name to avoid conflicts.
+kind: [KIND=string]: [NAME=string]: {...}
+
+// Useful when one component manages the same resource kind and name across
+// multiple namespaces.
+let KIND = kind
+namespace: [NS=string]: KIND
+
+// Block Secret resources. kind will not unify with "Secret"
+kind: secret: [NAME=string]: kind: "Use an ExternalSecret instead.  Forbidden by security policy.  secret/\(NAME)"
+
+// Validate Deployment against Kubernetes type definitions.
+kind: deployment: [_]: apps.#Deployment
+-- validators-header.sh --
+cat <<'EOF' > validators.cue
+-- validators-body.cue --
+package holos
+
+// Configure all component kinds to validate against the policy directory.
+#ComponentConfig: {
+	Name: _
+	Tasks: {
+		// The validate task runs holos cue vet on the rendered manifest.
+		validate: {
+			kind: "Command"
+			// The manifest the component renders.
+			inputs: ["\(Name).gen.yaml"]
+			// Note --path maps each resource to a top level field named by the kind.
+			command: args: [
+				holos.buildContext.holosExecutable,
+				"cue",
+				"vet",
+				"./policy",
+				"--path=\"namespace\"",
+				"--path=metadata.namespace",
+				"--path=strings.ToLower(kind)",
+				"--path=metadata.name",
+				"\(holos.buildContext.tempDir)/\(Name).gen.yaml",
+			]
+		}
+		// Write the deployed file only after the validate task passes.
+		deploy: dependsOn: validate: {}
+	}
+}
+-- patch-header.sh --
+cat <<'EOF' > components/podinfo/patch.cue
+-- patch-body.cue --
+package holos
+
+import "encoding/yaml"
+
+Component: KustomizeConfig: Kustomization: {
+	_patches: limits: {
+		target: kind: "Deployment"
+		patch: yaml.Marshal([{
+			op:    "test"
+			path:  "/spec/template/spec/containers/0/resources/limits"
+			value: null
+		}, {
+			op:   "replace"
+			path: "/spec/template/spec/containers/0/resources/limits"
+			value: {}
+		}])
+	}
+	patches: [for x in _patches {x}]
+}
+-- secret-header.sh --
+cat <<'EOF' > components/podinfo/secret.cue
+-- secret-body.cue --
+package holos
+
+Component: Resources: Secret: example: metadata: name: "example"
+-- show-buildplans.sh --
+holos show buildplans | sed '/^buildContext:/,$d'
+-- grep-secret.sh --
+grep -c '^kind: Secret' deploy/components/podinfo/podinfo.gen.yaml || true
+-- rm-secret.sh --
+rm components/podinfo/secret.cue
+-- git-diff.sh --
+git diff -- deploy/components
+-- normalize.sed --
+# Leave out how long each step took.
+s/,? in [0-9.]+(ns|µs|ms|s)$//
+# Name the temporary directory of the render the same on every machine.
+s#(\.\./)+[^ ']*holos\.render[0-9]+#../holos.render#g
+s#/[^ ']*/holos\.render[0-9]+#/tmp/holos.render#g
+# Leave out where the holos executable is.
+s#/[^ ']*/holos( |'|$)#holos\1#g
+-- normalize.awk --
+# Holos sorts the lines that name a file by their path, so the line for the
+# temporary copy of the manifest is at a place that depends on TMPDIR.  Print it
+# after the other position lines, just before the line that ends the list.
+/^podinfo: +\.\.\/holos\.render\// { held = $0; next }
+/^podinfo: terminating because of errors/ && held != "" { print held; held = "" }
+{ print }

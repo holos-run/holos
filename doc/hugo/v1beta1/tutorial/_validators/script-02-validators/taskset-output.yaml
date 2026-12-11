@@ -1,0 +1,72 @@
+apiVersion: v1beta1
+kind: TaskSet
+metadata:
+  name: podinfo
+spec:
+  tasks:
+    deploy:
+      kind: Artifact
+      dependsOn:
+        validate: {}
+      inputs:
+        - podinfo.gen.yaml
+      artifact:
+        path: components/podinfo/podinfo.gen.yaml
+    helm:
+      kind: Helm
+      output: helm.gen.yaml
+      helm:
+        chart:
+          name: podinfo
+          version: 6.6.2
+          release: podinfo
+          repository:
+            name: podinfo
+            url: https://stefanprodan.github.io/podinfo
+        values: {}
+        namespace: default
+        pull:
+          dedupe: true
+    kustomize:
+      kind: Kustomize
+      inputs:
+        - helm.gen.yaml
+        - resources.gen.yaml
+      output: podinfo.gen.yaml
+      kustomize:
+        kustomization:
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          namespace: default
+          patches:
+            - patch: |
+                - op: test
+                  path: /spec/template/spec/containers/0/resources/limits
+                  value: null
+                - op: replace
+                  path: /spec/template/spec/containers/0/resources/limits
+                  value: {}
+              target:
+                kind: Deployment
+                name: ""
+          resources:
+            - helm.gen.yaml
+            - resources.gen.yaml
+    resources:
+      kind: Resources
+      output: resources.gen.yaml
+    validate:
+      kind: Command
+      inputs:
+        - podinfo.gen.yaml
+      command:
+        args:
+          - holos
+          - cue
+          - vet
+          - ./policy
+          - --path="namespace"
+          - --path=metadata.namespace
+          - --path=strings.ToLower(kind)
+          - --path=metadata.name
+          - ${TMPDIR_PLACEHOLDER}/podinfo.gen.yaml

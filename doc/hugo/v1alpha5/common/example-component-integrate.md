@@ -2,6 +2,7 @@
 title: example-component-integrate
 toc_hide: true
 hide_summary: true
+docsite: false
 ---
 Integrate the `podinfo` component into the platform.
 

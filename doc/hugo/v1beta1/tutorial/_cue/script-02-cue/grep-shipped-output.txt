@@ -1,0 +1,2 @@
+21:	apiVersion: "external-secrets.io/v1beta1"
+31:	kind: "ExternalSecret"
