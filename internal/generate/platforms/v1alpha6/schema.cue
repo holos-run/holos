@@ -18,19 +18,19 @@ import "github.com/holos-run/holos/api/author/v1alpha6:author"
 	}
 }
 
-// https://holos.run/docs/api/author/v1alpha6/#Kubernetes
+// https://holos.run/docs/holos/v1alpha6/api/author/#type-kubernetes
 #Kubernetes: close({
 	#ComponentConfig
 	author.#Kubernetes
 })
 
-// https://holos.run/docs/api/author/v1alpha6/#Kustomize
+// https://holos.run/docs/holos/v1alpha6/api/author/#type-kustomize
 #Kustomize: close({
 	#ComponentConfig
 	author.#Kustomize
 })
 
-// https://holos.run/docs/api/author/v1alpha6/#Helm
+// https://holos.run/docs/holos/v1alpha6/api/author/#type-helm
 #Helm: close({
 	#ComponentConfig
 	author.#Helm

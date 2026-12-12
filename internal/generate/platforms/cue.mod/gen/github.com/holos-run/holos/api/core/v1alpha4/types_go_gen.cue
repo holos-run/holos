@@ -76,9 +76,9 @@
 //  3. [File] - Generates data by reading a file from the component directory.
 //
 // [Introduction to Kustomize]: https://kubectl.docs.kubernetes.io/guides/config_management/introduction/
-// [Author API]: https://holos.run/docs/api/author/
-// [Quickstart]: https://holos.run/docs/quickstart/
-// [Technical Overview]: https://holos.run/docs/technical-overview/
+// [Author API]: https://holos.run/docs/holos/v1alpha5/api/author/
+// [Quickstart]: https://holos.run/docs/holos/v1beta1/tutorial/overview/
+// [Technical Overview]: https://holos.run/docs/holos/v1beta1/topics/architecture/
 package v1alpha4
 
 // BuildPlan represents a build plan for holos to execute.  Each [Platform]

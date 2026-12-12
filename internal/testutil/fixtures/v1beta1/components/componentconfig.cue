@@ -26,19 +26,19 @@ import (
 	}
 }
 
-// https://holos.run/docs/api/author/v1beta1/#Kubernetes
+// https://holos.run/docs/holos/v1beta1/api/author/#type-kubernetes
 #Kubernetes: close({
 	#ComponentConfig
 	author.#Kubernetes
 })
 
-// https://holos.run/docs/api/author/v1beta1/#Kustomize
+// https://holos.run/docs/holos/v1beta1/api/author/#type-kustomize
 #Kustomize: close({
 	#ComponentConfig
 	author.#Kustomize
 })
 
-// https://holos.run/docs/api/author/v1beta1/#Helm
+// https://holos.run/docs/holos/v1beta1/api/author/#type-helm
 #Helm: close({
 	#ComponentConfig
 	author.#Helm

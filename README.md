@@ -19,21 +19,21 @@ Key components:
 title: Rendering Overview
 ---
 graph LR
-    Platform[<a href="https://holos.run/docs/v1alpha5/api/author/#Platform">Platform</a>]
-    Component[<a href="https://holos.run/docs/v1alpha5/api/author/#ComponentConfig">Components</a>]
+    Platform[<a href="https://holos.run/docs/holos/v1alpha5/api/author/#type-platform">Platform</a>]
+    Component[<a href="https://holos.run/docs/holos/v1alpha5/api/author/#type-componentconfig">Components</a>]
 
-    Helm[<a href="https://holos.run/docs/v1alpha5/api/author/#Helm">Helm</a>]
-    Kustomize[<a href="https://holos.run/docs/v1alpha5/api/author/#Kustomize">Kustomize</a>]
-    Kubernetes[<a href="https://holos.run/docs/v1alpha5/api/author/#Kubernetes">Kubernetes</a>]
+    Helm[<a href="https://holos.run/docs/holos/v1alpha5/api/author/#type-helm">Helm</a>]
+    Kustomize[<a href="https://holos.run/docs/holos/v1alpha5/api/author/#type-kustomize">Kustomize</a>]
+    Kubernetes[<a href="https://holos.run/docs/holos/v1alpha5/api/author/#type-kubernetes">Kubernetes</a>]
 
-    BuildPlan[<a href="https://holos.run/docs/v1alpha5/api/core/#BuildPlan">BuildPlan</a>]
+    BuildPlan[<a href="https://holos.run/docs/holos/v1alpha5/api/core/#type-buildplan">BuildPlan</a>]
 
-    ResourcesArtifact[<a href="https://holos.run/docs/v1alpha5/api/core/#Artifact">Resources<br/>Artifact</a>]
-    GitOpsArtifact[<a href="https://holos.run/docs/v1alpha5/api/core/#Artifact">GitOps<br/>Artifact</a>]
+    ResourcesArtifact[<a href="https://holos.run/docs/holos/v1alpha5/api/core/#type-artifact">Resources<br/>Artifact</a>]
+    GitOpsArtifact[<a href="https://holos.run/docs/holos/v1alpha5/api/core/#type-artifact">GitOps<br/>Artifact</a>]
 
-    Generators[<a href="https://holos.run/docs/v1alpha5/api/core/#Generator">Generators</a>]
-    Transformers[<a href="https://holos.run/docs/v1alpha5/api/core/#Transformer">Transformers</a>]
-    Validators[<a href="https://holos.run/docs/v1alpha5/api/core/#Validator">Validators</a>]
+    Generators[<a href="https://holos.run/docs/holos/v1alpha5/api/core/#type-generator">Generators</a>]
+    Transformers[<a href="https://holos.run/docs/holos/v1alpha5/api/core/#type-transformer">Transformers</a>]
+    Validators[<a href="https://holos.run/docs/holos/v1alpha5/api/core/#type-validator">Validators</a>]
     Files[Manifest<br/>Files]
 
     Platform --> Component
@@ -119,12 +119,12 @@ here to help.
 
 Holos is licensed under Apache 2.0 as found in the [LICENSE file](LICENSE).
 
-[Holos]: https://holos.run/docs/overview/
+[Holos]: https://holos.run/docs/holos/v1beta1/tutorial/overview/
 [rendered manifests pattern]: https://akuity.io/blog/the-rendered-manifests-pattern
 [CUE]: https://cuelang.org/
 [Discord]: https://discord.gg/JgDVbNpye7
 [GitHub discussions]: https://github.com/holos-run/holos/discussions
 [Why CUE for Configuration]: https://holos.run/blog/why-cue-for-configuration/
-[tutorial]: https://holos.run/docs/overview/
-[setup]: https://holos.run/docs/setup/
-[topics]: https://holos.run/docs/topics/
+[tutorial]: https://holos.run/docs/holos/v1beta1/tutorial/overview/
+[setup]: https://holos.run/docs/holos/v1beta1/tutorial/setup/
+[topics]: https://holos.run/docs/holos/v1beta1/topics/

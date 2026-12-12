@@ -32,10 +32,10 @@ import (
 
 // Kustomize and Kubernetes are identical.
 
-// https://holos.run/docs/next/api/author/#Kustomize
+// https://holos.run/docs/holos/v1alpha6/api/author/#type-kustomize
 #Kustomize: #Kubernetes
 
-// https://holos.run/docs/next/api/author/#Kubernetes
+// https://holos.run/docs/holos/v1alpha6/api/author/#type-kubernetes
 #Kubernetes: {
 	Name:            _
 	Labels:          _
@@ -79,7 +79,7 @@ import (
 	}
 }
 
-// https://holos.run/docs/next/api/author/#Helm
+// https://holos.run/docs/holos/v1alpha6/api/author/#type-helm
 #Helm: {
 	Name:            _
 	Labels:          _

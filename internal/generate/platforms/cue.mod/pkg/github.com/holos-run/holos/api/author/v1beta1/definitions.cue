@@ -64,10 +64,10 @@ _TaskName: {
 
 // Kustomize and Kubernetes are identical.
 
-// https://holos.run/docs/api/author/v1beta1/#Kustomize
+// https://holos.run/docs/holos/v1beta1/api/author/#type-kustomize
 #Kustomize: #Kubernetes
 
-// https://holos.run/docs/api/author/v1beta1/#Kubernetes
+// https://holos.run/docs/holos/v1beta1/api/author/#type-kubernetes
 #Kubernetes: {
 	Name:            _
 	Resources:       _
@@ -105,7 +105,7 @@ _TaskName: {
 	}
 }
 
-// https://holos.run/docs/api/author/v1beta1/#Helm
+// https://holos.run/docs/holos/v1beta1/api/author/#type-helm
 #Helm: {
 	Name:            _
 	Resources:       _

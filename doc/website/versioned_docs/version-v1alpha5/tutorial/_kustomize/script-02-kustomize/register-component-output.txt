@@ -1,2 +1,0 @@
-rendered httpbin in 81.503708ms
-rendered platform in 81.573166ms

@@ -14,7 +14,7 @@ You do not need to write code to make a meaningful contribution. You can:
 - Ask and answer questions in
   [GitHub Discussions](https://github.com/holos-run/holos/discussions) or the
   [Discord server](https://discord.gg/JgDVbNpye7).
-- Improve the [documentation](https://holos.run/docs/overview/), tutorials,
+- Improve the [documentation](https://holos.run/docs/holos/v1beta1/tutorial/overview/), tutorials,
   and examples.
 - Share an experience report describing how you use Holos and where it falls
   short — these directly shape the roadmap.

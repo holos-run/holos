@@ -107,7 +107,6 @@ make coverage      # Generate coverage report
 
 # Documentation
 make update-docs   # Update generated docs
-make website       # Build the documentation website
 
 # Usage (run 'make install' first to test code changes)
 holos render platform    # Render entire platform
@@ -213,7 +212,7 @@ See `cmd/holos/tests/v1beta1/schemas/render.txt` for the full example.
 ## Resources
 
 - v1beta1 design: `/doc/design/v1beta1/`
-- Tutorials: `/doc/hugo/<version>/tutorial/` (see `/doc/hugo/README.md`; `/doc/md` is the frozen Docusaurus copy)
+- Tutorials: `/doc/hugo/<version>/tutorial/` (see `/doc/hugo/README.md`)
 - Docs publishing: holos.run publishes `/doc/hugo` at `/docs/holos/` under the [docsite contract](https://github.com/holos-run/holos.run/blob/main/docs/contract.md).  Run `go tool docsite check doc/hugo` after a docs change.
 - Platform templates: `/internal/generate/platforms/`
 - Test fixtures: `/internal/testutil/fixtures/`

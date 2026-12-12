@@ -15,7 +15,7 @@ import (
 	}
 }
 
-// https://holos.run/docs/api/author/v1alpha4/#Kubernetes
+// https://holos.run/docs/holos/v1alpha5/api/author/#type-kubernetes
 #Kubernetes: {
 	Name:         _
 	Component:    _
@@ -116,7 +116,7 @@ import (
 	}
 }
 
-// https://holos.run/docs/api/author/v1alpha4/#Kustomize
+// https://holos.run/docs/holos/v1alpha5/api/author/#type-kustomize
 #Kustomize: {
 	Name:         _
 	Component:    _
@@ -213,7 +213,7 @@ import (
 	}
 }
 
-// https://holos.run/docs/api/author/v1alpha4/#Helm
+// https://holos.run/docs/holos/v1alpha5/api/author/#type-helm
 #Helm: {
 	Name:         _
 	Component:    _

@@ -10,15 +10,15 @@ weight: 200
 import "github.com/holos-run/holos/api/author/v1beta1"
 ```
 
-Package author contains a standard set of schemas for component authors to generate common [core](<https://holos.run/docs/api/core/>) TaskSets.
+Package author contains a standard set of schemas for component authors to generate common [core](<https://holos.run/docs/holos/v1beta1/api/core/>) TaskSets.
 
-This package defines types only. The concrete CUE that assembles a [core](<https://holos.run/docs/api/core/>) TaskSet from the wrapper fields is hand\-written CUE provided by the platform scaffolding from the holos init platform command, exactly as v1alpha6 assembles a BuildPlan from the author package wrapper fields.
+This package defines types only. The concrete CUE that assembles a [core](<https://holos.run/docs/holos/v1beta1/api/core/>) TaskSet from the wrapper fields is hand\-written CUE provided by the platform scaffolding from the holos init platform command, exactly as v1alpha6 assembles a BuildPlan from the author package wrapper fields.
 
-Holos values stability, flexibility, and composition. This package intentionally defines only the minimal necessary set of structures. Component authors are encouraged to define their own structures building on our example [topics](<https://holos.run/docs/topics/>).
+Holos values stability, flexibility, and composition. This package intentionally defines only the minimal necessary set of structures. Component authors are encouraged to define their own structures building on our example [topics](<https://holos.run/docs/holos/v1beta1/topics/>).
 
-The Holos Maintainers may add definitions to this package if the community identifies nearly all users must define the exact same structure. Otherwise, definitions should be added as a customizable example in [topics](<https://holos.run/docs/topics/>).
+The Holos Maintainers may add definitions to this package if the community identifies nearly all users must define the exact same structure. Otherwise, definitions should be added as a customizable example in [topics](<https://holos.run/docs/holos/v1beta1/topics/>).
 
-For example, structures representing a cluster and environment almost always need to be defined. Their definition varies from one organization to the next. Therefore, customizable definitions for a cluster and environment are best maintained in [topics](<https://holos.run/docs/topics/>), not standardized in this package.
+For example, structures representing a cluster and environment almost always need to be defined. Their definition varies from one organization to the next. Therefore, customizable definitions for a cluster and environment are best maintained in [topics](<https://holos.run/docs/holos/v1beta1/topics/>), not standardized in this package.
 
 ## Index
 

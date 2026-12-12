@@ -139,7 +139,7 @@ cd "$tmpdir"
 brew install dnsmasq
 
 cat <<EOF >"$(brew --prefix)/etc/dnsmasq.d/holos.localhost.conf"
-# Refer to https://holos.run/docs/tutorial/local/k3d/
+# Refer to https://holos.run/docs/holos/v1alpha5/topics/local-cluster/
 address=/holos.localhost/127.0.0.1
 EOF
 

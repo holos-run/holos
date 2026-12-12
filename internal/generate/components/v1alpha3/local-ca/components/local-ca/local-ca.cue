@@ -14,7 +14,7 @@ let Objects = {
 		metadata: namespace: #CertManager.Namespace
 
 		// The secret name must align with the local cluster guide at
-		// https://holos.run/docs/guides/local-cluster/
+		// https://holos.run/docs/holos/v1alpha5/topics/local-cluster/
 		spec: ca: secretName: "local-ca"
 	}
 }

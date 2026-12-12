@@ -5,8 +5,7 @@ set -euo pipefail
 TOPLEVEL="$(cd $(dirname "$0") && git rev-parse --show-toplevel)"
 cd "${TOPLEVEL}"
 
-if ! [[ -f ./doc/website/node_modules/.bin/cspell ]]; then
-  (cd doc/website && npm install)
-fi
+# Pin cspell, so the check does not change under a new release.
+CSPELL_VERSION="8.10.4"
 
-./doc/website/node_modules/.bin/cspell ./doc/md/**/*.{md,mdx,markdown} ./doc/md/*.{md,mdx,markdown} './doc/hugo/**/*.md' './doc/releases/**/*.md'
+npx --yes "cspell@${CSPELL_VERSION}" './doc/hugo/**/*.md' './doc/releases/**/*.md'

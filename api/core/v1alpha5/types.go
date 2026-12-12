@@ -268,7 +268,7 @@ type FileContent string
 // it out to the final destination.  Holos may execute validators concurrently.
 // See the [validators] tutorial for an end to end example.
 //
-// [validators]: https://holos.run/docs/v1alpha5/tutorial/validators/
+// [validators]: https://holos.run/docs/holos/v1alpha5/tutorial/validators/
 type Validator struct {
 	// Kind represents the kind of transformer. Must be Kustomize, or Join.
 	Kind string `json:"kind" yaml:"kind" cue:"\"Command\""`
