@@ -15,8 +15,8 @@
 // next.  Therefore, customizable definitions for a cluster and environment are
 // best maintained in [topics], not standardized in this package.
 //
-// [core]: https://holos.run/docs/api/core/
-// [topics]: https://holos.run/docs/topics/
+// [core]: https://holos.run/docs/holos/v1alpha5/api/core/
+// [topics]: https://holos.run/docs/holos/v1alpha5/topics/
 package author
 
 import core "github.com/holos-run/holos/api/core/v1alpha5"

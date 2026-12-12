@@ -113,7 +113,7 @@ snapshot:  ## Go release snapshot
 	goreleaser release --snapshot --clean
 
 .PHONY: tools
-tools: go-deps website-deps ## install tool dependencies
+tools: go-deps ## install tool dependencies
 
 .PHONY: go-deps
 go-deps: ## tool versions pinned in tools.go
@@ -121,14 +121,6 @@ go-deps: ## tool versions pinned in tools.go
 	go install github.com/princjef/gomarkdoc/cmd/gomarkdoc
 	go install github.com/rogpeppe/go-internal/cmd/testscript
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-
-.PHONY: website-deps
-website-deps: ## Install Docusaurus deps for go generate
-	cd doc/website && npm install
-
-.PHONY: website
-website: ## Build website
-	./hack/build-website
 
 .PHONY: unity
 unity: ## https://cuelabs.dev/unity/

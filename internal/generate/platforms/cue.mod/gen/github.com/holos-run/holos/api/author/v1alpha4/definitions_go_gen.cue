@@ -8,7 +8,7 @@
 // authors.  These definitions serve as adapters to produce [Core API] resources
 // for the holos command line tool.
 //
-// [Core API]: https://holos.run/docs/api/core/v1alpha4/
+// [Core API]: https://holos.run/docs/holos/v1alpha5/api/core/
 package v1alpha4
 
 import core "github.com/holos-run/holos/api/core/v1alpha4"
@@ -23,8 +23,8 @@ import core "github.com/holos-run/holos/api/core/v1alpha4"
 //   - [Component] collection of components composing the platform.
 //   - [Platform] resource assembled for holos to process.
 //
-// [Platform]: https://holos.run/docs/api/core/v1alpha4/#Platform
-// [Component]: https://holos.run/docs/api/core/v1alpha4/#Component
+// [Platform]: https://holos.run/docs/holos/v1alpha5/api/core/#type-platform
+// [Component]: https://holos.run/docs/holos/v1alpha5/api/core/#type-component
 #Platform: {
 	Name: string
 	Components: {[string]: core.#Component} @go(,map[NameLabel]core.Component)
@@ -69,7 +69,7 @@ import core "github.com/holos-run/holos/api/core/v1alpha4"
 // [BuildPlan].  Useful to define once at the root of the Platform configuration
 // and reuse across all components.
 //
-// [BuildPlan]: https://holos.run/docs/api/core/v1alpha4/#buildplan
+// [BuildPlan]: https://holos.run/docs/holos/v1alpha5/api/core/#type-buildplan
 #ArgoConfig: {
 	// Enabled causes holos to render an Application resource when true.
 	Enabled: bool & (true | *false)
@@ -124,7 +124,7 @@ import core "github.com/holos-run/holos/api/core/v1alpha4"
 //   - [ComponentConfig]
 //   - [BuildPlan]
 //
-// [BuildPlan]: https://holos.run/docs/api/core/v1alpha4/#BuildPlan
+// [BuildPlan]: https://holos.run/docs/holos/v1alpha5/api/core/#type-buildplan
 #Kubernetes: {
 	#ComponentConfig
 
@@ -147,9 +147,9 @@ import core "github.com/holos-run/holos/api/core/v1alpha4"
 //   - [Values]
 //   - [BuildPlan]
 //
-// [BuildPlan]: https://holos.run/docs/api/core/v1alpha4/#BuildPlan
-// [Chart]: https://holos.run/docs/api/core/v1alpha4/#Chart
-// [Values]: https://holos.run/docs/api/core/v1alpha4/#Values
+// [BuildPlan]: https://holos.run/docs/holos/v1alpha5/api/core/#type-buildplan
+// [Chart]: https://holos.run/docs/holos/v1alpha5/api/core/#type-chart
+// [Values]: https://holos.run/docs/holos/v1alpha5/api/core/#type-values
 #Helm: {
 	#ComponentConfig
 
@@ -176,7 +176,7 @@ import core "github.com/holos-run/holos/api/core/v1alpha4"
 //   - [ComponentConfig]
 //   - [BuildPlan]
 //
-// [BuildPlan]: https://holos.run/docs/api/core/v1alpha4/#buildplan
+// [BuildPlan]: https://holos.run/docs/holos/v1alpha5/api/core/#type-buildplan
 #Kustomize: {
 	#ComponentConfig
 
@@ -199,8 +199,8 @@ import core "github.com/holos-run/holos/api/core/v1alpha4"
 //   - [KustomizeConfig]
 //   - [BuildPlan]
 //
-// [BuildPlan]: https://holos.run/docs/api/core/v1alpha4/#BuildPlan
-// [Resources]: https://holos.run/docs/api/core/v1alpha4/#Resources
+// [BuildPlan]: https://holos.run/docs/holos/v1alpha5/api/core/#type-buildplan
+// [Resources]: https://holos.run/docs/holos/v1alpha5/api/core/#type-resources
 #ComponentConfig: {
 	// Name represents the BuildPlan metadata.name field.  Used to construct the
 	// fully rendered manifest file path.

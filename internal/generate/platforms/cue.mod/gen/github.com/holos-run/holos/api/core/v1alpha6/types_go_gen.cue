@@ -389,7 +389,7 @@ package core
 // it out to the final destination.  Holos may execute validators concurrently.
 // See the [validators] tutorial for an end to end example.
 //
-// [validators]: https://holos.run/docs/v1alpha6/tutorial/validators/
+// [validators]: https://holos.run/docs/holos/v1alpha6/tutorial/validators/
 #Validator: {
 
 	// Kind represents the kind of validator.  Must be Command.

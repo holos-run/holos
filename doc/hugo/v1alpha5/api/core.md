@@ -518,7 +518,7 @@ type Transformer struct {
 <a name="Validator"></a>
 ## type [Validator](<https://github.com/holos-run/holos/blob/main/api/core/v1alpha5/types.go#L272-L279>)
 
-Validator validates files. Useful to validate an [Artifact](<#Artifact>) prior to writing it out to the final destination. Holos may execute validators concurrently. See the [validators](<https://holos.run/docs/v1alpha5/tutorial/validators/>) tutorial for an end to end example.
+Validator validates files. Useful to validate an [Artifact](<#Artifact>) prior to writing it out to the final destination. Holos may execute validators concurrently. See the [validators](<https://holos.run/docs/holos/v1alpha5/tutorial/validators/>) tutorial for an end to end example.
 
 ```go
 type Validator struct {

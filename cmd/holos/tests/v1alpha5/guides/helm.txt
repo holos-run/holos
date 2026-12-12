@@ -1,4 +1,4 @@
-# Helm Guide https://holos.run/docs/guides/helm/
+# Helm Guide https://holos.run/docs/holos/v1alpha5/tutorial/helm-values/
 
 # Start in an empty directory.
 cd $WORK

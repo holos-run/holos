@@ -1,2 +1,2 @@
-[main 690a5b6] integrate blackbox and prometheus together
+[main cb77b3d] integrate blackbox and prometheus together
  2 files changed, 10 insertions(+), 2 deletions(-)

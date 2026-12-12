@@ -24,7 +24,7 @@ Get the latest release with:
 
     brew install holos-run/tap/holos
 
-Or see https://holos.run/docs/v1alpha5/tutorial/setup/
+Or see https://holos.run/docs/holos/v1alpha5/tutorial/setup/
 -->
 
 ### What did you do?

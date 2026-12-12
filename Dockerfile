@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 go install sigs.k8s.io/kustomize/kustomize/v5
 
 # Install helm to /usr/local/bin/helm
 # https://helm.sh/docs/intro/install/#from-script
-# https://holos.run/docs/v1alpha5/tutorial/setup/#dependencies
+# https://holos.run/docs/holos/v1alpha5/tutorial/setup/#dependencies
 RUN curl -fsSL -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 \
   && chmod 700 get_helm.sh \
   && DESIRED_VERSION=v3.16.2 ./get_helm.sh \

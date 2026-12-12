@@ -4,9 +4,7 @@
 
 This directory holds the documentation of the `holos` command line tool as Hugo
 markdown.  holos.run publishes it under the docsite contract,
-[docs/contract.md] in holos-run/holos.run.  The Docusaurus site in
-`doc/website` is frozen: its pages in `doc/md` and `doc/website/versioned_docs`
-are no longer generated or fixed.  Make every docs change here.
+[docs/contract.md] in holos-run/holos.run.  Make every docs change here.
 
 This `README.md` is a repository file.  `_index.md` is the section page of the
 docs, and says `docsite: true`, which publishes every page below it.
