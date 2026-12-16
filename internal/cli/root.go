@@ -15,6 +15,7 @@ import (
 	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/platform"
 
+	"github.com/holos-run/holos/internal/cli/api"
 	"github.com/holos-run/holos/internal/cli/command"
 	"github.com/holos-run/holos/internal/cli/render"
 	"github.com/holos-run/holos/internal/cli/slice"
@@ -66,6 +67,11 @@ func New(cfg *holos.Config) *cobra.Command {
 
 	// subcommands
 	rootCmd.AddCommand(render.New(cfg))
+	rootCmd.AddCommand(api.New(&api.Options{
+		Stdin:  cfg.Stdin(),
+		Stdout: cfg.Stdout(),
+		Stderr: cfg.Stderr(),
+	}))
 	rootCmd.AddCommand(newInitCommand())
 
 	// Maybe not needed?
