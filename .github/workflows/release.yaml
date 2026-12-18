@@ -57,7 +57,7 @@ jobs:
       - name: Git diff
         run: git diff
 
-      - uses: actions/create-github-app-token@v1
+      - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           owner: ${{ github.repository_owner }}
