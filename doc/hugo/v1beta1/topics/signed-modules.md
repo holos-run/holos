@@ -68,3 +68,30 @@ modules of its policy as they are in CUE's cache, so keep a policy in the
 platform's own repository.
 
 `holos module check --help` lists everything that it refuses.
+
+## Raise a version
+
+List the newer versions of your modules, and see who asks for one of them:
+
+```shell
+holos module outdated
+holos module why coredns
+```
+
+A meta-package is a module that pulls in packages whose versions were tested
+together.  Each one states the range of versions that it supports.  `outdated`
+says whether a newer version is inside every range.  A version outside a range
+fails the check.  In a site, raise a version with `holos cue mod get`, and then
+check and render again.
+
+A meta-package also records the version and digest of each package that it tested.
+Its maintainer raises a package with a test in a site:
+
+```shell
+holos module update --site <site directory> coredns
+```
+
+This renders a copy of the site with the raised package and runs the site's
+`test/cluster.sh` with the directory of the render.  It writes the new version
+and digest to the meta-package's `cue.mod/module.cue` only when the test passed.
+It never changes a range.

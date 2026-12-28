@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"cuelang.org/go/mod/modfile"
 	"cuelang.org/go/mod/module"
@@ -89,15 +90,32 @@ func parseMetaPackage(file *modfile.File) (*metaPackage, error) {
 	return meta, nil
 }
 
-// inRange returns an error that has the range when the module is outside it.
-func (c component) inRange(m *verifiedModule) error {
-	if r, v := c.Package, m.entry.module.Version(); r != nil && !r.has(v) {
-		return fmt.Errorf("the package versions from %s to before %s", r.Min, r.Before)
+// inRange returns an error that has the range when a module with the version, and
+// the upstream version or "", is outside it.
+func (c component) inRange(version, upstream string) error {
+	if r := c.Package; r != nil && !r.has(version) {
+		return fmt.Errorf("the package versions %v", r)
 	}
-	if r, v := c.Upstream, upstreamVersion(m.file); r != nil && !r.has(v) {
-		return fmt.Errorf("the upstream versions from %s to before %s, and this one has %q", r.Min, r.Before, v)
+	if r := c.Upstream; r != nil && !r.has(upstream) {
+		return fmt.Errorf("the upstream versions %v, and this one has %q", r, upstream)
 	}
 	return nil
+}
+
+// ranges describes both ranges to a person, or is "" when there is none.
+func (c component) ranges() string {
+	var s []string
+	if c.Package != nil {
+		s = append(s, fmt.Sprintf("package %v", c.Package))
+	}
+	if c.Upstream != nil {
+		s = append(s, fmt.Sprintf("upstream %v", c.Upstream))
+	}
+	return strings.Join(s, ", ")
+}
+
+func (r *versionRange) String() string {
+	return fmt.Sprintf("from %s to before %s", r.Min, r.Before)
 }
 
 func (r *versionRange) has(v string) bool {

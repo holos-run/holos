@@ -1,0 +1,14 @@
+List the newer versions of each CUE module that the platform or meta-package
+depends on.
+
+Run it at the root of the module.  It has a line for each newer version in the
+registry that CUE_REGISTRY names, the oldest first, with the upstream version
+that each package holds.  It leaves out pre-releases and other major versions.
+
+The last column says whether every meta-package that states a range for the
+module supports the newer version.  It names the ones that do not, and has a -
+when none states a range.
+
+It changes nothing and verifies no signature.  After you raise a version, holos
+module check does.  In a site, raise one with cue mod get.  In a meta-package,
+use holos module update.

@@ -560,6 +560,23 @@ is `internal/modcheck`.
   gives a warning for its other files, and they are not compared.  Clusters that
   share a base have to be rendered one at a time with `--selector`.
 
+- **Raising a version.**  Three commands read what the meta-packages say, and
+  never limit what CUE may pick.  `holos module outdated` lists the newer
+  versions of each module, with the upstream version and whether every range has
+  it.  `holos module why <component>` lists who asks for a component, with the
+  minimum, the range and the tested version.  Both only show what the registry
+  says, and verify nothing.
+- **The tested version** is evidence, so only `holos module update` writes it, and
+  only after the test of a site passed.  It works on copies.  `cue mod get`
+  raises the components in the meta-package, and Holos verifies each module with
+  the site's `holos.keys`.  A registry in the process then serves the changed
+  meta-package to the site as a candidate version, so the test covers the CUE of
+  the meta-package too.  Nobody signed the candidate, so Holos writes its line in
+  the `holos.sum` of the copy itself.  Everything else needs a signature.  The
+  test covers a version only when the site picked it, and the update fails when
+  the site picked a higher one.  A version outside a range is a warning there, and
+  a person widens the range after the test.
+
 ## Worked example: pin, vendor, render offline
 
 A site operator adopts the vault package at a pinned version:

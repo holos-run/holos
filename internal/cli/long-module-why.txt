@@ -1,0 +1,8 @@
+List the modules that ask for a component, with the lowest version that each
+accepts, the version that it tested and the range that it supports.
+
+Run it at the root of a platform or meta-package.  The component is a module
+path, or its last element, such as coredns.  The first line is the version that
+CUE picked.
+
+It changes nothing and verifies no signature.
