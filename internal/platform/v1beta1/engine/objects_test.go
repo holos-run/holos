@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	core "github.com/holos-run/holos/api/core/v1beta1"
+	"github.com/holos-run/holos/internal/component/v1alpha6"
 	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/stretchr/testify/assert"
@@ -18,7 +19,7 @@ func directoryUnit(t *testing.T, root, key, dir, data string) *unit {
 	t.Helper()
 	opts := holos.NewBuildOpts(root, filepath.Join("components", key), "deploy", t.TempDir())
 	require.NoError(t, opts.Store.Set("out/x.yaml", []byte(data)))
-	ts := &v1beta1.TaskSet{Opts: opts, TaskSet: core.TaskSet{Spec: core.TaskSetSpec{Tasks: map[string]core.Task{
+	ts := &v1beta1.TaskSet{Opts: opts, TaskSet: core.TaskSet{Metadata: core.Metadata{Name: key}, Spec: core.TaskSetSpec{Tasks: map[string]core.Task{
 		"deploy": {
 			Kind:     "Artifact",
 			Inputs:   []core.FileOrDirectoryPath{"out"},
@@ -48,6 +49,9 @@ func TestUniqueObjects(t *testing.T) {
 
 			file := tt.base + "/components/legacy/legacy.yaml"
 			legacy := legacyUnit(t, e, root, "legacy", map[string]string{file: pod})
+			bp := &v1alpha6.BuildPlan{}
+			bp.Metadata.Name = "legacy"
+			legacy.buildPlan = bp
 			require.NoError(t, legacy.opts.Store.Save(writeTo, file))
 
 			// Nothing is written before the objects were compared.

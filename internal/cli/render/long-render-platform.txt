@@ -29,5 +29,6 @@ platform writes no manifest and prunes nothing, so it ignores --no-prune.
 
 When the platform has a cue.mod/holos.sum, which holos module check writes, a
 v1beta1 render fails and writes nothing if two components have the same
-Kubernetes object.  It compares the rendered components with the same
-OutputBaseDir, so give the components of each cluster their own.
+Kubernetes object.  It compares the rendered components with the same output
+base directory, <base> in <base>/components/<name>/ or <base>/<name>/, so give
+the components of each cluster their own, such as with OutputBaseDir.

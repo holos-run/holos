@@ -41,6 +41,8 @@ func (o object) id() string {
 type File struct {
 	// Component is the key of the component.
 	Component string
+	// Name is the metadata.name of the component's TaskSet or BuildPlan.
+	Name string
 	// Path is relative to the write-to directory, with slashes.
 	Path string
 	Data []byte
@@ -51,19 +53,19 @@ type File struct {
 //
 // An object does not say which cluster it is for, and a platform of several
 // clusters rightly has the same object once for each.  So only components with
-// the same output base directory are compared, which is where the author API
-// puts the components of one cluster: a file below
-// <base>/components/<name>/ has the base directory <base>.  Any other file of
-// the component, such as its Argo CD Application, belongs to that base
-// directory too.  A component with no file there, or with files in several base
-// directories, has no known one for its other files.
+// the same output base directory are compared: <base> for a file below
+// <base>/components/<name>/, where the author API writes, or <base>/<name>/,
+// where a component package writes.  Any other file of the component, such as
+// its Argo CD Application, belongs to that base directory too.  A component
+// with no file there, or with files in several base directories, has no known
+// one for its other files.
 func DuplicateObjects(files []File) (problems, skipped []string, err error) {
 	files = slices.SortedFunc(slices.Values(files), func(a, b File) int {
 		return strings.Compare(a.Path, b.Path)
 	})
 	bases := make(map[string][]string) // by component
 	for _, f := range files {
-		if base, ok := baseDir(f.Path); ok && !slices.Contains(bases[f.Component], base) {
+		if base, ok := f.baseDir(); ok && !slices.Contains(bases[f.Component], base) {
 			bases[f.Component] = append(bases[f.Component], base)
 		}
 	}
@@ -80,7 +82,7 @@ func DuplicateObjects(files []File) (problems, skipped []string, err error) {
 		if len(objects) == 0 {
 			continue
 		}
-		base, ok := baseDir(f.Path)
+		base, ok := f.baseDir()
 		if !ok {
 			if len(bases[f.Component]) != 1 {
 				skipped = append(skipped, f.Component)
@@ -103,14 +105,18 @@ func DuplicateObjects(files []File) (problems, skipped []string, err error) {
 	return slices.Compact(problems), slices.Compact(skipped), nil
 }
 
-// baseDir returns the output base directory of a file at
-// <base>/components/<name>/, and false for any other file.
-func baseDir(file string) (base string, ok bool) {
-	elems := strings.Split(path.Dir(file), "/")
-	for i := len(elems) - 2; i >= 0; i-- {
-		if elems[i] == "components" {
-			return path.Join(elems[:i]...), true
+// baseDir returns the output base directory of the file, and false when the
+// file is not below a directory with the name of its component.
+func (f File) baseDir() (base string, ok bool) {
+	dirs := strings.Split(path.Dir(f.Path), "/")
+	for i, dir := range slices.Backward(dirs) {
+		if dir != f.Name {
+			continue
 		}
+		if i > 0 && dirs[i-1] == "components" {
+			i--
+		}
+		return path.Join(dirs[:i]...), true
 	}
 	return "", false
 }

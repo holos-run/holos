@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -579,12 +580,28 @@ func TestRender(t *testing.T) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 
+	// A wrong digest alone changes nothing that the render uses, since it
+	// compares the content.  The check compares it with the registry.
+	sum, err := os.ReadFile(modcheck.SumFile)
+	must(t, err)
+	must(t, os.WriteFile(modcheck.SumFile, regexp.MustCompile(`sha256:[0-9a-f]{64}`).ReplaceAll(sum, []byte("sha256:"+strings.Repeat("0", 64))), 0o666))
+	must(t, renderPlatform(t))
+	if msg, err := moduleCheck(t); err == nil || !strings.Contains(msg, "the registry has the digest") {
+		t.Errorf("got the error %v and %q, want a wrong digest", err, msg)
+	}
+	must(t, os.WriteFile(modcheck.SumFile, sum, 0o666))
+
 	// Change a file that the module embeds, in CUE's cache.
 	cached := filepath.Join(os.Getenv("CUE_CACHE_DIR"), "mod/extract/packages.example.com/alpha@v0.1.0/configmap.yaml")
 	must(t, os.Chmod(cached, 0o666)) // CUE makes it read-only
 	must(t, os.WriteFile(cached, []byte("apiVersion: v1\nkind: ConfigMap\ndata:\n  from: changed\n"), 0o666))
 	const changed = "packages.example.com/alpha@v0.1.0 has changed content"
-	wantError(t, renderPlatform(t), changed)
+	err = renderPlatform(t)
+	wantError(t, err, changed)
+	// The reason stands alone, without CUE's error about an import.
+	if err != nil && strings.Contains(err.Error(), "cannot find package") {
+		t.Errorf("got the error %v, want only the refusal", err)
+	}
 	_, err = moduleCheck(t)
 	wantError(t, err, changed)
 	// The loaders of v1alpha5 and v1alpha6 refuse it too.
@@ -594,8 +611,6 @@ func TestRender(t *testing.T) {
 	wantError(t, err, changed)
 
 	// Without holos.sum nothing checks it, which is why the file exists.
-	sum, err := os.ReadFile(modcheck.SumFile)
-	must(t, err)
 	must(t, os.Remove(modcheck.SumFile))
 	must(t, renderPlatform(t))
 
@@ -671,7 +686,7 @@ func TestDuplicateObjectOfClusters(t *testing.T) {
 func TestDuplicateObjects(t *testing.T) {
 	const pod = "apiVersion: v1\nkind: Pod\nmetadata: {name: x}\n"
 	file := func(component, path string) modcheck.File {
-		return modcheck.File{Component: component, Path: path, Data: []byte(pod)}
+		return modcheck.File{Component: component, Name: component, Path: path, Data: []byte(pod)}
 	}
 	same := []string{"Pod x: the components a and b both have it"}
 	tests := []struct {
@@ -681,10 +696,13 @@ func TestDuplicateObjects(t *testing.T) {
 	}{
 		{"one base", []modcheck.File{file("a", "components/a/a.yaml"), file("b", "components/b/b.yaml")}, same, nil},
 		{"one cluster", []modcheck.File{file("a", "east/components/a/a.yaml"), file("b", "east/components/b/sub/b.yaml")}, same, nil},
+		{"a package", []modcheck.File{file("a", "a/resources.yaml"), file("b", "components/b/b.yaml")}, same, nil},
+		{"a package of a cluster", []modcheck.File{file("a", "east/a/a.yaml"), file("b", "east/components/b/b.yaml")}, same, nil},
+		{"packages of two clusters", []modcheck.File{file("a", "east/a/a.yaml"), file("b", "west/b/b.yaml")}, nil, nil},
 		{"two clusters", []modcheck.File{file("a", "east/components/a/a.yaml"), file("b", "west/components/b/b.yaml")}, nil, nil},
 		{"one component", []modcheck.File{file("a", "components/a/1.yaml"), file("a", "components/a/2.yaml")}, nil, nil},
 		{"beside the component", []modcheck.File{
-			file("a", "east/gitops/a.yaml"), {Component: "a", Path: "east/components/a/README.md"},
+			file("a", "east/gitops/a.yaml"), {Component: "a", Name: "a", Path: "east/components/a/README.md"},
 			file("b", "east/components/b/b.yaml"),
 		}, same, nil},
 		{"no base", []modcheck.File{file("a", "east/a.yaml"), file("b", "west/b.yaml")}, nil, []string{"a", "b"}},

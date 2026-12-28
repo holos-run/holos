@@ -52,7 +52,7 @@ func sinkFiles(u *unit, task core.Task) ([]modcheck.File, error) {
 	input := string(task.Inputs[0])
 	dest := path.Clean(filepath.ToSlash(v1beta1.SinkPath(task)))
 	if data, ok := u.opts.Store.Get(input); ok {
-		return []modcheck.File{{Component: u.key, Path: dest, Data: data}}, nil
+		return []modcheck.File{{Component: u.key, Name: u.name(), Path: dest, Data: data}}, nil
 	}
 	tree, err := storeTree(u.opts.Store, input)
 	if err != nil {
@@ -60,7 +60,7 @@ func sinkFiles(u *unit, task core.Task) ([]modcheck.File, error) {
 	}
 	files := make([]modcheck.File, 0, len(tree))
 	for rel, data := range tree {
-		files = append(files, modcheck.File{Component: u.key, Path: path.Join(dest, rel), Data: data})
+		files = append(files, modcheck.File{Component: u.key, Name: u.name(), Path: path.Join(dest, rel), Data: data})
 	}
 	return files, nil
 }
@@ -77,10 +77,10 @@ func (e *engine) writeHeld(ctx context.Context) error {
 		return surface(err)
 	}
 	if len(problems) > 0 {
-		return surface(errors.Format("two components have the same Kubernetes object, so nothing was written:\n  %s\nremove it from one of them, or give the components of each cluster their own OutputBaseDir", strings.Join(problems, "\n  ")))
+		return surface(errors.Format("two components have the same Kubernetes object, so nothing was written:\n  %s\nremove it from one of them, or give the components of each cluster their own output base directory", strings.Join(problems, "\n  ")))
 	}
 	if len(skipped) > 0 {
-		logger.FromContext(ctx).WarnContext(ctx, "did not compare the objects of components that do not write to one <base>/components/<name> directory: "+strings.Join(skipped, ", "), "components", skipped)
+		logger.FromContext(ctx).WarnContext(ctx, "did not compare the objects of components that do not write to one directory with their name: "+strings.Join(skipped, ", "), "components", skipped)
 	}
 	for _, w := range e.held {
 		if err := w.write(ctx); err != nil {

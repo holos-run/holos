@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/holos-run/holos/internal/component/v1alpha5"
+	"github.com/holos-run/holos/internal/component/v1alpha6"
 	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/dag"
 	"github.com/holos-run/holos/internal/holos"
@@ -64,6 +66,21 @@ type unit struct {
 	// file an opaque node wrote.  It is the seam for holos.manifest.json and
 	// pruning (manifest.md F4, F7).
 	written []string
+}
+
+// name returns the metadata.name of the TaskSet or BuildPlan, which names the
+// directory of the component's output.
+func (u *unit) name() string {
+	if u.taskSet != nil {
+		return u.taskSet.Metadata.Name
+	}
+	switch bp := u.buildPlan.(type) {
+	case *v1alpha6.BuildPlan:
+		return bp.Metadata.Name
+	case *v1alpha5.BuildPlan:
+		return bp.Metadata.Name
+	}
+	return ""
 }
 
 // Written returns the absolute final paths the component wrote, sorted, each

@@ -130,7 +130,7 @@ func (s *legacyStore) Save(dir, p string) error {
 	files := make([]modcheck.File, 0, len(keys))
 	for _, key := range keys {
 		data, _ := s.Get(key)
-		files = append(files, modcheck.File{Component: s.unit.key, Path: key, Data: data})
+		files = append(files, modcheck.File{Component: s.unit.key, Name: s.unit.name(), Path: key, Data: data})
 	}
 	s.hold(heldWrite{name: s.unit.key, files: files, write: write})
 	return nil

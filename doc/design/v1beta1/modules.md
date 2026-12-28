@@ -507,7 +507,9 @@ is `internal/modcheck`.
   form of `go.sum`.  Holos compares each digest with the bytes that it read.
 - **The render** reads each file of a module from CUE's cache once, compares the
   hash of what it read with `holos.sum`, and loads CUE from a private copy of
-  those bytes.  It needs no network when the cache has the modules.  It also
+  those bytes.  It needs no network when the cache has the modules.  It doesn't
+  compare the digest, since CUE's cache keeps none: a wrong digest can't change
+  what renders, and only the check finds it.  It also
   refuses a module that is not in the file or whose key `holos.keys` no longer
   trusts, a `cue.mod/local-module.cue`, and a covered path under `cue.mod/gen`,
   `cue.mod/usr` or `cue.mod/pkg`.  This applies to every command that loads a
@@ -550,9 +552,10 @@ is `internal/modcheck`.
   directory.  Only the components that `--selector` chooses are compared.
 - **Several clusters.**  An object does not say which cluster it is for, and
   each cluster rightly has its own copy.  So only components with the same
-  output base directory are compared: `<base>` in the path
+  output base directory are compared.  It is `<base>` in the path
   `<base>/components/<name>/`, which the author API writes to
-  (`OutputBaseDir`).  The other files of a component, such as an Argo CD
+  (`OutputBaseDir`), or in `<base>/<name>/`, which a component package writes
+  to.  `<name>` is the `metadata.name` of the component.  The other files of a component, such as an Argo CD
   Application, belong to the same base.  A component without exactly one base
   gives a warning for its other files, and they are not compared.  Clusters that
   share a base have to be rendered one at a time with `--selector`.

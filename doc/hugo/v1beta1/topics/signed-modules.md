@@ -39,6 +39,10 @@ holos module check
 git diff --exit-code cue.mod/holos.sum
 ```
 
+The render compares the content of each module with the content hash in
+`holos.sum`, not with the digest, since CUE's cache keeps no digest.  A wrong
+digest there can't change what renders.  Only the check in CI finds it.
+
 The check works the same with a mirror that `cue mod mirror` made, if the
 mirror supports the referrers of OCI 1.1.  Without the signatures, it fails.
 
@@ -52,8 +56,9 @@ object.  Give the components of each cluster their own `OutputBaseDir`, as in
 cluster on its own.  A platform that writes all clusters to one directory has to
 check and render one cluster at a time with `--selector`.
 
-A component that does not write to `<OutputBaseDir>/components/<name>/` gives a
-warning, and its objects are not compared.
+A component has to write to `<base>/components/<name>/` or `<base>/<name>/`, where
+`<name>` is its `metadata.name`.  Any other component gives a warning, and its
+objects are not compared.
 
 With `holos.sum`, Holos writes the artifacts after every task has run.  A command
 that validates an artifact has to take it as an input, not read it from `deploy`.
