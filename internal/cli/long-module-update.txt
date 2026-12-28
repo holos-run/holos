@@ -1,0 +1,23 @@
+Raise components of a meta-package, and record that they were tested.
+
+Run it at the root of the meta-package.  A component is a module path, or its
+last element, such as coredns.  Without @<version> it gets the newest version
+that is no pre-release.  Give several at once when they belong together:
+
+  holos module update --site ../../../shoal istio-base istiod istio-cni ztunnel
+
+It works on copies of the meta-package and of the site:
+
+  1. raises the components, and what they need, with cue mod get
+  2. verifies the signature of every module with the site's cue.mod/holos.keys
+  3. gives the site the changed meta-package, in the place of the released one
+  4. renders the platform
+  5. runs the site's test, test/cluster.sh, with the directory of the render
+
+Only when the test passed, it writes the new versions and digests to the
+cue.mod/module.cue of the meta-package.  It changes no other file, and no file
+of the site.  The site can't have links to files outside its directory.
+
+It never changes a range.  A version outside a range gives a warning, and the
+test runs.  When it passed, widen the range by hand, or holos module check
+fails.

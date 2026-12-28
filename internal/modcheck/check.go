@@ -27,6 +27,9 @@ type Result struct {
 	Warnings []string
 	// Problems are findings that fail the check.
 	Problems []string
+	// outOfRange are the versions outside a range of a meta-package.  They fail
+	// [Check], and [Updater.Update] only warns about them.
+	outOfRange []string
 }
 
 // verifiedModule is a module whose signature and content were verified.
@@ -47,12 +50,7 @@ func Check(ctx context.Context, root string) (*Result, error) {
 	if err := checkLocal(root, keys); err != nil {
 		return nil, err
 	}
-	name := filepath.Join(root, moduleFile)
-	data, err := os.ReadFile(name)
-	if err != nil {
-		return nil, err
-	}
-	site, err := modfile.Parse(data, name)
+	site, err := readModuleFile(root)
 	if err != nil {
 		return nil, err
 	}
@@ -66,39 +64,57 @@ func Check(ctx context.Context, root string) (*Result, error) {
 	}
 
 	picks := site.DepVersions()
-	modules := make([]*verifiedModule, len(picks))
-	problems := make([]string, len(picks))
+	picked, problems := verifyModules(ctx, resolver, picks, keys, sum)
+	res := &Result{Problems: problems}
+	res.checkVersions(site, picks, picked)
+	res.Problems = append(res.Problems, res.outOfRange...)
+	entries := entriesOf(picks, picked)
+	for _, e := range entries {
+		res.Verified = append(res.Verified, e.String())
+	}
+	if len(res.Problems) > 0 {
+		return res, nil
+	}
+	return res, writeSum(root, entries)
+}
+
+// verifyModules verifies each module.  It returns the good ones by their path,
+// and a problem for each other one.
+func verifyModules(ctx context.Context, resolver *modconfig.Resolver, mvs []module.Version, keys keyring, sum map[string]entry) (map[string]*verifiedModule, []string) {
+	modules := make([]*verifiedModule, len(mvs))
+	errs := make([]error, len(mvs))
 	var eg errgroup.Group
 	eg.SetLimit(8)
-	for i, mv := range picks {
+	for i, mv := range mvs {
 		eg.Go(func() error {
-			m, err := verifyModule(ctx, resolver, mv, keys.trusted(mv.BasePath()), sum[mv.Path()])
-			if err != nil {
-				problems[i] = fmt.Sprintf("%s: %v", mv, err)
-			}
-			modules[i] = m
+			modules[i], errs[i] = verifyModule(ctx, resolver, mv, keys.trusted(mv.BasePath()), sum[mv.Path()])
 			return nil
 		})
 	}
 	_ = eg.Wait()
 
-	res := &Result{}
 	picked := make(map[string]*verifiedModule)
-	var entries []entry
-	for i, m := range modules {
-		if m == nil {
-			res.Problems = append(res.Problems, problems[i])
+	var problems []string
+	for i, mv := range mvs {
+		if errs[i] != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", mv, errs[i]))
 			continue
 		}
-		picked[m.entry.module.Path()] = m
-		entries = append(entries, m.entry)
-		res.Verified = append(res.Verified, m.entry.String())
+		picked[mv.Path()] = modules[i]
 	}
-	res.checkVersions(site, picks, picked)
-	if len(res.Problems) > 0 {
-		return res, nil
+	return picked, problems
+}
+
+// entriesOf returns the lines of holos.sum for the verified modules, in the
+// order of mvs.
+func entriesOf(mvs []module.Version, picked map[string]*verifiedModule) []entry {
+	var entries []entry
+	for _, mv := range mvs {
+		if m, ok := picked[mv.Path()]; ok {
+			entries = append(entries, m.entry)
+		}
 	}
-	return res, writeSum(root, entries)
+	return entries
 }
 
 // verifyModule gets the module from the registry and verifies it.  Old is the
@@ -241,8 +257,8 @@ func (res *Result) checkVersions(site *modfile.File, picks []module.Version, pic
 				continue // The problem is there already, or nothing imports it.
 			}
 			mv, c := m.entry.module, meta.Components[dep.Path()]
-			if err := c.inRange(m); err != nil {
-				problemf("%s: %s supports %v", mv, path, err)
+			if err := c.inRange(mv.Version(), upstreamVersion(m.file)); err != nil {
+				res.outOfRange = append(res.outOfRange, fmt.Sprintf("%s: %s supports %v", mv, path, err))
 				continue
 			}
 			tested := c.Tested != nil && c.Tested.Version == mv.Version()
