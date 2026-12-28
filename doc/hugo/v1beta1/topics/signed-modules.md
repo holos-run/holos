@@ -5,7 +5,8 @@ weight: 720
 ---
 CUE records no digest and checks no signature of a module.  Holos adds both:
 `holos module check` verifies the modules that a platform imports, and
-`holos render platform` then refuses any other content.
+`holos render platform` then refuses any other content.  The `holos module`
+commands need Holos v0.109.0 or later.
 
 Say which key you trust for which modules in `cue.mod/holos.keys`.  This example
 trusts the Holos foundation's key.  Get the key from
