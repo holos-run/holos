@@ -32,6 +32,7 @@ func newModuleCheckCmd(cfg *platform.Config) *cobra.Command {
 	cmd.Long = longModuleCheckHelp
 	cmd.Args = cobra.MaximumNArgs(1)
 	cmd.Flags().AddFlagSet(cfg.FlagSetTags())
+	cmd.Flags().VarP(&cfg.ComponentSelectors, "selector", "l", "compare the objects of these components only (e.g. label==string,label!=string)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Root().Context()
 		root, err := os.Getwd()
@@ -100,7 +101,7 @@ func duplicateObjects(ctx context.Context, cfg *platform.Config, root, leaf stri
 		Concurrency: cfg.Concurrency,
 		TagMap:      cfg.TagMap,
 		Stderr:      cfg.Stderr,
-	}, p.Select())
+	}, p.Select(cfg.ComponentSelectors...))
 	if err != nil {
 		return nil, err
 	}

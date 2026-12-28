@@ -10,6 +10,7 @@ import (
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/logger"
+	"github.com/holos-run/holos/internal/modcheck"
 	"github.com/holos-run/holos/internal/platform"
 	"github.com/holos-run/holos/internal/platform/v1beta1/engine"
 	"github.com/holos-run/holos/internal/util"
@@ -58,6 +59,9 @@ type renderPlatform struct {
 // execute cue concurrently.  Cue is not safe for concurrent use within the same
 // process.
 func (r *renderPlatform) Run(ctx context.Context, p *platform.Platform) error {
+	if modcheck.SumMissing(p.Root()) {
+		logger.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("the modules are not checked: there is %s and no %s: run holos module check", modcheck.KeysFile, modcheck.SumFile))
+	}
 	// A v1beta1 platform renders in this process as one platform-wide DAG.
 	// See doc/design/v1beta1/rendering.md.  Other platforms keep one holos
 	// render component subprocess per component.

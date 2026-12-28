@@ -293,6 +293,16 @@ func TestCheck(t *testing.T) {
 			problem: "packages.example.com/alpha: two major versions, v0.1.0 and v1.0.0",
 		},
 		{
+			name: "another major version than the meta-package supports",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				d := r.release(k, alpha, "v0.1.0", "", nil)
+				r.release(k, "packages.example.com/alpha@v1", "v1.0.0", "", nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(tested("v0.1.0", d)), nil)
+				return newSite(t, deps("packages.example.com/alpha@v1", "v1.0.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: "two major versions, since " + meta + " asks for packages.example.com/alpha@v0.1.0",
+		},
+		{
 			name: "tested version with another digest",
 			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
 				r.release(k, alpha, "v0.1.0", "", nil)
@@ -507,7 +517,7 @@ holos: {
 	metadata: name: "test"
 	spec: components: {
 		one: {name: "one", path: "components/one"}
-		two: {name: "two", path: "components/two"}
+		two: {name: "two", path: "components/two", labels: cluster: "b"}
 	}
 }
 `}
@@ -522,12 +532,12 @@ holos: {
 	return site
 }
 
-func moduleCheck(t *testing.T) (stderr string, err error) {
+func moduleCheck(t *testing.T, args ...string) (stderr string, err error) {
 	var out bytes.Buffer
 	cfg := platform.NewConfig()
 	cfg.Stdout, cfg.Stderr = &out, &out
 	cmd := cli.NewModuleCmd(cfg)
-	cmd.SetArgs([]string{"check"})
+	cmd.SetArgs(append([]string{"check"}, args...))
 	err = cmd.ExecuteContext(t.Context())
 	return out.String(), err
 }
@@ -603,5 +613,20 @@ func TestDuplicateObject(t *testing.T) {
 	wantError(t, err, "the module check failed")
 	if want := "ConfigMap one: the components one and two both have it"; !strings.Contains(msg, want) {
 		t.Errorf("got %q, want %q", msg, want)
+	}
+	// One cluster at a time.
+	if msg, err := moduleCheck(t, "--selector", "cluster==b"); err != nil {
+		t.Error(err, msg)
+	}
+}
+
+func TestSumMissing(t *testing.T) {
+	site := newSite(t, "", "")
+	if !modcheck.SumMissing(site) {
+		t.Error("got false with holos.keys and no holos.sum")
+	}
+	must(t, os.Remove(filepath.Join(site, modcheck.KeysFile)))
+	if modcheck.SumMissing(site) {
+		t.Error("got true with neither file")
 	}
 }

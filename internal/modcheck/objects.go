@@ -2,6 +2,7 @@ package modcheck
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,7 +92,10 @@ func parseObjects(data []byte) ([]object, error) {
 		var o object
 		// A document that is not an object gives an error and no kind.  An
 		// object whose other fields differ gives an error too, and has a kind.
-		_ = node.Decode(&o)
+		var typeErr *yaml.TypeError
+		if err := node.Decode(&o); err != nil && !errors.As(err, &typeErr) {
+			return nil, err
+		}
 		for _, o := range append(o.Items, o) {
 			if o.APIVersion != "" && o.Kind != "" && o.Metadata.Name != "" {
 				objects = append(objects, o)

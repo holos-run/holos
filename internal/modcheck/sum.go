@@ -2,12 +2,14 @@ package modcheck
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"cuelang.org/go/mod/module"
 )
@@ -39,6 +41,9 @@ var (
 func readSum(root string) (map[string]entry, error) {
 	name := filepath.Join(root, SumFile)
 	data, err := os.ReadFile(name)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, os.ErrNotExist // cue.mod is a file in an old module
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +82,5 @@ func writeSum(root string, entries []entry) error {
 	if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, data) {
 		return nil
 	}
-	if err := os.WriteFile(name, data, 0o666); err != nil {
-		return err
-	}
-	return nil
+	return os.WriteFile(name, data, 0o666)
 }

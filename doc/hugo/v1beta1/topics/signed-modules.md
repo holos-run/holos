@@ -42,4 +42,11 @@ git diff --exit-code cue.mod/holos.sum
 The check works the same with a mirror that `cue mod mirror` made, if the
 mirror supports the referrers of OCI 1.1.  Without the signatures, it fails.
 
+When a platform renders more than one cluster, check the components of one
+cluster at a time with `--selector`, since each cluster can have the same object.
+
+`holos cue` checks nothing.  A validator that runs `holos cue vet` uses the
+modules of its policy as they are in CUE's cache, so keep a policy in the
+platform's own repository.
+
 `holos module check --help` lists everything that it refuses.

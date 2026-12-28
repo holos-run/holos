@@ -35,6 +35,14 @@ const (
 	moduleFile = "cue.mod/module.cue"
 )
 
+// SumMissing reports whether the module at root has the file holos.keys and not
+// the file holos.sum, so that nothing checks its modules.
+func SumMissing(root string) bool {
+	_, keysErr := os.Lstat(filepath.Join(root, KeysFile))
+	_, sumErr := os.Stat(filepath.Join(root, SumFile))
+	return keysErr == nil && errors.Is(sumErr, os.ErrNotExist)
+}
+
 // UseSum makes a load with cfg refuse each module whose content does not match
 // the file holos.sum of the module at cfg.ModuleRoot.  Without that file it
 // changes nothing.  Call cleanup once the instances are built.
@@ -121,13 +129,8 @@ func (r *registry) Fetch(ctx context.Context, mv module.Version) (module.SourceL
 	return c.loc, nil
 }
 
-// ModFile returns the module file of any version, since CUE also asks for the
-// versions that it does not pick.  Those only decide what CUE picks, and Fetch
-// refuses a pick that is not in holos.sum.
+// ModFile returns the module file of a module that matches holos.sum.
 func (r *registry) ModFile(ctx context.Context, mv module.Version) (*modfile.File, error) {
-	if e, ok := r.sum[mv.Path()]; !ok || e.module != mv {
-		return r.Registry.ModFile(ctx, mv)
-	}
 	c, err := r.verify(ctx, mv)
 	if err != nil {
 		return nil, err

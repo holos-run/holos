@@ -13,13 +13,15 @@ CUE_REGISTRY names, and never picks a version.  It fails when a module:
 
 It also renders the platform to a temporary directory, and fails when two
 components have the same Kubernetes object.  Without the directory of the
-platform, such as in a meta-package, it leaves this out.
+platform, such as in a meta-package, it leaves this out.  The platform must be
+v1beta1.  When it renders more than one cluster, use --selector to compare the
+components of one cluster at a time.
 
 A version that the top meta-package did not test gives a warning.  It is an
 error when the module that you check is the meta-package itself.
 
-When the modules are good, it writes cue.mod/holos.sum.  Commit this file.  From
-then on, holos render refuses any module that does not match it.
+When the modules are good, it writes cue.mod/holos.sum, and then renders the
+platform.  Commit this file.  From then on, holos render refuses any module that does not match it.
 
 cue.mod/holos.keys has a module path and a public key on each line.  The key is
 the base64 text of its PEM file, on one line.  A path that ends in /... covers

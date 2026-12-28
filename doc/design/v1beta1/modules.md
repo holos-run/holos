@@ -511,8 +511,11 @@ is `internal/modcheck`.
   refuses a module that is not in the file or whose key `holos.keys` no longer
   trusts, a `cue.mod/local-module.cue`, and a covered path under `cue.mod/gen`,
   `cue.mod/usr` or `cue.mod/pkg`.  This applies to every command that loads a
-  platform or component, of any API version.  `holos cue` is CUE's own command
-  and checks nothing.  A site without `holos.sum` renders as before.
+  platform or component, of any API version.  A site without `holos.sum` renders
+  as before, with a warning when it has `holos.keys`.
+- **Not covered.**  `holos cue` is CUE's own command and checks nothing.  So a
+  validator that runs `holos cue vet` takes a module that only its policy
+  imports from CUE's cache unchecked.
 - **Meta-packages.**  A module says which versions of its dependencies it
   supports and tested in the `custom` block of its module file, which CUE
   ignores:
@@ -538,7 +541,9 @@ is `internal/modcheck`.
   failure in that meta-package's own check.  There, every module in `deps` needs
   a `tested` field.
 - **Objects.**  The check renders a v1beta1 platform to a temporary directory
-  and fails when two components have the same Kubernetes object.
+  and fails when two components have the same Kubernetes object.  An object does
+  not say which cluster it is for, so a platform of several clusters selects the
+  components of one with `--selector`.
 
 ## Worked example: pin, vendor, render offline
 

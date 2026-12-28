@@ -186,12 +186,12 @@ func (res *Result) checkVersions(site *modfile.File, picks []module.Version, pic
 		res.Problems = append(res.Problems, fmt.Sprintf(format, a...))
 	}
 
-	majors := make(map[string]string)
+	majors := make(map[string]module.Version)
 	for _, mv := range picks {
 		if other, ok := majors[mv.BasePath()]; ok {
-			problemf("%s: two major versions, %s and %s", mv.BasePath(), other, mv.Version())
+			problemf("%s: two major versions, %s and %s", mv.BasePath(), other.Version(), mv.Version())
 		}
-		majors[mv.BasePath()] = mv.Version()
+		majors[mv.BasePath()] = mv
 	}
 
 	// CUE uses the versions of the site's module file and does not see that one
@@ -204,6 +204,13 @@ func (res *Result) checkVersions(site *modfile.File, picks []module.Version, pic
 	below := make(map[string]bool) // the modules that a meta-package depends on
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		for _, dep := range files[path].DepVersions() {
+			// Tidy leaves out a module that nothing imports, but one that the
+			// site has with another major version is a second one.
+			if mv, ok := majors[dep.BasePath()]; ok && mv.Path() != dep.Path() {
+				if _, ok := picked[dep.Path()]; !ok {
+					problemf("%s: two major versions, since %s asks for %s", mv, path, dep)
+				}
+			}
 			if m, ok := picked[dep.Path()]; ok && semver.Compare(m.entry.module.Version(), dep.Version()) < 0 {
 				problemf("%s: %s asks for %s or later: run cue mod tidy", m.entry.module, path, dep.Version())
 			}
