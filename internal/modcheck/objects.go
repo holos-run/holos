@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/holos-run/holos/internal/manifest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,40 +37,88 @@ func (o object) id() string {
 	return kind + " " + path.Join(o.Metadata.Namespace, o.Metadata.Name)
 }
 
+// File is a file that a component renders.
+type File struct {
+	// Component is the key of the component.
+	Component string
+	// Name is the metadata.name of the component's TaskSet or BuildPlan.
+	Name string
+	// Path is relative to the write-to directory, with slashes.
+	Path string
+	Data []byte
+}
+
 // DuplicateObjects returns a problem for each Kubernetes object that two
-// components have in the output that holos render platform wrote to dir.
-func DuplicateObjects(dir string) ([]string, error) {
-	prev, err := manifest.Read(dir)
-	if err != nil {
-		return nil, err
+// components have, and the components that have an object it could not compare.
+//
+// An object does not say which cluster it is for, and a platform of several
+// clusters rightly has the same object once for each.  So only components with
+// the same output base directory are compared: <base> for a file below
+// <base>/components/<name>/, where the author API writes, or <base>/<name>/,
+// where a component package writes.  Any other file of the component, such as
+// its Argo CD Application, belongs to that base directory too.  A component
+// with no file there, or with files in several base directories, has no known
+// one for its other files.
+func DuplicateObjects(files []File) (problems, skipped []string, err error) {
+	files = slices.SortedFunc(slices.Values(files), func(a, b File) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	bases := make(map[string][]string) // by component
+	for _, f := range files {
+		if base, ok := f.baseDir(); ok && !slices.Contains(bases[f.Component], base) {
+			bases[f.Component] = append(bases[f.Component], base)
+		}
 	}
-	if prev == nil {
-		return nil, fmt.Errorf("%s has no %s", dir, manifest.Name)
-	}
-	owners := make(map[string]string)
-	var problems []string
-	for _, e := range prev.Manifest.Entries {
-		if ext := path.Ext(e.Path); ext != ".yaml" && ext != ".yml" && ext != ".json" {
+	type key struct{ base, id string }
+	owners := make(map[key]string)
+	for _, f := range files {
+		if ext := path.Ext(f.Path); ext != ".yaml" && ext != ".yml" && ext != ".json" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(e.Path)))
+		objects, err := parseObjects(f.Data)
 		if err != nil {
-			return nil, err
+			return nil, nil, fmt.Errorf("could not read the objects of %s: %w", f.Path, err)
 		}
-		objects, err := parseObjects(data)
-		if err != nil {
-			return nil, fmt.Errorf("could not read the objects of %s: %w", e.Path, err)
+		if len(objects) == 0 {
+			continue
+		}
+		base, ok := f.baseDir()
+		if !ok {
+			if len(bases[f.Component]) != 1 {
+				skipped = append(skipped, f.Component)
+				continue
+			}
+			base = bases[f.Component][0]
 		}
 		for _, o := range objects {
-			owner, ok := owners[o.id()]
-			if ok && owner != e.Component {
-				problems = append(problems, fmt.Sprintf("%s: the components %s and %s both have it", o.id(), owner, e.Component))
+			k := key{base, o.id()}
+			if owner, ok := owners[k]; ok && owner != f.Component {
+				both := []string{owner, f.Component}
+				slices.Sort(both)
+				problems = append(problems, fmt.Sprintf("%s: the components %s and %s both have it", k.id, both[0], both[1]))
 			}
-			owners[o.id()] = e.Component
+			owners[k] = f.Component
 		}
 	}
 	slices.Sort(problems)
-	return problems, nil
+	slices.Sort(skipped)
+	return slices.Compact(problems), slices.Compact(skipped), nil
+}
+
+// baseDir returns the output base directory of the file, and false when the
+// file is not below a directory with the name of its component.
+func (f File) baseDir() (base string, ok bool) {
+	dirs := strings.Split(path.Dir(f.Path), "/")
+	for i, dir := range slices.Backward(dirs) {
+		if dir != f.Name {
+			continue
+		}
+		if i > 0 && dirs[i-1] == "components" {
+			i--
+		}
+		return path.Join(dirs[:i]...), true
+	}
+	return "", false
 }
 
 // parseObjects returns the Kubernetes objects of a YAML stream, and those in

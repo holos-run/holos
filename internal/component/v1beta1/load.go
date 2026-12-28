@@ -26,15 +26,14 @@ func BuildValue(root, leaf string, tags []string, tagVars map[string]load.TagVar
 		Tags:       tags,
 		TagVars:    tagVars,
 	}
-	cleanup, err := modcheck.UseSum(cfg)
+	done, err := modcheck.UseSum(cfg)
 	if err != nil {
 		return cue.Value{}, errors.Wrap(err)
 	}
-	defer cleanup()
 	ctxt := cuecontext.New()
 	bis := load.Instances([]string{util.DotSlash(leaf)}, cfg)
 	values, err := ctxt.BuildInstances(bis)
-	if err != nil {
+	if err := done(err); err != nil {
 		return cue.Value{}, errors.Wrap(err)
 	}
 	return values[0], nil

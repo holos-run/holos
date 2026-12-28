@@ -39,11 +39,29 @@ holos module check
 git diff --exit-code cue.mod/holos.sum
 ```
 
+The render compares the content of each module with the content hash in
+`holos.sum`, not with the digest, since CUE's cache keeps no digest.  A wrong
+digest there can't change what renders.  Only the check in CI finds it.
+
 The check works the same with a mirror that `cue mod mirror` made, if the
 mirror supports the referrers of OCI 1.1.  Without the signatures, it fails.
 
-When a platform renders more than one cluster, check the components of one
-cluster at a time with `--selector`, since each cluster can have the same object.
+Two packages can ask for the same Kubernetes object.  With `holos.sum`, both the
+check and `holos render platform` stop when two components have the same object.
+The error names the object and both components, and the render writes nothing.
+
+When a platform renders more than one cluster, each cluster can have the same
+object.  Give the components of each cluster their own `OutputBaseDir`, as in
+[Clusters]({{< relref "structures/clusters.md" >}}), and Holos compares each
+cluster on its own.  A platform that writes all clusters to one directory has to
+check and render one cluster at a time with `--selector`.
+
+A component has to write to `<base>/components/<name>/` or `<base>/<name>/`, where
+`<name>` is its `metadata.name`.  Any other component gives a warning, and its
+objects are not compared.
+
+With `holos.sum`, Holos writes the artifacts after every task has run.  A command
+that validates an artifact has to take it as an input, not read it from `deploy`.
 
 `holos cue` checks nothing.  A validator that runs `holos cue vet` uses the
 modules of its policy as they are in CUE's cache, so keep a policy in the

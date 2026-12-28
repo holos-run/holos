@@ -60,11 +60,7 @@ func newModuleCheckCmd(cfg *platform.Config) *cobra.Command {
 			fmt.Fprintln(cfg.Stderr, "no platform to render, so the objects of the components were not compared")
 			return nil
 		}
-		problems, err := duplicateObjects(ctx, cfg, root, leaf)
-		if err != nil {
-			return err
-		}
-		return failed(cfg, problems)
+		return compareObjects(ctx, cfg, root, leaf)
 	}
 	return cmd
 }
@@ -80,30 +76,27 @@ func failed(cfg *platform.Config, problems []string) error {
 	return errors.Format("the module check failed: problems: %d", len(problems))
 }
 
-// duplicateObjects renders the platform to a temporary directory and returns a
-// problem for each Kubernetes object that two components have.
-func duplicateObjects(ctx context.Context, cfg *platform.Config, root, leaf string) ([]string, error) {
+// compareObjects renders the platform to a temporary directory, which fails when
+// two components have the same Kubernetes object.
+func compareObjects(ctx context.Context, cfg *platform.Config, root, leaf string) error {
 	p := platform.New(cfg, root, leaf)
 	if err := p.Load(ctx); err != nil {
-		return nil, errors.Format("could not load %s: %w", leaf, err)
+		return errors.Format("could not load %s: %w", leaf, err)
 	}
 	if p.APIVersion() != "v1beta1" {
-		return nil, errors.Format("could not compare the objects of the components: %s is a %s platform, want v1beta1", leaf, p.APIVersion())
+		return errors.Format("could not compare the objects of the components: %s is a %s platform, want v1beta1", leaf, p.APIVersion())
 	}
 	dir, err := os.MkdirTemp("", "holos.module.check")
 	if err != nil {
-		return nil, errors.Wrap(err)
+		return errors.Wrap(err)
 	}
 	defer os.RemoveAll(dir)
-	err = engine.Render(ctx, engine.Config{
-		Root:        root,
-		WriteTo:     dir,
-		Concurrency: cfg.Concurrency,
-		TagMap:      cfg.TagMap,
-		Stderr:      cfg.Stderr,
+	return engine.Render(ctx, engine.Config{
+		Root:          root,
+		WriteTo:       dir,
+		Concurrency:   cfg.Concurrency,
+		TagMap:        cfg.TagMap,
+		Stderr:        cfg.Stderr,
+		UniqueObjects: true,
 	}, p.Select(cfg.ComponentSelectors...))
-	if err != nil {
-		return nil, err
-	}
-	return modcheck.DuplicateObjects(dir)
 }

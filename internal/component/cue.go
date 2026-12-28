@@ -40,16 +40,15 @@ func buildInstance(root, leaf string, tags []string, tagVars map[string]load.Tag
 		Tags:       tags,
 		TagVars:    tagVars,
 	}
-	cleanup, err := modcheck.UseSum(cfg)
+	done, err := modcheck.UseSum(cfg)
 	if err != nil {
 		return nil, errors.Wrap(err)
 	}
-	defer cleanup()
 	ctxt := cuecontext.New()
 
 	bis := load.Instances([]string{leaf}, cfg)
 	values, err := ctxt.BuildInstances(bis)
-	if err != nil {
+	if err := done(err); err != nil {
 		return nil, errors.Wrap(err)
 	}
 

@@ -12,16 +12,20 @@ CUE_REGISTRY names, and never picks a version.  It fails when a module:
   - has two major versions
 
 It also renders the platform to a temporary directory, and fails when two
-components have the same Kubernetes object.  Without the directory of the
-platform, such as in a meta-package, it leaves this out.  The platform must be
-v1beta1.  When it renders more than one cluster, use --selector to compare the
-components of one cluster at a time.
+components have the same Kubernetes object, as holos render platform does.
+Without the directory of the platform, such as in a meta-package, it leaves this
+out.  The platform must be v1beta1.  Two clusters can have the same object, so
+it compares only components with the same output base directory: <base> in
+<base>/components/<name>/, which OutputBaseDir sets, or in <base>/<name>/.  When
+your clusters share one, use --selector to compare one cluster at a time.
 
 A version that the top meta-package did not test gives a warning.  It is an
 error when the module that you check is the meta-package itself.
 
 When the modules are good, it writes cue.mod/holos.sum, and then renders the
-platform.  Commit this file.  From then on, holos render refuses any module that does not match it.
+platform.  Commit this file.  From then on, holos render refuses any module that
+does not match it, and holos render platform refuses the same object from two
+components.
 
 cue.mod/holos.keys has a module path and a public key on each line.  The key is
 the base64 text of its PEM file, on one line.  A path that ends in /... covers

@@ -26,3 +26,9 @@ the new manifest keeps listing them, so the next render without the flag
 prunes them.  An entry whose file is gone, is under a symlink or a file, or
 is not a regular file is dropped all the same.  A v1alpha5 or v1alpha6
 platform writes no manifest and prunes nothing, so it ignores --no-prune.
+
+When the platform has a cue.mod/holos.sum, which holos module check writes, a
+v1beta1 render fails and writes nothing if two components have the same
+Kubernetes object.  It compares the rendered components with the same output
+base directory, <base> in <base>/components/<name>/ or <base>/<name>/, so give
+the components of each cluster their own, such as with OutputBaseDir.
