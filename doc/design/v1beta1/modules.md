@@ -7,7 +7,7 @@ charts, module file access at render time, and britney2-style
 reverse-dependency impact checking.  It is the design authority for Phase 3
 (HOL-1496, module packaging) and Phase 6 (HOL-1499, the promotion gate);
 the numbered design decisions
-([M1](#m1-publishing)–[M7](#m7-reverse-dependency-checking)) are cited by
+([M1](#m1-publishing)–[M8](#m8-signed-modules)) are cited by
 later phases as `modules.md#m1-publishing` and so on.  The layer model and
 transparency principle this chapter builds on are fixed in the
 [README](README.md#the-layer-model-platform--profile--role--component),
@@ -398,8 +398,8 @@ accept a `ModuleFileRef`, without changing the task I/O contract of
 ### M7: Reverse-dependency checking
 
 **Decision: holos ships britney2-style impact checking as three commands —
-`holos module graph`, `holos module rdeps`, and `holos module check` — and
-`check` classifies every impact as a schema break (CUE unification
+`holos module graph`, `holos module rdeps`, and `holos module impact` — and
+`impact` classifies every impact as a schema break (CUE unification
 failure, fast) or a behavior break (golden-render diff, slower), reporting
 both in machine-readable form for a promotion pipeline.**
 
@@ -421,7 +421,7 @@ paths, or a registry prefix to enumerate).  Within the universe:
   of a module — every module whose build list would be affected by a new
   version of it.
 
-**The check workflow.**  `holos module check <module>@<version>
+**The check workflow.**  `holos module impact <module>@<version>
 [--baseline <version>]` gates a candidate version:
 
 1. **Enumerate reverse dependents** of `<module>` in the universe, per
@@ -476,6 +476,75 @@ passes over the distribution's universe; `stable` adds human release
 management.  Channels are registry conventions above immutable versions
 ([M1](#m1-publishing)); holos owns the check, not the channel bookkeeping.
 
+### M8: Signed modules
+
+**Decision: `holos module check` verifies the signature, digest and version of
+every module in the site's `deps` and records them in `cue.mod/holos.sum`.
+While that file exists, holos refuses to load any other module content.**
+
+CUE records no digest and checks no signature: it renders changed content
+under the same version with no error.  Holos adds what CUE lacks and never
+picks a version ([M3](#m3-version-selection-and-platform-pinning)).  The code
+is `internal/modcheck`.
+
+| File in the site | What it holds |
+|---|---|
+| `cue.mod/holos.keys` | a module path and a public key on each line, written by a person |
+| `cue.mod/holos.sum` | the path, version, manifest digest, content hash and key of each verified module, written by `holos module check` |
+
+- **Keys.**  A path that ends in `/...` covers the modules below it.  Only the
+  lines with the longest path that covers a module count, so a key for a whole
+  tree can't sign a module that has a line of its own.  Two lines with the same
+  path trust both keys, for a rotation.  A module that no line covers is
+  refused.  A key is ECDSA P-256, and its id is the SHA-256 of its PEM file.
+- **Signatures** have the form that cosign 3 writes: a Sigstore bundle, stored
+  as an OCI referrer of the manifest.  Holos verifies them itself, with no
+  cosign program and no transparency log.  The signature has to name the digest,
+  and the annotations `module` and `version`.  The version of a CUE module is
+  only its tag, so without them an old module could pass as a newer one.
+- **The chain.**  The signature covers the manifest, the manifest has the digest
+  of the zip file, and the content hash is over the files in it, in the `h1:`
+  form of `go.sum`.  Holos compares each digest with the bytes that it read.
+- **The render** reads each file of a module from CUE's cache once, compares the
+  hash of what it read with `holos.sum`, and loads CUE from a private copy of
+  those bytes.  It needs no network when the cache has the modules.  It also
+  refuses a module that is not in the file or whose key `holos.keys` no longer
+  trusts, a `cue.mod/local-module.cue`, and a covered path under `cue.mod/gen`,
+  `cue.mod/usr` or `cue.mod/pkg`.  This applies to every command that loads a
+  platform or component, of any API version.  A site without `holos.sum` renders
+  as before, with a warning when it has `holos.keys`.
+- **Not covered.**  `holos cue` is CUE's own command and checks nothing.  So a
+  validator that runs `holos cue vet` takes a module that only its policy
+  imports from CUE's cache unchecked.
+- **Meta-packages.**  A module says which versions of its dependencies it
+  supports and tested in the `custom` block of its module file, which CUE
+  ignores:
+
+  ```cue
+  custom: "holos.run/meta-package@v0": components: {
+  	"packages.holos.run/coredns@v0": {
+  		upstream: {min: "1.45.0", before: "1.49.0"}
+  		tested: {version: "v0.1.0", digest: "sha256:3837…"}
+  	}
+  	"packages.holos.run/cluster-ca@v0": {
+  		package: {min: "v0.1.0", before: "v0.2.0"}
+  		tested: {version: "v0.1.0", digest: "sha256:1f2e…"}
+  	}
+  }
+  ```
+
+  `upstream` is a range of upstream versions, which a package states under
+  `holos.run/package@v0`.  `package` is a range of the package's own versions.
+  Both are optional, `min` is in the range, and `before` and its pre-releases are
+  not.  A version outside a range fails.  A version that the top meta-package,
+  the one that no other depends on, did not test is a warning in a site and a
+  failure in that meta-package's own check.  There, every module in `deps` needs
+  a `tested` field.
+- **Objects.**  The check renders a v1beta1 platform to a temporary directory
+  and fails when two components have the same Kubernetes object.  An object does
+  not say which cluster it is for, so a platform of several clusters selects the
+  components of one with `--selector`.
+
 ## Worked example: pin, vendor, render offline
 
 A site operator adopts the vault package at a pinned version:
@@ -495,7 +564,7 @@ snippets in M3); vendoring materializes the module — chart archive
 included — under `vendor/modules/` (M4); and the render resolves the
 module import and the chart's `ModuleFileRef` from the vendor tree with no
 network (M5, M6).  When v0.4.0 is published, the operator or promotion
-pipeline runs `holos module check example.com/holos/vault@v0.4.0` before
+pipeline runs `holos module impact example.com/holos/vault@v0.4.0` before
 moving the pin, and the report says exactly which profiles break and how
 (M7).
 

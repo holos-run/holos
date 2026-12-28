@@ -83,6 +83,9 @@ func New(cfg *holos.Config) *cobra.Command {
 	// Show
 	rootCmd.AddCommand(NewShowCmd(platform.NewConfig()))
 
+	// Module
+	rootCmd.AddCommand(NewModuleCmd(platform.NewConfig()))
+
 	// Compare
 	rootCmd.AddCommand(NewCompareCmd())
 
