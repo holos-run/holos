@@ -129,6 +129,7 @@ holos init platform v1beta1   # Initialize a new v1beta1 platform
 - `/internal/platform/platform.go` - Platform version switch
 - `/internal/component/component.go` - Component version switches
 - `/internal/component/v1beta1/` - TaskSet graph (`graph.go`), task kinds (`task.go`, `helm.go`) and atomic sinks (`sink.go`)
+- `/internal/modcheck/` - Signatures, digests and versions of CUE modules (modules.md M8).  Every `load.Instances` call goes through `modcheck.UseSum`, or changed module content renders
 - `/internal/dag/` - Graph and scheduler shared by a component and the platform
 - `/internal/platform/v1beta1/engine/` - Platform DAG engine for a v1beta1 platform
 - `/api/core/*/types.go` - API type definitions

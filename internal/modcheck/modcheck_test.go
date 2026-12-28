@@ -1,0 +1,607 @@
+package modcheck_test
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cuelabs.dev/go/oci/ociregistry"
+	"cuelabs.dev/go/oci/ociregistry/ocimem"
+	"cuelabs.dev/go/oci/ociregistry/ociserver"
+	"cuelang.org/go/mod/modcache"
+	"cuelang.org/go/mod/modregistry"
+	"cuelang.org/go/mod/module"
+	"cuelang.org/go/mod/modzip"
+	"github.com/holos-run/holos/internal/cli"
+	"github.com/holos-run/holos/internal/cli/render"
+	"github.com/holos-run/holos/internal/component"
+	"github.com/holos-run/holos/internal/cue"
+	"github.com/holos-run/holos/internal/holos"
+	"github.com/holos-run/holos/internal/modcheck"
+	"github.com/holos-run/holos/internal/platform"
+)
+
+// registry is a registry of small modules on this computer.
+type registry struct {
+	t   *testing.T
+	mem ociregistry.Interface
+}
+
+// newRegistry starts a registry and points CUE and its cache at new places.
+func newRegistry(t *testing.T) *registry {
+	r := &registry{t: t, mem: ocimem.New()}
+	srv := httptest.NewServer(ociserver.New(r.mem, nil))
+	t.Cleanup(srv.Close)
+	t.Setenv("CUE_REGISTRY", strings.TrimPrefix(srv.URL, "http://")+"+insecure")
+	cache := t.TempDir()
+	t.Cleanup(func() { _ = modcache.RemoveAll(cache) }) // CUE makes it read-only
+	t.Setenv("CUE_CACHE_DIR", cache)
+	return r
+}
+
+// push publishes a module and returns the digest.  Header goes into its module
+// file.
+func (r *registry) push(path, version, header string, files map[string]string) string {
+	r.t.Helper()
+	dir := r.t.TempDir()
+	write(r.t, dir, files)
+	write(r.t, dir, map[string]string{"cue.mod/module.cue": moduleCUE(path, header)})
+	mv := module.MustNewVersion(path, version)
+	var zip bytes.Buffer
+	must(r.t, modzip.CreateFromDir(&zip, mv, dir))
+	c := modregistry.NewClient(r.mem)
+	must(r.t, c.PutModule(r.t.Context(), mv, bytes.NewReader(zip.Bytes()), int64(zip.Len())))
+	return r.digest(path, version)
+}
+
+func (r *registry) digest(path, version string) string {
+	r.t.Helper()
+	mv := module.MustNewVersion(path, version)
+	desc, err := r.mem.ResolveTag(r.t.Context(), mv.BasePath(), version)
+	must(r.t, err)
+	return string(desc.Digest)
+}
+
+// sign adds a signature of the digest that names the module path and the
+// version.
+func (r *registry) sign(k *ecdsa.PrivateKey, digest, path, version string) {
+	r.t.Helper()
+	repo, _, _ := strings.Cut(path, "@")
+	r.attach(repo, digest, r.bundle(k, digest, path, version))
+}
+
+// bundle returns a signature in the form that cosign 3 writes.
+func (r *registry) bundle(k *ecdsa.PrivateKey, digest, path, version string) string {
+	r.t.Helper()
+	payload := fmt.Sprintf(`{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":%q},"annotations":{"module":%q,"version":%q}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}`,
+		strings.TrimPrefix(digest, "sha256:"), path, version)
+	const payloadType = "application/vnd.in-toto+json"
+	hash := sha256.Sum256(fmt.Appendf(nil, "DSSEv1 %d %s %d %s", len(payloadType), payloadType, len(payload), payload))
+	sig, err := ecdsa.SignASN1(rand.Reader, k, hash[:])
+	must(r.t, err)
+	b64 := base64.StdEncoding.EncodeToString
+	return fmt.Sprintf(`{"dsseEnvelope":{"payload":%q,"payloadType":%q,"signatures":[{"sig":%q}]}}`,
+		b64([]byte(payload)), payloadType, b64(sig))
+}
+
+// attach stores a signature bundle as a referrer of the digest.
+func (r *registry) attach(repo, digest, bundle string) {
+	r.t.Helper()
+	const bundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	const manifestType = "application/vnd.oci.image.manifest.v1+json"
+	subject, err := r.mem.ResolveManifest(r.t.Context(), repo, ociregistry.Digest(digest))
+	must(r.t, err)
+	push := func(mediaType, data string) ociregistry.Descriptor {
+		desc := ociregistry.Descriptor{
+			MediaType: mediaType,
+			Size:      int64(len(data)),
+			Digest:    ociregistry.Digest(fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data)))),
+		}
+		_, err := r.mem.PushBlob(r.t.Context(), repo, desc, strings.NewReader(data))
+		must(r.t, err)
+		return desc
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     manifestType,
+		"artifactType":  bundleType,
+		"config":        push("application/vnd.oci.empty.v1+json", "{}"),
+		"layers":        []any{push(bundleType, bundle)},
+		"subject":       subject,
+	})
+	must(r.t, err)
+	_, err = r.mem.PushManifest(r.t.Context(), repo, "", manifest, manifestType)
+	must(r.t, err)
+}
+
+// release pushes and signs a module.
+func (r *registry) release(k *ecdsa.PrivateKey, path, version, header string, files map[string]string) string {
+	r.t.Helper()
+	digest := r.push(path, version, header, files)
+	r.sign(k, digest, path, version)
+	return digest
+}
+
+func newKey(t *testing.T) *ecdsa.PrivateKey {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(t, err)
+	return k
+}
+
+// keyLine returns a line of holos.keys.
+func keyLine(t *testing.T, path string, k *ecdsa.PrivateKey) string {
+	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	must(t, err)
+	return path + " " + base64.StdEncoding.EncodeToString(der) + "\n"
+}
+
+func moduleCUE(path, header string) string {
+	return fmt.Sprintf("module: %q\nlanguage: version: \"v0.17.0\"\nsource: kind: \"self\"\n%s\n", path, header)
+}
+
+// deps returns the deps of a module file, from pairs of a path and a version.
+func deps(pairs ...string) string {
+	var s strings.Builder
+	for i := 0; i < len(pairs); i += 2 {
+		fmt.Fprintf(&s, "deps: %q: v: %q\n", pairs[i], pairs[i+1])
+	}
+	return s.String()
+}
+
+func write(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, data := range files {
+		name = filepath.Join(dir, name)
+		must(t, os.MkdirAll(filepath.Dir(name), 0o777))
+		must(t, os.WriteFile(name, []byte(data), 0o666))
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newSite makes a site with the header in its module file, and holos.keys.
+func newSite(t *testing.T, header, keys string) string {
+	dir := t.TempDir()
+	write(t, dir, map[string]string{
+		"cue.mod/module.cue": moduleCUE("example.com/site@v0", header),
+		modcheck.KeysFile:    "# The keys of the test.\n" + keys,
+	})
+	return dir
+}
+
+const (
+	alpha = "packages.example.com/alpha@v0"
+	beta  = "packages.example.com/beta@v0"
+	meta  = "packages.example.com/meta@v0"
+	tree  = "packages.example.com/..."
+)
+
+// upstream is the custom block that the holospkg converter writes.
+const upstream = `custom: "holos.run/package@v0": upstream: version: "1.48.2"` + "\n"
+
+// supports is the custom block of a meta-package that supports alpha.
+func supports(alphaFields string) string {
+	return fmt.Sprintf("custom: \"holos.run/meta-package@v0\": components: %q: {%s}\n", alpha, alphaFields)
+}
+
+func tested(version, digest string) string {
+	return fmt.Sprintf("tested: {version: %q, digest: %q}", version, digest)
+}
+
+func TestCheck(t *testing.T) {
+	otherDigest := "sha256:" + strings.Repeat("0", 64)
+	tests := []struct {
+		name string
+		// setup makes the modules and returns the site.
+		setup   func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string
+		problem string // in the problems or the error, "" to pass
+		warning string // in the warnings
+	}{
+		{
+			name: "tested version and digest",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				d := r.release(k, alpha, "v0.1.0", upstream, nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(`upstream: {min: "1.45.0", before: "1.49.0"}, `+tested("v0.1.0", d)), nil)
+				return newSite(t, deps(alpha, "v0.1.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+		},
+		{
+			name: "untested version in range, in a site",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.2.0", upstream, nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(tested("v0.1.0", otherDigest)), nil)
+				return newSite(t, deps(alpha, "v0.2.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			warning: alpha + ".2.0: " + meta + " did not test this version",
+		},
+		{
+			name: "untested version in range, in the meta-package's own release",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.2.0", upstream, nil)
+				return newSite(t, deps(alpha, "v0.2.0")+supports(tested("v0.1.0", otherDigest)), keyLine(t, tree, k))
+			},
+			problem: "example.com/site@v0 did not test this version",
+		},
+		{
+			name: "upstream version out of range",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", upstream, nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(`upstream: {min: "1.45.0", before: "1.48.0"}`), nil)
+				return newSite(t, deps(alpha, "v0.1.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: meta + ` supports the upstream versions from 1.45.0 to before 1.48.0, and this one has "1.48.2"`,
+		},
+		{
+			name: "package version out of range",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.3.0", "", nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(`package: {min: "v0.1.0", before: "v0.3.0"}`), nil)
+				return newSite(t, deps(alpha, "v0.3.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: meta + " supports the package versions from v0.1.0 to before v0.3.0",
+		},
+		{
+			name: "upstream range for a package without upstream",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(`upstream: {min: "1.45.0", before: "1.49.0"}`), nil)
+				return newSite(t, deps(alpha, "v0.1.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: `and this one has ""`,
+		},
+		{
+			name: "misspelled range",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", upstream, nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(`upstrem: {min: "1.45.0", before: "1.49.0"}`), nil)
+				return newSite(t, deps(alpha, "v0.1.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: "upstrem",
+		},
+		{
+			name: "below a stated minimum",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				r.release(k, beta, "v0.1.0", deps(alpha, "v0.2.0"), nil)
+				return newSite(t, deps(alpha, "v0.1.0", beta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: beta + " asks for v0.2.0 or later",
+		},
+		{
+			name: "two major versions",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				r.release(k, "packages.example.com/alpha@v1", "v1.0.0", "", nil)
+				return newSite(t, deps(alpha, "v0.1.0", "packages.example.com/alpha@v1", "v1.0.0"), keyLine(t, tree, k))
+			},
+			problem: "packages.example.com/alpha: two major versions, v0.1.0 and v1.0.0",
+		},
+		{
+			name: "tested version with another digest",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				r.release(k, meta, "v0.1.0", deps(alpha, "v0.1.0")+supports(tested("v0.1.0", otherDigest)), nil)
+				return newSite(t, deps(alpha, "v0.1.0", meta, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: meta + " tested it with the digest " + otherDigest,
+		},
+		{
+			name: "digest differs from holos.sum",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				site := newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+				res, err := modcheck.Check(t.Context(), site)
+				must(t, err)
+				if len(res.Problems) > 0 {
+					t.Fatal(res.Problems)
+				}
+				// The same version again, with other content and a good signature.
+				must(t, r.mem.DeleteTag(t.Context(), "packages.example.com/alpha", "v0.1.0"))
+				r.release(k, alpha, "v0.1.0", "", map[string]string{"new.cue": "package alpha\n"})
+				return site
+			},
+			problem: "and cue.mod/holos.sum has sha256:",
+		},
+		{
+			name: "no signature",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.push(alpha, "v0.1.0", "", nil)
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: "no signature",
+		},
+		{
+			name: "signed by another key",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(newKey(t), alpha, "v0.1.0", "", nil)
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: "signed by a key that cue.mod/holos.keys does not trust",
+		},
+		{
+			name: "signed by the key of the tree and not of the path",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k)+keyLine(t, "packages.example.com/alpha", newKey(t)))
+			},
+			problem: "signed by a key that cue.mod/holos.keys does not trust",
+		},
+		{
+			name: "no key for the path",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, "packages.example.com/alph", k))
+			},
+			problem: "cue.mod/holos.keys has no key for it",
+		},
+		{
+			name: "one of two keys, and a bad signature beside the good one",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				d := r.push(alpha, "v0.1.0", "", nil)
+				r.attach("packages.example.com/alpha", d, "{}")
+				r.sign(k, d, alpha, "v0.1.0")
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, newKey(t))+keyLine(t, tree, k))
+			},
+		},
+		{
+			name: "an old version served as a newer one",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				rd, err := r.mem.GetTag(t.Context(), "packages.example.com/alpha", "v0.1.0")
+				must(t, err)
+				var data bytes.Buffer
+				_, err = data.ReadFrom(rd)
+				must(t, err)
+				_, err = r.mem.PushManifest(t.Context(), "packages.example.com/alpha", "v0.2.0", data.Bytes(), rd.Descriptor().MediaType)
+				must(t, err)
+				return newSite(t, deps(alpha, "v0.2.0"), keyLine(t, tree, k))
+			},
+			problem: `the version "v0.1.0"`,
+		},
+		{
+			name: "a signature for another path",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				d := r.push(alpha, "v0.1.0", "", nil)
+				repo, _, _ := strings.Cut(alpha, "@")
+				r.attach(repo, d, r.bundle(k, d, beta, "v0.1.0"))
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: `the signature is for the module "packages.example.com/beta@v0"`,
+		},
+		{
+			name: "a signature for another digest",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				d := r.push(alpha, "v0.1.0", "", nil)
+				repo, _, _ := strings.Cut(alpha, "@")
+				r.attach(repo, d, r.bundle(k, otherDigest, alpha, "v0.1.0"))
+				return newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+			},
+			problem: "the signature is for the digest " + otherDigest,
+		},
+		{
+			name: "a replaced module",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, alpha, "v0.1.0", "", nil)
+				site := newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+				write(t, site, map[string]string{"cue.mod/local-module.cue": deps(alpha, "v0.1.0")})
+				return site
+			},
+			problem: "local-module.cue can replace a module",
+		},
+		{
+			name: "a vendored package",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				site := newSite(t, "", keyLine(t, tree, k))
+				write(t, site, map[string]string{"cue.mod/pkg/packages.example.com/alpha/alpha.cue": "package alpha\n"})
+				return site
+			},
+			problem: "has CUE that is not checked",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			site := tt.setup(t, newRegistry(t), newKey(t))
+			sumFile := filepath.Join(site, modcheck.SumFile)
+			before, _ := os.ReadFile(sumFile)
+			res, err := modcheck.Check(t.Context(), site)
+			if err != nil {
+				res = &modcheck.Result{Problems: []string{err.Error()}}
+			}
+			problems, warnings := strings.Join(res.Problems, "\n"), strings.Join(res.Warnings, "\n")
+			if tt.problem == "" && problems != "" || !strings.Contains(problems, tt.problem) {
+				t.Errorf("got the problems %q, want %q", problems, tt.problem)
+			}
+			if tt.warning == "" && warnings != "" || !strings.Contains(warnings, tt.warning) {
+				t.Errorf("got the warnings %q, want %q", warnings, tt.warning)
+			}
+			after, _ := os.ReadFile(sumFile)
+			if changed := !bytes.Equal(before, after); changed != (tt.problem == "") {
+				t.Errorf("holos.sum changed: %v, with the problem %q", changed, tt.problem)
+			}
+		})
+	}
+}
+
+// typeMeta makes a directory of a site a v1beta1 component.
+const typeMeta = `@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+
+// The render sets these tags.
+_tags: {
+	name:        string | *"" @tag(holos_component_name)
+	path:        string | *"" @tag(holos_component_path)
+	labels:      string | *"" @tag(holos_component_labels)
+	annotations: string | *"" @tag(holos_component_annotations)
+}
+`
+
+// componentCUE is a component that renders the ConfigMap of alpha.
+func componentCUE(name, configMap string) string {
+	return fmt.Sprintf(`package holos
+
+import "packages.example.com/alpha"
+
+holos: {
+	metadata: name: %[1]q
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "out.yaml"
+			"resources": ConfigMap: %[2]q: alpha.configMap & {metadata: name: %[2]q}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["out.yaml"]
+			artifact: path: "components/%[1]s/%[1]s.gen.yaml"
+		}
+	}
+}
+`, name, configMap)
+}
+
+// newPlatform makes a site with two components, one and two, that import
+// alpha, and releases alpha.
+func newPlatform(t *testing.T, configMapOfTwo string) string {
+	r, k := newRegistry(t), newKey(t)
+	r.release(k, alpha, "v0.1.0", "", map[string]string{
+		"alpha.cue": `@extern(embed)
+package alpha
+
+configMap: _ @embed(file=configmap.yaml)
+configMap: metadata: name: string
+`,
+		"configmap.yaml": "apiVersion: v1\nkind: ConfigMap\ndata:\n  from: signed\n",
+	})
+	site := newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+	files := map[string]string{
+		"platform/typemeta.yaml": "apiVersion: v1beta1\nkind: Platform\n",
+		"platform/platform.cue": `package holos
+
+holos: {
+	apiVersion: "v1beta1"
+	kind:       "Platform"
+	metadata: name: "test"
+	spec: components: {
+		one: {name: "one", path: "components/one"}
+		two: {name: "two", path: "components/two"}
+	}
+}
+`}
+	for name, configMap := range map[string]string{"one": "one", "two": configMapOfTwo} {
+		dir := "components/" + name + "/"
+		files[dir+"typemeta.yaml"] = "apiVersion: v1beta1\nkind: TaskSet\n"
+		files[dir+"typemeta.cue"] = typeMeta
+		files[dir+name+".cue"] = componentCUE(name, configMap)
+	}
+	write(t, site, files)
+	t.Chdir(site)
+	return site
+}
+
+func moduleCheck(t *testing.T) (stderr string, err error) {
+	var out bytes.Buffer
+	cfg := platform.NewConfig()
+	cfg.Stdout, cfg.Stderr = &out, &out
+	cmd := cli.NewModuleCmd(cfg)
+	cmd.SetArgs([]string{"check"})
+	err = cmd.ExecuteContext(t.Context())
+	return out.String(), err
+}
+
+func renderPlatform(t *testing.T) error {
+	cmd := render.NewRenderPlatformCommand(holos.New(), platform.NewConfig())
+	cmd.SetArgs(nil)
+	return cmd.ExecuteContext(t.Context())
+}
+
+func wantError(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("got the error %v, want %q", err, want)
+	}
+}
+
+func TestRender(t *testing.T) {
+	site := newPlatform(t, "two")
+	out := filepath.Join(site, "deploy/components/one/one.gen.yaml")
+
+	// Without holos.sum the site renders as before.
+	must(t, renderPlatform(t))
+	want, err := os.ReadFile(out)
+	must(t, err)
+
+	msg, err := moduleCheck(t)
+	if err != nil {
+		t.Fatal(err, msg)
+	}
+	must(t, os.RemoveAll("deploy"))
+	must(t, renderPlatform(t))
+	got, err := os.ReadFile(out)
+	must(t, err)
+	if !bytes.Equal(got, want) || !strings.Contains(string(got), "signed") {
+		t.Errorf("got %s, want %s", got, want)
+	}
+
+	// Change a file that the module embeds, in CUE's cache.
+	cached := filepath.Join(os.Getenv("CUE_CACHE_DIR"), "mod/extract/packages.example.com/alpha@v0.1.0/configmap.yaml")
+	must(t, os.Chmod(cached, 0o666)) // CUE makes it read-only
+	must(t, os.WriteFile(cached, []byte("apiVersion: v1\nkind: ConfigMap\ndata:\n  from: changed\n"), 0o666))
+	const changed = "packages.example.com/alpha@v0.1.0 has changed content"
+	wantError(t, renderPlatform(t), changed)
+	_, err = moduleCheck(t)
+	wantError(t, err, changed)
+	// The loaders of v1alpha5 and v1alpha6 refuse it too.
+	_, err = cue.BuildInstance(site, "components/one", nil)
+	wantError(t, err, changed)
+	_, err = component.BuildInstance(site, "components/one", nil)
+	wantError(t, err, changed)
+
+	// Without holos.sum nothing checks it, which is why the file exists.
+	sum, err := os.ReadFile(modcheck.SumFile)
+	must(t, err)
+	must(t, os.Remove(modcheck.SumFile))
+	must(t, renderPlatform(t))
+
+	must(t, os.WriteFile(modcheck.SumFile, nil, 0o666))
+	wantError(t, renderPlatform(t), "packages.example.com/alpha@v0.1.0 is not in cue.mod/holos.sum")
+
+	// A key that the site no longer trusts.
+	must(t, os.WriteFile(modcheck.SumFile, sum, 0o666))
+	must(t, os.WriteFile(modcheck.KeysFile, []byte(keyLine(t, tree, newKey(t))), 0o666))
+	wantError(t, renderPlatform(t), "which cue.mod/holos.keys does not trust")
+	must(t, os.Remove(modcheck.KeysFile))
+	wantError(t, renderPlatform(t), "could not read the keys")
+}
+
+func TestDuplicateObject(t *testing.T) {
+	newPlatform(t, "one")
+	msg, err := moduleCheck(t)
+	wantError(t, err, "the module check failed")
+	if want := "ConfigMap one: the components one and two both have it"; !strings.Contains(msg, want) {
+		t.Errorf("got %q, want %q", msg, want)
+	}
+}

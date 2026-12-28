@@ -16,6 +16,7 @@ import (
 	"cuelang.org/go/cue/load"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
+	"github.com/holos-run/holos/internal/modcheck"
 	"github.com/holos-run/holos/internal/util"
 	"gopkg.in/yaml.v3"
 )
@@ -37,6 +38,11 @@ func BuildInstance(root, leaf string, tags []string) (*Instance, error) {
 		ModuleRoot: root,
 		Tags:       tags,
 	}
+	cleanup, err := modcheck.UseSum(cfg)
+	if err != nil {
+		return nil, errors.Wrap(err)
+	}
+	defer cleanup()
 	ctxt := cuecontext.New()
 
 	bis := load.Instances([]string{leaf}, cfg)
