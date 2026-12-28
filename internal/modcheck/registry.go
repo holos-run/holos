@@ -43,6 +43,13 @@ func SumMissing(root string) bool {
 	return keysErr == nil && errors.Is(sumErr, os.ErrNotExist)
 }
 
+// HasSum reports whether the module at root has the file holos.sum, so that
+// holos checks what the module renders.
+func HasSum(root string) bool {
+	_, err := os.Stat(filepath.Join(root, SumFile))
+	return err == nil
+}
+
 // UseSum makes a load with cfg refuse each module whose content does not match
 // the file holos.sum of the module at cfg.ModuleRoot.  Without that file it
 // changes nothing.  Call cleanup once the instances are built.

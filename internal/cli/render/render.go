@@ -132,6 +132,9 @@ func (r *renderPlatform) runBeta1(ctx context.Context, p *platform.Platform) err
 		Stderr:      r.pcfg.Stderr,
 		Subset:      len(r.pcfg.ComponentSelectors) > 0,
 		NoPrune:     r.noPrune,
+		// Signed packages can ask for the same object, so a site that checks
+		// its modules checks this too.
+		UniqueObjects: modcheck.HasSum(p.Root()),
 	}
 	return engine.Render(ctx, cfg, p.Select(r.pcfg.ComponentSelectors...))
 }

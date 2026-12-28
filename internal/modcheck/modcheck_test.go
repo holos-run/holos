@@ -10,9 +10,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -542,9 +545,9 @@ func moduleCheck(t *testing.T, args ...string) (stderr string, err error) {
 	return out.String(), err
 }
 
-func renderPlatform(t *testing.T) error {
+func renderPlatform(t *testing.T, args ...string) error {
 	cmd := render.NewRenderPlatformCommand(holos.New(), platform.NewConfig())
-	cmd.SetArgs(nil)
+	cmd.SetArgs(args)
 	return cmd.ExecuteContext(t.Context())
 }
 
@@ -608,16 +611,113 @@ func TestRender(t *testing.T) {
 }
 
 func TestDuplicateObject(t *testing.T) {
-	newPlatform(t, "one")
-	msg, err := moduleCheck(t)
-	wantError(t, err, "the module check failed")
-	if want := "ConfigMap one: the components one and two both have it"; !strings.Contains(msg, want) {
-		t.Errorf("got %q, want %q", msg, want)
-	}
-	// One cluster at a time.
+	site := newPlatform(t, "one")
+	const same = "ConfigMap one: the components one and two both have it"
+
+	// Without holos.sum the site renders as before.
+	must(t, renderPlatform(t))
+	must(t, os.RemoveAll("deploy"))
+
+	_, err := moduleCheck(t)
+	wantError(t, err, same)
+	// The components that a selector chooses.
 	if msg, err := moduleCheck(t, "--selector", "cluster==b"); err != nil {
 		t.Error(err, msg)
 	}
+
+	// The check wrote holos.sum, so the render stops and writes nothing.
+	if !modcheck.HasSum(site) {
+		t.Fatal("got no holos.sum")
+	}
+	wantError(t, renderPlatform(t), same)
+	if _, err := os.Stat("deploy"); !os.IsNotExist(err) {
+		t.Errorf("got the error %v, want no deploy directory", err)
+	}
+	// Nor does it change what an earlier render wrote.
+	must(t, renderPlatform(t, "--selector", "cluster==b"))
+	before := readTree(t, "deploy")
+	wantError(t, renderPlatform(t), same)
+	if after := readTree(t, "deploy"); !maps.Equal(before, after) {
+		t.Errorf("got %v, want %v", after, before)
+	}
+}
+
+// TestDuplicateObjectOfClusters renders the same object for two clusters.
+func TestDuplicateObjectOfClusters(t *testing.T) {
+	site := newPlatform(t, "one")
+	for name, base := range map[string]string{"one": "clusters/a", "two": "clusters/b"} {
+		file := filepath.Join(site, "components", name, name+".cue")
+		data, err := os.ReadFile(file)
+		must(t, err)
+		must(t, os.WriteFile(file, bytes.Replace(data, []byte(`path: "components/`), []byte(`path: "`+base+`/components/`), 1), 0o666))
+	}
+	must(t, renderPlatform(t))
+	want := readTree(t, "deploy")
+	must(t, os.RemoveAll("deploy"))
+
+	if msg, err := moduleCheck(t); err != nil {
+		t.Fatal(err, msg)
+	}
+	must(t, renderPlatform(t))
+	got := readTree(t, "deploy")
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want the output without holos.sum, %v", got, want)
+	}
+	if got["clusters/b/components/two/two.gen.yaml"] == "" {
+		t.Errorf("got no output for cluster b: %v", got)
+	}
+}
+
+func TestDuplicateObjects(t *testing.T) {
+	const pod = "apiVersion: v1\nkind: Pod\nmetadata: {name: x}\n"
+	file := func(component, path string) modcheck.File {
+		return modcheck.File{Component: component, Path: path, Data: []byte(pod)}
+	}
+	same := []string{"Pod x: the components a and b both have it"}
+	tests := []struct {
+		name              string
+		files             []modcheck.File
+		problems, skipped []string
+	}{
+		{"one base", []modcheck.File{file("a", "components/a/a.yaml"), file("b", "components/b/b.yaml")}, same, nil},
+		{"one cluster", []modcheck.File{file("a", "east/components/a/a.yaml"), file("b", "east/components/b/sub/b.yaml")}, same, nil},
+		{"two clusters", []modcheck.File{file("a", "east/components/a/a.yaml"), file("b", "west/components/b/b.yaml")}, nil, nil},
+		{"one component", []modcheck.File{file("a", "components/a/1.yaml"), file("a", "components/a/2.yaml")}, nil, nil},
+		{"beside the component", []modcheck.File{
+			file("a", "east/gitops/a.yaml"), {Component: "a", Path: "east/components/a/README.md"},
+			file("b", "east/components/b/b.yaml"),
+		}, same, nil},
+		{"no base", []modcheck.File{file("a", "east/a.yaml"), file("b", "west/b.yaml")}, nil, []string{"a", "b"}},
+		{"two bases", []modcheck.File{
+			file("a", "east/components/a/a.yaml"), file("a", "west/components/a/a.yaml"), file("a", "gitops/a.yaml"),
+			file("b", "north/components/b/b.yaml"),
+		}, nil, []string{"a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			problems, skipped, err := modcheck.DuplicateObjects(tt.files)
+			must(t, err)
+			if !slices.Equal(problems, tt.problems) || !slices.Equal(skipped, tt.skipped) {
+				t.Errorf("got %q and skipped %q, want %q and %q", problems, skipped, tt.problems, tt.skipped)
+			}
+		})
+	}
+}
+
+// readTree returns the content of each file below dir, by path.
+func readTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	must(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(dir, p)
+		files[filepath.ToSlash(rel)] = string(data)
+		return err
+	}))
+	return files
 }
 
 func TestSumMissing(t *testing.T) {

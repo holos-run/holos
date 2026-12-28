@@ -45,6 +45,9 @@ type merger struct {
 	// dedupe wraps the run of a v1beta1 task, so it shares one run with the
 	// tasks of the same identity.
 	dedupe func(*task, dag.RunFunc) dag.RunFunc
+	// holdSink wraps the run of an Artifact sink to hold its write.  It is
+	// nil when the sinks write as they run.
+	holdSink func(*task, dag.RunFunc) dag.RunFunc
 }
 
 // merge builds one platform-wide graph from every unit (step 2) and adds the
@@ -59,6 +62,9 @@ func (e *engine) merge(ctx context.Context, units []*unit) (*dag.Graph, error) {
 		opaque:   make(map[string]bool),
 		vendor:   newVendors(),
 		dedupe:   e.dedupe,
+	}
+	if e.cfg.UniqueObjects {
+		m.holdSink = e.holdSink
 	}
 	for _, u := range units {
 		var err error
@@ -114,6 +120,9 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 	run := func(name string) dag.RunFunc {
 		env := v1beta1.TaskEnv{ID: id(name), OnWrite: u.recordWrite}
 		t := &task{id: id(name), name: name, unit: u, task: ts.Spec.Tasks[name], exported: u.exported[name]}
+		if t.task.Kind == "Artifact" && m.holdSink != nil {
+			return u.node(m.holdSink(t, ts.Runner(name, env)))
+		}
 		if t.task.Kind != "Helm" {
 			return u.node(m.dedupe(t, ts.Runner(name, env)))
 		}

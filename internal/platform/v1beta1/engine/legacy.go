@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"maps"
 	"path"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/holos-run/holos/internal/artifact"
 	"github.com/holos-run/holos/internal/errors"
+	"github.com/holos-run/holos/internal/modcheck"
 )
 
 // writtenFiles records, for one render, the component that wrote each final
@@ -89,6 +91,9 @@ type legacyStore struct {
 	writeTo string
 	unit    *unit
 	files   *writtenFiles
+	// hold takes the write of a final artifact when it has to wait until the
+	// objects were compared.  It is nil when Save writes at once.
+	hold func(heldWrite)
 }
 
 // storeKeyer is the part of [artifact.MapStore] that lists every store path.
@@ -110,12 +115,24 @@ func (s *legacyStore) Save(dir, p string) error {
 	if err := s.files.claim(s.unit.key, keys); err != nil {
 		return err
 	}
-	if err := s.Store.Save(dir, p); err != nil {
-		return err
+	write := func(context.Context) error {
+		if err := s.Store.Save(dir, p); err != nil {
+			return err
+		}
+		for _, key := range keys {
+			s.unit.recordWrite(filepath.Join(dir, filepath.FromSlash(key)))
+		}
+		return nil
 	}
+	if s.hold == nil {
+		return write(context.Background())
+	}
+	files := make([]modcheck.File, 0, len(keys))
 	for _, key := range keys {
-		s.unit.recordWrite(filepath.Join(dir, filepath.FromSlash(key)))
+		data, _ := s.Get(key)
+		files = append(files, modcheck.File{Component: s.unit.key, Path: key, Data: data})
 	}
+	s.hold(heldWrite{name: s.unit.key, files: files, write: write})
 	return nil
 }
 

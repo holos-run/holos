@@ -40,6 +40,8 @@
 //     root of the write-to directory (manifest.md).  With Config.NoPrune
 //     holos deletes nothing and the new manifest keeps the stale entries.
 //     A failed render prunes nothing and leaves the previous manifest.
+//     With Config.UniqueObjects the artifacts are written after the graph
+//     ran, once no two components have the same Kubernetes object.
 //
 // After the components compiled, the render takes an exclusive lock on the
 // write-to directory ([manifest.Lock]) and holds it from before it reads the
@@ -94,6 +96,10 @@ type Config struct {
 	// and the new manifest keeps their entries, so the next render without
 	// it prunes them (manifest.md, Pruning).
 	NoPrune bool
+	// UniqueObjects fails the render, before it writes any artifact, when two
+	// components have the same Kubernetes object.  See
+	// [modcheck.DuplicateObjects] for how it tells clusters apart.
+	UniqueObjects bool
 	// LockTimeout bounds the wait for another holos process to release the
 	// lock on the write-to directory.  Values below 1 mean
 	// [manifest.LockTimeout].
@@ -140,6 +146,9 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 		return err
 	}
 	if err := e.run(ctx, g, units); err != nil {
+		return err
+	}
+	if err := e.writeHeld(ctx); err != nil {
 		return err
 	}
 	if err := e.writeManifest(ctx, units); err != nil {
@@ -191,6 +200,8 @@ type engine struct {
 
 	mu       sync.Mutex
 	tempDirs []string
+	// held holds the artifact writes of a render with Config.UniqueObjects.
+	held []heldWrite
 	// identities holds the identity of each v1beta1 task that has one, by
 	// canonical ID, for its manifest entries (manifest.md F4).
 	identities map[string]string

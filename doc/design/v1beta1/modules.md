@@ -540,10 +540,22 @@ is `internal/modcheck`.
   the one that no other depends on, did not test is a warning in a site and a
   failure in that meta-package's own check.  There, every module in `deps` needs
   a `tested` field.
-- **Objects.**  The check renders a v1beta1 platform to a temporary directory
-  and fails when two components have the same Kubernetes object.  An object does
-  not say which cluster it is for, so a platform of several clusters selects the
-  components of one with `--selector`.
+- **Objects.**  With `holos.sum`, `holos render platform` fails when two
+  components of a v1beta1 platform have the same Kubernetes object, and names
+  the object and both components.  The check does the same with a render to a
+  temporary directory.  The objects are known only after the tasks ran, so the
+  engine holds every artifact until then and writes nothing when it fails.  A
+  task that depends on an `Artifact` task therefore runs before the file is
+  written, so it has to read the artifact's input and not the write-to
+  directory.  Only the components that `--selector` chooses are compared.
+- **Several clusters.**  An object does not say which cluster it is for, and
+  each cluster rightly has its own copy.  So only components with the same
+  output base directory are compared: `<base>` in the path
+  `<base>/components/<name>/`, which the author API writes to
+  (`OutputBaseDir`).  The other files of a component, such as an Argo CD
+  Application, belong to the same base.  A component without exactly one base
+  gives a warning for its other files, and they are not compared.  Clusters that
+  share a base have to be rendered one at a time with `--selector`.
 
 ## Worked example: pin, vendor, render offline
 
