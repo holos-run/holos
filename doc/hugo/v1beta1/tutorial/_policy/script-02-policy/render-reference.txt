@@ -1,0 +1,7 @@
+error at v1beta1/engine/policy.go:45: the policy stops the render, so no artifact was written:
+component web: components/web/web.gen.yaml: apps/v1/Deployment default/web: spec.minReadySeconds: undefined field: raedy:
+    ./reference.cue:3:1
+    ./reference.cue:5:80
+component web: components/web/web.gen.yaml: apps/v1/Deployment default/worker: spec.minReadySeconds: undefined field: raedy:
+    ./reference.cue:3:1
+    ./reference.cue:5:80

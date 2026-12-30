@@ -11,6 +11,6 @@ podinfo:     ./policy/validation-schema.cue:11:25
 podinfo:     ./policy/validation-schema.cue:17:24
 podinfo:     ../holos.render/podinfo.gen.yaml:104:19
 podinfo: terminating because of errors
-error at v1beta1/engine/engine.go:240: task podinfo:validate failed: could not run command: component/v1beta1/task.go:303: command failed:
+error at v1beta1/engine/engine.go:269: task podinfo:validate failed: could not run command: component/v1beta1/task.go:304: command failed:
 	holos 'cue' 'vet' './policy' '--path="namespace"' '--path=metadata.namespace' '--path=strings.ToLower(kind)' '--path=metadata.name' '/tmp/holos.render/podinfo.gen.yaml'
 	exit status 1

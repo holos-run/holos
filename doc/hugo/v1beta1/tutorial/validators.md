@@ -345,3 +345,6 @@ Kustomize, and Command.  To read more about the tasks and the fields of a
 component, see the [ComponentConfig]({{< relref "../api/author.md#type-componentconfig" >}})
 and [TaskSet]({{< relref "../api/core.md#type-taskset" >}}) reference.
 
+The [Policy]({{< relref "policy.md" >}}) tutorial comes next.  A policy is unified
+with every file of a component, and can add a field as well as check one.
+

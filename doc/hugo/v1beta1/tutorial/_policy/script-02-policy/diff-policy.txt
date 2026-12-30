@@ -1,0 +1,53 @@
+diff --git a/deploy/components/web/web.gen.yaml b/deploy/components/web/web.gen.yaml
+index 5311794..057ab8b 100644
+--- a/deploy/components/web/web.gen.yaml
++++ b/deploy/components/web/web.gen.yaml
+@@ -1,10 +1,13 @@
+ apiVersion: apps/v1
+ kind: Deployment
+ metadata:
++  labels:
++    team: platform
+   name: web
+   namespace: default
+ spec:
+   minReadySeconds: 10
++  replicas: 3
+   selector:
+     matchLabels:
+       app: web
+@@ -20,6 +23,8 @@ spec:
+ apiVersion: apps/v1
+ kind: Deployment
+ metadata:
++  labels:
++    team: platform
+   name: worker
+   namespace: default
+ spec:
+diff --git a/deploy/holos.manifest.json b/deploy/holos.manifest.json
+index 342d6f4..e20be18 100644
+--- a/deploy/holos.manifest.json
++++ b/deploy/holos.manifest.json
+@@ -1,12 +1,12 @@
+ {
+   "apiVersion": "v1beta1",
+   "kind": "Manifest",
+-  "tree": "fdefbf6ae6f2bfdf3a6c1b5c08140773a8fe2d14b073de0e04e6a092704eeedf",
++  "tree": "3d68ef453ea5c6f8da84a14d3350b2c5ad78ad81c7a719f3f9660f487b5b4c2f",
+   "entries": [
+     {
+       "path": "components/web/web.gen.yaml",
+       "digest": {
+-        "sha256": "0ec6d97c383136b226a444e15171ee061642a228f0976f47f47536be1e8d7a34"
++        "sha256": "3be011f90bff4af3f58b397f29409ac1f176bc7fce122d34deae4aa6c81a91c3"
+       },
+       "component": "web",
+       "task": "web:kustomize"
+diff --git a/deploy/holos.manifest.json.sha256 b/deploy/holos.manifest.json.sha256
+index 2c98095..d3b543c 100644
+--- a/deploy/holos.manifest.json.sha256
++++ b/deploy/holos.manifest.json.sha256
+@@ -1 +1 @@
+-c87380965dffe15250ac19111f3004ac5fa7866347043cae36a5872427b55c8b  holos.manifest.json
++7abe88e8349204f3968448ddd37313733d86047b81e2a74da12030c9de835046  holos.manifest.json

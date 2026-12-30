@@ -1,0 +1,2 @@
+ D deploy/holos.manifest.json
+ D deploy/holos.manifest.json.sha256
