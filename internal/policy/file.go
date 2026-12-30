@@ -287,7 +287,7 @@ func (f File) marshal(docs []document) ([]byte, error) {
 }
 
 // errNotYAML says that the library cannot write a value so that it reads the
-// same, such as a string that ends in a line separator, U+2028.
+// same, such as a string with the control character DEL.
 var errNotYAML = errors.New("a string has a character that holos cannot write to YAML, and the policy changes the file")
 
 // same reports whether the values of two decoders are equal.  A number is the

@@ -398,9 +398,10 @@ to which the policy adds nothing keeps its bytes.**
 - **Holos uses a copy only when it decides as the original does.**  Otherwise
   it evaluates the component again in every render, which about doubles the
   time to evaluate that component.  That happens when a definition closes the
-  policy from above ([V6](#v6-unification-by-downstream-modules)), and when the
-  CUE files of the component and its packages have different language versions,
-  such as v0.17 and v0.18, or use `@experiment`.
+  policy from above or passes it on, as the shape of a package does
+  ([V6](#v6-unification-by-downstream-modules)), and when the CUE files of
+  the component and its packages have different language versions, such as
+  v0.17 and v0.18, or use `@experiment`.
 
 **For each file of type `object`:**
 
@@ -441,6 +442,8 @@ same cases.
   encoder of the `Resources` task damaged some strings in a trial.
 - A string that the library cannot write so that it reads the same stops the
   render, such as one with a control character.
+- As for `kubectl`, a block string at the end of a file without a final
+  newline ends in a newline.
 - A changed file loses its comments, the order of its fields and its
   indentation.
 - A JSON file stays JSON, and a changed one is indented.

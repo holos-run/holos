@@ -61,55 +61,22 @@ func Load(src Source, root string, reload func() (Source, error)) (*Policy, erro
 // returns the zero value when the copy is not known to decide as src does.
 func copyValue(src Source, rules []string) cue.Value {
 	version, ok := language(src.Files)
-	if !ok {
+	if !ok || inDefinition(src.Policy) {
 		return cue.Value{}
 	}
-	// CUE writes a policy that a package passes on as a reference to nothing,
-	// and the rules of its type as they are.
-	object := src.Policy.LookupPath(cue.MakePath(cue.Str(objectType)))
-	for _, copied := range []*ast.File{syntax(src.Policy, ""), syntax(object, objectType)} {
-		text, err := format.Node(copied)
-		if err != nil {
-			continue
-		}
-		file, err := parser.ParseFile("holos:policy", text, parser.Version(version))
-		if err != nil {
-			continue
-		}
-		c := cuecontext.New().BuildFile(file)
-		if got, err := checkShape(c, ""); err != nil || !slices.Equal(got, rules) {
-			continue
-		}
-		if sameClosed(src.Policy, c, 3) {
-			return c
-		}
+	text, err := format.Node(src.Policy.Syntax(cue.All(), cue.Raw(), cue.InlineImports(true)))
+	if err != nil {
+		return cue.Value{}
 	}
-	return cue.Value{}
-}
-
-// syntax returns the source of v as a file, below the field name if it is set.
-func syntax(v cue.Value, name string) *ast.File {
-	file := &ast.File{}
-	body := &ast.StructLit{}
-	switch n := v.Syntax(cue.All(), cue.Raw(), cue.InlineImports(true)).(type) {
-	case *ast.File:
-		for _, decl := range n.Decls {
-			// The import of a builtin package stays at the top.
-			if _, ok := decl.(*ast.ImportDecl); ok {
-				file.Decls = append(file.Decls, decl)
-			} else {
-				body.Elts = append(body.Elts, decl)
-			}
-		}
-	case ast.Expr:
-		body.Elts = []ast.Decl{&ast.EmbedDecl{Expr: n}}
+	file, err := parser.ParseFile("holos:policy", text, parser.Version(version))
+	if err != nil {
+		return cue.Value{}
 	}
-	if name == "" {
-		file.Decls = append(file.Decls, body.Elts...)
-	} else {
-		file.Decls = append(file.Decls, &ast.Field{Label: ast.NewIdent(name), Value: body})
+	c := cuecontext.New().BuildFile(file)
+	if got, err := checkShape(c, ""); err != nil || !slices.Equal(got, rules) {
+		return cue.Value{}
 	}
-	return file
+	return c
 }
 
 // language returns the CUE language version of files, and false when a copy of
@@ -131,54 +98,19 @@ func language(files []*ast.File) (string, bool) {
 	return version, version != ""
 }
 
-// probe is a key that no policy names.
-const probe = "holos.run/probe"
-
-// sameClosed reports whether the copy c refuses unknown fields where v does.
-// The syntax of a value has no definition that closes it from above, and such a
-// definition closes each rule.  above is the number of levels from v down to
-// the objects.
-func sameClosed(v, c cue.Value, above int) bool {
-	if closed := v.IsClosedRecursively(); closed && refuses(v) != refuses(c) {
-		return false
-	} else if !closed && above <= 0 {
+// inDefinition reports whether a definition may close the policy v above the
+// objects, and so each struct of each rule.  The syntax of v does not say so.  It
+// also reports true for a policy that a definition passes on.
+func inDefinition(v cue.Value) bool {
+	if v.IsClosedRecursively() {
 		return true
 	}
-	keys := []string{}
-	if above > 0 {
-		rules, err := level(v, "", "")
-		if err != nil {
-			return false
-		}
-		keys = append(keys, probe) // for a pattern that fits any key
-		for _, r := range rules {
-			keys = append(keys, r.exact...)
-		}
-	} else if v.IncompleteKind() == cue.StructKind {
-		iter, err := v.Fields(cue.Optional(true))
-		if err != nil {
-			return false
-		}
-		for iter.Next() {
-			keys = append(keys, iter.Selector().Unquoted())
-		}
-	}
-	for _, key := range keys {
-		child := v.LookupPath(optional(key))
-		if !child.Exists() || child.IncompleteKind()&cue.StructKind == 0 {
-			continue
-		}
-		if !sameClosed(child, c.LookupPath(optional(key)), above-1) {
-			return false
-		}
-	}
-	return true
-}
-
-// refuses reports whether v refuses a field that it does not name.
-func refuses(v cue.Value) bool {
-	err := v.FillPath(cue.MakePath(cue.Str(probe)), map[string]any{}).Err()
-	return err != nil && strings.Contains(err.Error(), "field not allowed")
+	types, _ := level(v, "", "")
+	return slices.ContainsFunc(types, func(t rule) bool {
+		kinds, _ := level(t.value, "", "")
+		return t.value.IsClosedRecursively() ||
+			slices.ContainsFunc(kinds, func(k rule) bool { return k.value.IsClosedRecursively() })
+	})
 }
 
 // rule is a field or a pattern of one level of a policy.

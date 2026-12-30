@@ -267,9 +267,9 @@ policy: #P`, problem: "data: conflicts with the policy"},
 #P: _q
 policy: #P`, problem: "metadata.labels: conflicts with the policy"},
 		{name: "definition of the kinds", src: `#R: ["v1/Secret"]: [_]: {apiVersion: _, kind: _, metadata: _}
-policy: object: #R`, copied: true, problem: "data: conflicts with the policy"},
+policy: object: #R`, problem: "data: conflicts with the policy"},
 		{name: "definition of the names", src: `#R: [_]: {apiVersion: _, kind: _, metadata: _}
-policy: object: ["v1/Secret"]: #R`, copied: true, problem: "data: conflicts with the policy"},
+policy: object: ["v1/Secret"]: #R`, problem: "data: conflicts with the policy"},
 		{name: "field in a definition", src: `#S: policy: object: ["v1/Secret"]: [_]: {apiVersion: _, kind: _, metadata: _}
 _s: #S
 policy: _s.policy`, problem: "data: conflicts with the policy"},
@@ -281,11 +281,16 @@ policy: object: ["v1/Secret"]: [_]: {#S, data: _}`, problem: "data: conflicts wi
 policy: object: ["v1/Secret"]: [_]: #S`, copied: true, problem: "data: conflicts with the policy"},
 		{name: "comparison of structs", copied: true, src: `policy: object: ["v1/Secret"]: [_]: {data: _, if data == {key: "value"} {metadata: labels: x: "1"}}`},
 		{name: "validator", copied: true, src: `policy: object: ["v1/Secret"]: [_]: matchN(0, [{data!: _, ...}])`, problem: "conflicts with the policy"},
-		{name: "regular expression through a package", copied: true, src: `#Component: {policy: {...}, taskSet: spec: "policy": policy}
+		{name: "regular expression through a package", src: `#Component: {policy: {...}, taskSet: spec: "policy": policy}
 _policy: object: [=~"Secret$"]: [_]: metadata: labels: x: "1"
 _f: #Component & {policy: _policy}
 policy: _f.taskSet.spec.policy`},
-		{name: "through a package", copied: true, src: `#Component: {policy: {...}, taskSet: spec: "policy": policy}
+		{name: "definition of a rule through a package", src: `#Component: {policy: {...}, taskSet: spec: "policy": policy}
+#S: {apiVersion: _, kind: _, metadata: _}
+_policy: object: [=~"Secret$"]: [_]: #S
+_f: #Component & {policy: _policy}
+policy: _f.taskSet.spec.policy`, problem: "data: conflicts with the policy"},
+		{name: "through a package", src: `#Component: {policy: {...}, taskSet: spec: "policy": policy}
 #Meta: {config: components: [string]: policy: {...}, out: {for k in ["a"] {(k): (#Component & {policy: config.components[k].policy}).taskSet}}, ...}
 _policy: object: ["v1/Secret"]: [_]: metadata: labels: x: "1"
 _f: #Meta & {config: components: [string]: policy: _policy, config: components: a: {}}
@@ -335,7 +340,7 @@ func TestFiles(t *testing.T) {
 		{name: "list in a list", file: `{apiVersion: v1, kind: List, items: [{apiVersion: v1, kind: List, items: []}]}`, problem: "document 1 item 1 is a list in a list"},
 		{name: "items of another kind", file: `{apiVersion: v1, kind: Foo, metadata: {name: x}, items: []}`, problem: "does not end in List"},
 		{name: "list with a name", file: `{apiVersion: x.io/v1, kind: AllowList, metadata: {name: x}, items: []}`, problem: "it could be a list or an object"},
-		{name: "line separator", file: a + "x: \"a\\n\\u2028\"\n", problem: "cannot write to YAML"},
+		{name: "no final newline", file: a + "x: |\n  b", want: labeled + "x: |\n  b\n"},
 		{name: "control character", file: a + "x: \"a\\x7f\"\n", problem: "cannot write to YAML"},
 		{name: "duplicate", file: a + "---\n" + b + "---\n" + a, problem: "v1/Secret a: document 3 duplicates document 1"},
 		{name: "generateName", file: "apiVersion: v1\nkind: Pod\nmetadata: {generateName: x}\n", problem: "v1/Pod has no metadata.name"},
