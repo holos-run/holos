@@ -20,11 +20,13 @@ import (
 	"sync"
 
 	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/ast"
 	core "github.com/holos-run/holos/api/core/v1beta1"
 	"github.com/holos-run/holos/internal/dag"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/logger"
+	"github.com/holos-run/holos/internal/policy"
 	"github.com/holos-run/holos/internal/util"
 )
 
@@ -37,6 +39,16 @@ var taskNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 type TaskSet struct {
 	core.TaskSet
 	Opts holos.BuildOpts
+
+	// Reload evaluates the component again and returns its root value.  Holos
+	// keeps only a copy of the policy, which has no positions, so it reloads
+	// the component when the policy refuses an object.
+	Reload func() (cue.Value, error)
+	// Files are the CUE files of the component, which Load drops.  Without
+	// them holos does not trust a copy of the policy.
+	Files []*ast.File
+	// policy is spec.policy, nil when it has no rule.
+	policy *policy.Policy
 
 	// runHook is a test seam wrapping task execution.  When nil, run is called
 	// directly.  Tests may instrument or replace run to observe scheduling
@@ -75,6 +87,10 @@ func (b *TaskSet) sharedSave(dir, path string) error {
 
 // Load loads the TaskSet from a cue value.
 func (b *TaskSet) Load(v cue.Value) error {
+	defer func() { b.Files = nil }()
+	if _, rules := specAndPolicy(v); rules.Exists() {
+		return b.loadWithPolicy(v)
+	}
 	// First validate the value to get better error messages
 	if err := v.Validate(cue.Concrete(true)); err != nil {
 		return err
@@ -96,9 +112,17 @@ func (b *TaskSet) Load(v cue.Value) error {
 	return nil
 }
 
-// Export encodes the TaskSet at index idx.
+// Export encodes the TaskSet at index idx.  It says that the TaskSet has a
+// policy, and does not have the rules.
 func (b *TaskSet) Export(idx int, encoder holos.OrderedEncoder) error {
-	if err := encoder.Encode(idx, &b.TaskSet); err != nil {
+	ts := b.TaskSet
+	if b.policy != nil {
+		ts.Spec.Policy = make(map[string]any)
+		for _, name := range b.policy.Types() {
+			ts.Spec.Policy[name] = "rules not shown"
+		}
+	}
+	if err := encoder.Encode(idx, &ts); err != nil {
 		return errors.Wrap(err)
 	}
 	return nil
@@ -149,6 +173,13 @@ func (b *TaskSet) Build(ctx context.Context) error {
 		}
 	}
 	if err := d.Run(ctx, opts); err != nil {
+		return errors.Format("%s: %w", msg, err)
+	}
+	problems, err := b.ApplyPolicy()
+	if err != nil {
+		return errors.Format("%s: %w", msg, err)
+	}
+	if err := policy.Error(problems); err != nil {
 		return errors.Format("%s: %w", msg, err)
 	}
 	if err := b.WriteHeld(ctx); err != nil {

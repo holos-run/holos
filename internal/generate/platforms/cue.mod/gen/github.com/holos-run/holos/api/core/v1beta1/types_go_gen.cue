@@ -118,6 +118,18 @@ package core
 
 	// Disabled causes the holos render platform command to skip the TaskSet.
 	disabled?: bool @go(Disabled)
+
+	// Policy is unified with each final file of the component before holos
+	// writes it.  A policy may add a field, give a default and check a value.
+	// The first key is the type of the data, object for Kubernetes objects.  The
+	// next two are <apiVersion>/<kind> and <namespace>/<name>, or the bare name of
+	// an object without a namespace.  Use brackets for both:
+	//
+	//	policy: object: ["apps/v1/Deployment"]: ["kube-system/coredns"]: spec: replicas: 3
+	//
+	// A value of the policy need not be concrete, such as >=3, so holos never
+	// decodes it.
+	policy?: {...} @go(Policy,map[string]any)
 }
 
 // Task represents one unit of work in a [TaskSet].  Task unifies the v1alpha6

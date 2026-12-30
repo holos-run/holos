@@ -1,0 +1,336 @@
+# spec.policy of a TaskSet is unified with each final file after every task
+# passed and before the first artifact is written (resources.md V3).
+
+mkdir $WORK/policy
+cd $WORK/policy
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform.cue platform/components.cue
+mkdir components/app/vendor/1.0.0/web/templates components/crd
+cp $WORK/fixtures/typemeta.cue components/app/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/app/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/crd/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/crd/typemeta.yaml
+cp $WORK/fixtures/app.cue components/app/app.cue
+cp $WORK/fixtures/crd.cue components/crd/crd.cue
+cp $WORK/fixtures/chart/Chart.yaml components/app/vendor/1.0.0/web/Chart.yaml
+cp $WORK/fixtures/chart/web.yaml components/app/vendor/1.0.0/web/templates/web.yaml
+
+# An empty policy changes nothing.
+cp $WORK/fixtures/policy/none.cue components/policy.cue
+exec holos render platform
+cmp deploy/components/app/app.gen.yaml $WORK/want/none.yaml
+exec holos show buildplans
+! stdout 'policy:'
+
+# The policy adds to the output of the chart and the patch.  The file of the
+# component crd, which the policy only checks, keeps its bytes.
+cp deploy/components/crd/crd.gen.yaml $WORK/crd.gen.yaml
+cp $WORK/fixtures/policy/add.cue components/policy.cue
+exec holos render platform
+cmp deploy/components/app/app.gen.yaml $WORK/want/add.yaml
+cmp deploy/components/crd/crd.gen.yaml $WORK/crd.gen.yaml
+# The manifest has the digest of the changed file.
+exec sh -c 'grep "$(sha256sum <deploy/components/app/app.gen.yaml | cut -c1-64)" deploy/holos.manifest.json'
+# holos render component writes the same.
+mv deploy platform-deploy
+exec holos render component components/app
+cmp deploy/components/app/app.gen.yaml $WORK/want/add.yaml
+rm deploy
+mv platform-deploy deploy
+# holos show buildplans says that there is a policy, and not the rules.
+exec holos show buildplans
+stdout 'policy:'
+stdout 'object: rules not shown'
+! stdout 'replicas:'
+
+# A changed file keeps a string that starts with a newline.
+cp $WORK/fixtures/policy/label.cue components/policy.cue
+exec holos render platform
+cmp deploy/components/crd/crd.gen.yaml $WORK/want/crd.yaml
+
+# The policy refuses a patch, a Secret and an object of the other component.  The
+# errors come together, in the order of the components.  No artifact is
+# written, and no output has the value of the Secret.
+cp deploy/holos.manifest.json $WORK/holos.manifest.json
+cp $WORK/fixtures/policy/refuse.cue components/policy.cue
+! exec holos render platform --log-level debug
+stderr 'the policy stops the render, so no artifact was written:'
+stderr 'component app: components/app/app.gen.yaml: apps/v1/Deployment prod/web: spec.replicas: conflicting values 2 and 5:\n    ./components/policy.cue:4:56\n'
+stderr 'component app: components/app/app.gen.yaml: v1/Secret prod/web: data.key: conflicts with the policy:\n    ./components/policy.cue:5:39\n(.|\n)*component crd: components/crd/crd.gen.yaml: .*: spec.scope: is missing, and the policy needs "Cluster" \| "Namespaced"'
+! stderr 'c2VjcmV0dmFsdWU='
+! stderr '^rendered '
+cmp deploy/components/crd/crd.gen.yaml $WORK/want/crd.yaml
+cmp deploy/holos.manifest.json $WORK/holos.manifest.json
+! exec holos render component components/app --log-level debug
+stderr 'v1/Secret prod/web: data.key: conflicts with the policy'
+! stderr 'c2VjcmV0dmFsdWU='
+
+# A site with cue.mod/holos.sum compares the objects of the components after
+# the policy.
+cp $WORK/fixtures/empty cue.mod/holos.sum
+cp $WORK/fixtures/empty cue.mod/holos.keys
+! exec holos render platform
+stderr 'the policy stops the render, so no artifact was written:'
+cp $WORK/fixtures/policy/add.cue components/policy.cue
+exec holos render platform
+cmp deploy/components/app/app.gen.yaml $WORK/want/add.yaml
+rm cue.mod/holos.sum cue.mod/holos.keys
+
+# A policy with a mistake above the objects stops the render before a task runs.
+cp $WORK/fixtures/policy/shallow.cue components/policy.cue
+! exec holos render platform --log-level debug
+stderr 'could not compile component app: component components/app: .*spec\.policy.object\["v1/Secret"\] is of type string \(./components/policy.cue:3:18\)'
+! stderr 'running task'
+
+# A v1alpha6 component has no policy, so one that sets it is refused.
+rm components/crd/crd.cue
+cp $WORK/fixtures/policy/none.cue components/policy.cue
+cp $WORK/fixtures/alpha6.yaml components/crd/typemeta.yaml
+cp $WORK/fixtures/alpha6.cue components/crd/crd.cue
+! exec holos render platform
+stderr 'component components/crd: a v1alpha6 BuildPlan has no policy, and the component sets spec.policy \(components/crd/crd.cue:6:8\): only a v1beta1 TaskSet has one'
+! exec holos render component components/crd
+stderr 'component components/crd: a v1alpha6 BuildPlan has no policy'
+
+# Two components share the run of a chart, and each has a policy of its own, so
+# the policy of one changes no byte of the other.
+rm components/crd components/app/app.cue
+rm components/policy.cue
+cp $WORK/fixtures/dedupe.cue components/app/app.cue
+mkdir components/crd/vendor/1.0.0/web/templates
+cp components/app/typemeta.cue components/crd/typemeta.cue
+cp components/app/typemeta.yaml components/crd/typemeta.yaml
+cp components/app/app.cue components/crd/app.cue
+cp $WORK/fixtures/chart/Chart.yaml components/crd/vendor/1.0.0/web/Chart.yaml
+cp $WORK/fixtures/chart/web.yaml components/crd/vendor/1.0.0/web/templates/web.yaml
+exec holos render platform
+stderr '1 reused a run'
+exec grep 'team: ' deploy/app.yaml deploy/crd.yaml
+cmp stdout $WORK/want/teams
+
+-- fixtures/empty --
+-- fixtures/platform.cue --
+package holos
+
+platform: components: {
+	app: {name: "app", path: "components/app"}
+	crd: {name: "crd", path: "components/crd"}
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/alpha6.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/alpha6.cue --
+package holos
+
+holos: {
+	metadata: name: "crd"
+	spec: artifacts: []
+	spec: policy: {}
+}
+-- fixtures/app.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "app"
+	spec: policy: _policy
+	spec: tasks: {
+		chart: {
+			kind:   "Helm"
+			output: "chart.yaml"
+			helm: {
+				chart: {name: "web", version: "1.0.0", release: "web"}
+				namespace: "prod"
+			}
+		}
+		patch: {
+			kind: "Kustomize"
+			inputs: ["chart.yaml"]
+			output: "app.yaml"
+			kustomize: kustomization: {
+				resources: ["chart.yaml"]
+				patches: [{
+					target: kind: "Deployment"
+					patch: "- op: add\n  path: /spec/replicas\n  value: 2"
+				}]
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["app.yaml"]
+			artifact: path: "components/app/app.gen.yaml"
+		}
+	}
+}
+-- fixtures/dedupe.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_name: string @tag(holos_component_name)
+
+holos: core.#TaskSet & {
+	metadata: name: _name
+	spec: policy: object: ["apps/v1/Deployment"]: ["prod/web"]: metadata: labels: team: _name
+	spec: tasks: {
+		chart: {
+			kind:   "Helm"
+			output: "chart.yaml"
+			dedupe: true
+			helm: {
+				chart: {name: "web", version: "1.0.0", release: "web"}
+				namespace: "prod"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["chart.yaml"]
+			artifact: path: "\(_name).yaml"
+		}
+	}
+}
+-- fixtures/crd.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "crd"
+	spec: policy: _policy
+	spec: tasks: {
+		crd: {
+			kind:   "Resources"
+			output: "crd.yaml"
+			resources: CustomResourceDefinition: x: {
+				apiVersion: "apiextensions.k8s.io/v1"
+				kind:       "CustomResourceDefinition"
+				metadata: name: "x.example.com"
+				spec: description: "\nfirst line\n  second: yes\n"
+				spec: version:     "on"
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["crd.yaml"]
+			artifact: path: "components/crd/crd.gen.yaml"
+		}
+	}
+}
+-- fixtures/chart/Chart.yaml --
+apiVersion: v2
+name: web
+version: 1.0.0
+-- fixtures/chart/web.yaml --
+apiVersion: v1
+kind: Secret
+metadata:
+  name: web
+  namespace: {{ .Release.Namespace }}
+data:
+  key: c2VjcmV0dmFsdWU=
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: {{ .Release.Namespace }}
+spec:
+  paused: false
+-- fixtures/policy/none.cue --
+package holos
+
+_policy: {...}
+-- fixtures/policy/add.cue --
+package holos
+
+_policy: object: {
+	["apps/v1/Deployment"]: [_]: {
+		spec: replicas: *3 | >=2
+		metadata: labels: team: *"platform" | string
+	}
+	["apiextensions.k8s.io/v1/CustomResourceDefinition"]: [_]: spec: description: string
+}
+-- fixtures/policy/label.cue --
+package holos
+
+_policy: object: ["apiextensions.k8s.io/v1/CustomResourceDefinition"]: [_]: metadata: labels: x: "1"
+-- fixtures/policy/refuse.cue --
+package holos
+
+_policy: object: {
+	["apps/v1/Deployment"]: ["prod/web"]: spec: replicas: 5
+	["v1/Secret"]: [_]: data?: [string]: "Forbidden"
+	[=~"/CustomResourceDefinition$"]: [_]: spec: scope: "Cluster" | "Namespaced"
+}
+-- fixtures/policy/shallow.cue --
+package holos
+
+_policy: object: ["v1/Secret"]: "Forbidden"
+-- want/none.yaml --
+apiVersion: v1
+data:
+  key: c2VjcmV0dmFsdWU=
+kind: Secret
+metadata:
+  name: web
+  namespace: prod
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: prod
+spec:
+  paused: false
+  replicas: 2
+-- want/add.yaml --
+apiVersion: v1
+data:
+  key: c2VjcmV0dmFsdWU=
+kind: Secret
+metadata:
+  name: web
+  namespace: prod
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    team: platform
+  name: web
+  namespace: prod
+spec:
+  paused: false
+  replicas: 2
+-- want/crd.yaml --
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  labels:
+    x: "1"
+  name: x.example.com
+spec:
+  description: |2
+
+    first line
+      second: yes
+  version: "on"
+-- want/teams --
+deploy/app.yaml:    team: app
+deploy/crd.yaml:    team: crd
