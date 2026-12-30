@@ -996,7 +996,7 @@ declarations: `helm → remove-unseal-secret → join → deploy` and
 **The policy** proves the knockout.  It is `spec.policy` of the component's
 TaskSet, in the role above, and holos unifies it with the final files after
 every task has passed ([resources.md V3](resources.md#v3-the-policy-of-a-taskset)).
-No code implements the policy yet.  If the knockout is removed but the policy
+If the knockout is removed but the policy
 remains, the render stops.  The error names the component, the file, the
 object `v1/Secret vault/vault-unseal`, the text of the rule and its line.  No
 artifact is written, so a deploy tree with the raw Secret never exists.

@@ -8,9 +8,18 @@ are cited as `resources.md#v1-key-formats` and so on.  It builds on the
 `Artifact` sink of [schema.md D2](schema.md#d2-artifact-writing) and on the
 platform DAG of [rendering.md](rendering.md).
 
-**Status: this is a design, and no code implements it yet.**  The present
-tense says what Holos will do.  Where the text describes the Holos of today,
-it says so.  Each CUE example was run with `cue` v0.17.1, the version that
+**Status: the policy for Kubernetes objects is built,** in
+`internal/policy`.  These parts are designed and not built yet:
+
+- Data files: the types other than `object`, and `type` and `format` of an
+  `Artifact` ([V1](#v1-key-formats)).  Until then Holos refuses a policy with
+  another type, and takes each file of a component with a policy as `object`.
+- `policyMode`, the check for unknown fields in a component of the platform,
+  and the warnings about rules that select nothing
+  ([V3](#v3-the-policy-of-a-taskset)).
+- `holos show resources` ([V5](#v5-cli-surface)).
+
+The present tense also says what these parts will do.  Each CUE example was run with `cue` v0.17.1, the version that
 the sites declare, and with v0.19.0-0.dev.0.20261204105454-efccc26b4e45, the
 version in the `go.mod` of holos.  An example that needs another version
 says which.
@@ -211,11 +220,11 @@ word.  An object that a task wrote twice is a mistake in either case.  The
 error names the file, the two keys and both documents:
 
 ```
-deploy/components/vault/vault.gen.yaml: apps/v1/Deployment vault/vault: document 4 duplicates document 1
+component vault: components/vault/vault.gen.yaml: apps/v1/Deployment vault/vault: document 4 duplicates document 1
 ```
 
-Holos does not do this today.  It is part of the step that loads the
-objects, so it holds for a component with a policy.
+This is part of the step that loads the objects, so it holds for a component
+with a policy.
 
 Two other checks exist today, and stay as they are:
 
@@ -224,7 +233,7 @@ Two other checks exist today, and stay as they are:
   ([rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)).
 - In a site with `cue.mod/holos.sum`, two components with the same output
   base directory cannot have the same object
-  ([modules.md M8](modules.md#m8-signed-modules)).  This check will run after
+  ([modules.md M8](modules.md#m8-signed-modules)).  This check runs after
   the policy, so that it sees the final content.
 
 ### V3: The policy of a TaskSet
@@ -260,7 +269,11 @@ type TaskSetSpec struct {
   `object: ["v1/Secret"]: "Forbidden"`, stops the render.
 - **An exact kind has to be `<apiVersion>/<kind>`.**  Otherwise the render
   stops with
-  `Deployment is not <apiVersion>/<kind>, such as apps/v1/Deployment`.
+  `Deployment is not <apiVersion>/<kind>, such as apps/v1/Deployment`.  The
+  same holds for each kind of a disjunction, such as
+  `["v1/Secret" | "Deployment"]`.
+- **A key above the object has no `?` and no `!`.**  Such a key stops the
+  render, since it says nothing that a key in brackets does not say.
 - **An error or an incomplete value above the object stops the render,**
   such as a policy inside an `if` that CUE cannot decide.
 - **An error in the body of a rule stops the render when the rule selects an
@@ -286,8 +299,7 @@ type TaskSetSpec struct {
 
 So the policy is not a node of the DAG, and no task can depend on it.  Holos
 holds the writes of every site with a v1beta1 platform, also of one without a
-policy.  Steps 1, 2, 4 and 5 are built
-([rendering.md R8](rendering.md#r8-failure-semantics)); step 3 is not.
+policy ([rendering.md R8](rendering.md#r8-failure-semantics)).
 
 Three things follow:
 
@@ -378,16 +390,30 @@ to which the policy adds nothing keeps its bytes.**
 - Holos keeps no evaluated component in memory for it.  A CUE value that is
   kept keeps the whole evaluated site: 910 MiB for 11 components in a trial,
   against 17 without.  So the policy is copied into a small context of its
-  own.  An error still has to name the line of the site's file.  If a copy
-  cannot do that, the implementation unifies while the component is loaded, or
-  loads it again.
+  own.
+- **The copy decides what passes, and the original decides what fails.**  CUE
+  gives a copy no positions, and an error has to name the line of the site's
+  file.  So when the copy refuses an object, Holos evaluates the component
+  again, and unifies with the policy as the site has it.
+- **Holos uses a copy only when it decides as the original does.**  Otherwise
+  it evaluates the component again in every render, which about doubles the
+  time to evaluate that component.  That happens when a definition closes the
+  policy from above or passes it on, as the shape of a package does
+  ([V6](#v6-unification-by-downstream-modules)), and when the CUE files of
+  the component and its packages have different language versions, such as
+  v0.17 and v0.18, or use `@experiment`.
 
 **For each file of type `object`:**
 
 1. Read the file as a YAML stream or as JSON.
 2. Split each object with `items` whose kind ends in `List`, such as `v1/List`
    or `v1/SecretList`, into its elements.  So no list hides an object from a
-   rule.  A list in a list stops the render.
+   rule.  A list in a list stops the render, and so does an object with
+   `items` that has another kind or a `metadata.name`, since it could be an
+   object and not a list.  An element of a list such as `v1/SecretList`
+   that has no `apiVersion` and no `kind` gets those of the list, as `kubectl`
+   gives it.  Holos writes them too when the policy adds something to the
+   file.
 3. Make the two keys ([V1](#v1-key-formats)), and stop at a duplicate
    ([V2](#v2-duplicate-detection)).  An object without `metadata.name`, such
    as one with `generateName`, stops the render.
@@ -414,6 +440,10 @@ same cases.
 - **Holos changes no value that the policy does not name.**  A changed file is
   read and written with `sigs.k8s.io/yaml`, the library of `kubectl`.  The
   encoder of the `Resources` task damaged some strings in a trial.
+- A string that the library cannot write so that it reads the same stops the
+  render, such as one with a control character.
+- As for `kubectl`, a block string at the end of a file without a final
+  newline ends in a newline.
 - A changed file loses its comments, the order of its fields and its
   indentation.
 - A JSON file stays JSON, and a changed one is indented.
@@ -422,13 +452,14 @@ same cases.
 text, and the line of the policy.
 
 - A missing value is named as such:
-  `spec.replicas is missing, and the policy needs >=3`.
+  `spec.replicas: is missing, and the policy needs >=3`.
 - CUE's line `errors in empty disjunction` is left out.  When two rules give
   one field two defaults, the error names the lines of both.
 - **For a Secret, Holos prints the path, the line and the text of an
   `error()`,** and never a message of CUE, which can hold the value.  Holos
   knows only that a `v1/Secret` is secret.  A rule on another kind can print a
-  value of the file.
+  value of the file.  So can a rule that makes the name of a field from a
+  value of the Secret, since the path has that name.
 
 ### V5: CLI surface
 
@@ -560,8 +591,12 @@ _good: ["apps/v1/Deployment"]: ["kube-system/coredns"]: spec: replicas: >=3
 _plain: "apps/v1/Deployment": "kube-system/coredns": spec: replicas: >=3
 ```
 
+A plain key with an `error()` below it stops the render of every component,
+also of one that has no such object.
+
 **Use `error()` to forbid something.**  It is the one form for it.  The error
-has the field, the text and the line of the policy:
+has the field, the text and the line of the policy.  It needs `language:
+version` v0.14.0 or later in `cue.mod/module.cue`:
 
 ```cue
 package holos
@@ -581,7 +616,8 @@ it.**
 package holos
 
 _policy: object: ["apps/v1/Deployment"]: [_]: {
-	// Checked only where the object has it.
+	// Checked only where the object has it.  An object without spec gets
+	// an empty one; spec?: does not add it.
 	spec: paused?: false
 	// Added where the object has none.
 	metadata: labels: team: *"platform" | string
@@ -674,10 +710,10 @@ data:
 
 The Deployment has no replicas, so the policy adds `replicas: 2`.  The Secret
 conflicts with the policy.  So the render fails and writes no artifact, and
-the file on disk keeps its old content.  The error has these parts, and the
-code decides their exact form:
+the file on disk keeps its old content.  This is the error:
 
 ```
+the policy stops the render, so no artifact was written:
 component vault: components/vault/vault.gen.yaml: v1/Secret vault/vault-unseal: kind: use an ExternalSecret:
     ./policy.cue:4:28
 ```

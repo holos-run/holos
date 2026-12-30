@@ -33,9 +33,10 @@
 //     sets dedupe without identity.
 //  5. Write.  Holos holds each artifact in memory and writes none until every
 //     task succeeded, then writes them (R8); see
-//     [v1beta1.TaskSet.WriteHeld] and [v1beta1.RecoverArtifact].  With
-//     Config.UniqueObjects it first checks that no two components have the
-//     same Kubernetes object.  The previous manifest is read and checked
+//     [v1beta1.TaskSet.WriteHeld] and [v1beta1.RecoverArtifact].  Before that
+//     it unifies them with the policy of their component (resources.md); see
+//     [v1beta1.TaskSet.ApplyPolicy].  With Config.UniqueObjects it then
+//     checks that no two components have the same Kubernetes object.  The previous manifest is read and checked
 //     after the components compile and before any task runs.  Once the
 //     artifacts are written, holos deletes the files the previous manifest
 //     lists for a selected component that this render did not write (F7),
@@ -149,6 +150,9 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 		return err
 	}
 	if err := e.run(ctx, g, units); err != nil {
+		return err
+	}
+	if err := e.applyPolicies(ctx, units); err != nil {
 		return err
 	}
 	if cfg.UniqueObjects {

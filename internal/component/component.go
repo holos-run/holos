@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/ast"
 	"cuelang.org/go/cue/load"
 
@@ -147,7 +148,9 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 			}
 		}
 		// the version specific task set itself embedded into the wrapper.
-		bp = BuildPlan{BuildPlan: &v1beta1.TaskSet{Opts: opts}}
+		bp = BuildPlan{BuildPlan: &v1beta1.TaskSet{Opts: opts, Reload: func() (cue.Value, error) {
+			return v1beta1.BuildValue(c.Root, c.Path, tags, tagVars)
+		}}}
 	case "v1alpha6":
 		// Prepare runtime build context for injection as a cue tag.
 		bc, err := v1alpha6.NewBuildContext(opts)
@@ -192,8 +195,14 @@ func (c *Component) BuildPlan(tm holos.TypeMeta, opts holos.BuildOpts, tagMap ho
 		if err := v1beta1.CheckTypeMeta(v, tm, c.Root, c.Path); err != nil {
 			return bp, err
 		}
+		if ts, ok := bp.BuildPlan.(*v1beta1.TaskSet); ok {
+			ts.Files = v1beta1.Files(inst.value)
+		}
 	default:
 		if err := v1beta1.RejectTaskSet(v, tm, c.Root, c.Path); err != nil {
+			return bp, err
+		}
+		if err := v1beta1.RejectPolicy(v, tm, c.Root, c.Path); err != nil {
 			return bp, err
 		}
 	}

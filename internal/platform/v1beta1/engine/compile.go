@@ -212,7 +212,9 @@ func (e *engine) loadTaskSet(u *unit, tm holos.TypeMeta, tags []string) error {
 			}},
 		}
 	}
-	ts := &v1beta1.TaskSet{Opts: u.opts}
+	ts := &v1beta1.TaskSet{Opts: u.opts, Reload: func() (cue.Value, error) {
+		return v1beta1.BuildValue(u.opts.Root(), u.path, tags, tagVars)
+	}}
 	hv, err := loadValue(u, tm, tags, tagVars, ts)
 	if err != nil {
 		return err
@@ -301,6 +303,12 @@ func loadValue(u *unit, tm holos.TypeMeta, tags []string, tagVars map[string]loa
 	}
 	if err := check(hv, tm, u.opts.Root(), u.path); err != nil {
 		return cue.Value{}, err
+	}
+	if err := v1beta1.RejectPolicy(hv, tm, u.opts.Root(), u.path); err != nil {
+		return cue.Value{}, err
+	}
+	if ts, ok := bp.(*v1beta1.TaskSet); ok {
+		ts.Files = v1beta1.Files(v)
 	}
 	if err := bp.Load(hv); err != nil {
 		return cue.Value{}, errors.Wrap(err)

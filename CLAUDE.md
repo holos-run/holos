@@ -24,10 +24,11 @@ it compiles every component in a goroutine with its own `cue.Context`, merges
 the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
 adds one opaque node per v1alpha5 or v1alpha6 component and the chart pull
 tasks (one per chart with `helm.pull.dedupe`, else one per Helm task), runs
-the graph, and holds each Artifact sink in memory.  Tasks with `dedupe: true`
-and the same identity (identity.md, `internal/identity`) share one run within
+the graph, and holds each Artifact sink in memory.  It then unifies the held
+files with `spec.policy` of their component (resources.md, `internal/policy`).
+Tasks with `dedupe: true` and the same identity (identity.md, `internal/identity`) share one run within
 a render; each gets its own copy of the output.  Only after every task
-succeeded does the engine write the held artifacts, so a
+succeeded, and no policy refused a file, does the engine write the held artifacts, so a
 failed render writes none (rendering.md R8).  It then prunes the files the previous manifest lists for a
 selected component that the render did not write (manifest.md F7), then
 writes `holos.manifest.json` and its sidecar at the root of the write-to
@@ -89,7 +90,7 @@ chapter for the work:
 - `rendering-migration.md` — v1alpha5 and v1alpha6 components in the platform DAG
 - `identity.md` — task identity and dedupe
 - `manifest.md` — `holos.manifest.json` and pruning
-- `resources.md` — the policy on the final files (design, not built yet)
+- `resources.md` — the policy on the final files (built for Kubernetes objects)
 - `modules.md` — CUE module packaging and distribution
 - `use-case.md` — canonical management-cluster use case
 
@@ -132,6 +133,7 @@ holos init platform v1beta1   # Initialize a new v1beta1 platform
 - `/internal/component/component.go` - Component version switches
 - `/internal/component/v1beta1/` - TaskSet graph (`graph.go`), task kinds (`task.go`, `helm.go`) and atomic sinks (`sink.go`)
 - `/internal/modcheck/` - Signatures, digests and versions of CUE modules (modules.md M8).  Every `load.Instances` call goes through `modcheck.UseSum`, or changed module content renders
+- `/internal/policy/` - Unifies the final files of a component with its policy (resources.md)
 - `/internal/dag/` - Graph and scheduler shared by a component and the platform
 - `/internal/platform/v1beta1/engine/` - Platform DAG engine for a v1beta1 platform
 - `/api/core/*/types.go` - API type definitions
