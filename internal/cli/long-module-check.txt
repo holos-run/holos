@@ -9,7 +9,8 @@ CUE_REGISTRY names, and never picks a version.  It fails when a module:
   - has another digest than cue.mod/holos.sum or a meta-package's tests have
   - has a version outside the range that a meta-package supports
   - has a version below what another module asks for
-  - has two major versions
+  - has two major versions, unless it is packages.holos.run/package, the shared
+    module that the packages move to a new major version of one by one
 
 It also renders the platform to a temporary directory, and fails when two
 components have the same Kubernetes object, as holos render platform does.

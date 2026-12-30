@@ -19,6 +19,12 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// sharedModule is the path of the module that holds the shape of every package.
+// It writes no object by itself, so a site can have two major versions of it
+// while its packages move from one to the other.  The path is here and not a
+// field of the module file, since any package could set such a field.
+const sharedModule = "packages.holos.run/package"
+
 // Result is what [Check] found.
 type Result struct {
 	// Verified has a line for each module, in the form of holos.sum.
@@ -202,8 +208,11 @@ func (res *Result) checkVersions(site *modfile.File, picks []module.Version, pic
 		res.Problems = append(res.Problems, fmt.Sprintf(format, a...))
 	}
 
-	majors := make(map[string]module.Version)
+	majors := make(map[string]module.Version) // without sharedModule
 	for _, mv := range picks {
+		if mv.BasePath() == sharedModule {
+			continue
+		}
 		if other, ok := majors[mv.BasePath()]; ok {
 			problemf("%s: two major versions, %s and %s", mv.BasePath(), other.Version(), mv.Version())
 		}
