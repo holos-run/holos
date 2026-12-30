@@ -229,7 +229,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       <tr><td>D6</td><td>Every new v1beta1 bool field and CLI bool flag defaults to false.</td><td><code>schema.md</code></td></tr>
       <tr><td>R6</td><td>Chart pull tasks live under the reserved key <code>holos.internal</code>, named <code>pull-&lt;chart&gt;-&lt;12 hex&gt;</code>.</td><td><code>rendering.md</code></td></tr>
       <tr><td>R7</td><td>The ready queue is a min-heap by canonical ID, byte-wise; dispatch order is a function of completion order.</td><td><code>rendering.md</code></td></tr>
-      <tr><td>R8</td><td>Fail fast: the first failure cancels the shared context and the render exits nonzero naming the task. Holos writes the artifacts, atomically, only after every task succeeded.</td><td><code>rendering.md</code></td></tr>
+      <tr><td>R8</td><td>Fail fast: the first failure cancels the shared context and the render exits nonzero naming the task. Holos writes the artifacts only after every task succeeded.</td><td><code>rendering.md</code></td></tr>
       <tr><td>R9</td><td>Compile components in goroutines, each with its own <code>cue.Context</code>.</td><td><code>rendering.md</code></td></tr>
       <tr><td>I1</td><td>The identity is the lowercase hex sha256 over the JCS form of <code>{kind, options, inputs}</code>.</td><td><code>identity.md</code></td></tr>
       <tr><td>I2</td><td>Each input is a pair of name and digest; every file a task reads is an input.</td><td><code>identity.md</code></td></tr>

@@ -32,7 +32,7 @@
 //     or a Kustomize task that may read more than its inputs fails when it
 //     sets dedupe without identity.
 //  5. Write.  Holos holds each artifact in memory and writes none until every
-//     task succeeded, then writes each atomically (R8); see
+//     task succeeded, then writes them (R8); see
 //     [v1beta1.TaskSet.WriteHeld] and [v1beta1.RecoverArtifact].  With
 //     Config.UniqueObjects it first checks that no two components have the
 //     same Kubernetes object.  The previous manifest is read and checked

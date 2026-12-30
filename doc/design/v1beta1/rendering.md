@@ -543,7 +543,8 @@ component in `holos render component`.  Three things follow:
   component's `vendor/` directory, and the recovery below cleans up what a
   broken render left behind.
 - **A write that fails, such as on a full disk, stops the render half way.**
-  Some artifacts are then new and some are old, but none is partly written.
+  Some artifacts are then new and some are old.  No v1beta1 artifact is
+  partly written.
 
 `holos render component` of a v1alpha5 or v1alpha6 component by itself
 writes as it did before v1beta1.

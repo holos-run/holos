@@ -119,7 +119,7 @@ func (s *legacyStore) Save(dir, p string) error {
 // under the directory p.
 func (s *legacyStore) list(p string) (map[string][]byte, error) {
 	if data, ok := s.Get(p); ok {
-		return map[string][]byte{path.Clean(p): data}, nil
+		return map[string][]byte{relClean(p): data}, nil
 	}
 	keyer, ok := s.Store.(storeKeyer)
 	if !ok {
@@ -128,10 +128,16 @@ func (s *legacyStore) list(p string) (map[string][]byte, error) {
 	files := make(map[string][]byte)
 	for _, key := range keyer.Keys() {
 		if strings.HasPrefix(key, p+"/") {
-			files[path.Clean(key)], _ = s.Get(key)
+			files[relClean(key)], _ = s.Get(key)
 		}
 	}
 	return files, nil
+}
+
+// relClean returns the store path p clean and without a leading slash, since a
+// v1alpha5 or v1alpha6 component may declare /a.yaml for a.yaml.
+func relClean(p string) string {
+	return path.Clean(strings.TrimLeft(p, "/"))
 }
 
 // writeLegacy writes the files an opaque node holds under dir, as

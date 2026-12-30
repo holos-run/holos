@@ -422,11 +422,12 @@ func TestLegacyStoreSharedDirectory(t *testing.T) {
 // path is not clean.
 func TestLegacyStoreUncleanPath(t *testing.T) {
 	root := t.TempDir()
-	u := legacyUnit(t, &engine{}, root, "c", map[string]string{"./a.yaml": "a\n", "dir//b.yaml": "b\n"})
+	u := legacyUnit(t, &engine{}, root, "c", map[string]string{"./a.yaml": "a\n", "dir//b.yaml": "b\n", "/c.yaml": "c\n"})
 	writeTo := filepath.Join(root, "deploy")
 	require.NoError(t, u.opts.Store.Save(writeTo, "./a.yaml"))
 	require.NoError(t, u.opts.Store.Save(writeTo, "dir"))
-	assert.Equal(t, map[string][]byte{"a.yaml": []byte("a\n"), "dir/b.yaml": []byte("b\n")}, u.held)
+	require.NoError(t, u.opts.Store.Save(writeTo, "/c.yaml"))
+	assert.Equal(t, map[string][]byte{"a.yaml": []byte("a\n"), "dir/b.yaml": []byte("b\n"), "c.yaml": []byte("c\n")}, u.held)
 }
 
 func TestLegacyStoreCollision(t *testing.T) {

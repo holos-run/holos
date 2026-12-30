@@ -569,6 +569,10 @@ func (e *engine) entries(units []*unit) ([]core.ManifestEntry, []string, error) 
 			}
 		}
 	}
+	// One path under another fails here, before the first write.
+	if _, err := manifest.New(entries); err != nil {
+		return nil, nil, err
+	}
 	return entries, dirs, nil
 }
 

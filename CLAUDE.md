@@ -27,7 +27,7 @@ tasks (one per chart with `helm.pull.dedupe`, else one per Helm task), runs
 the graph, and holds each Artifact sink in memory.  Tasks with `dedupe: true`
 and the same identity (identity.md, `internal/identity`) share one run within
 a render; each gets its own copy of the output.  Only after every task
-succeeded does the engine write the held artifacts, each atomically, so a
+succeeded does the engine write the held artifacts, so a
 failed render writes none (rendering.md R8).  It then prunes the files the previous manifest lists for a
 selected component that the render did not write (manifest.md F7), then
 writes `holos.manifest.json` and its sidecar at the root of the write-to

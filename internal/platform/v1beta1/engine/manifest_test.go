@@ -95,6 +95,14 @@ func TestEntriesRejectBadPath(t *testing.T) {
 	assert.Contains(t, err.Error(), "backslash")
 }
 
+// TestEntriesRejectNestedPath checks that a component that holds a file and a
+// file under it fails the render.
+func TestEntriesRejectNestedPath(t *testing.T) {
+	u := &unit{key: "c", held: map[string][]byte{"a": nil, "a/b.yaml": nil}}
+	_, _, err := (&engine{}).entries([]*unit{u})
+	assert.ErrorContains(t, err, "path a/b.yaml: under path a")
+}
+
 // TestPrune checks the deletes of manifest.md F7 rules 3 and 4: a stale
 // regular file is deleted, with a warning naming both digests when it was
 // changed by hand, and each directory it left empty goes, up to but not
