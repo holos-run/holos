@@ -108,6 +108,48 @@ stderr '1 reused a run'
 exec grep 'team: ' deploy/app.yaml deploy/crd.yaml
 cmp stdout $WORK/want/teams
 
+# Data files have a type, and a policy selects them by path.  A directory gives
+# its type to each file in it.
+rm components/crd components/app deploy
+mkdir components/app/tools
+cp $WORK/fixtures/typemeta.cue components/app/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/app/typemeta.yaml
+cp $WORK/fixtures/one.cue platform/components.cue
+cp $WORK/fixtures/data/app.cue components/app/app.cue
+cp $WORK/fixtures/data/books.json components/app/books.json
+cp $WORK/fixtures/data/a.yaml components/app/a.yaml
+cp $WORK/fixtures/data/run.sh components/app/run.sh
+cp $WORK/fixtures/data/add.cue components/policy.cue
+exec holos render platform
+cmp deploy/projects/books.json $WORK/want/books.json
+cmp deploy/tools/sub/a.yaml $WORK/want/a.yaml
+cmp deploy/tools/run.sh $WORK/fixtures/data/run.sh
+exec holos show buildplans
+stdout 'settings: rules not shown'
+stdout 'type: settings'
+mv deploy platform-deploy
+exec holos render component components/app
+cmp deploy/projects/books.json $WORK/want/books.json
+cmp deploy/tools/sub/a.yaml $WORK/want/a.yaml
+
+# The policy refuses two files.  The file a.yaml holds a Secret, and no output
+# has its value.
+cp $WORK/fixtures/data/refuse.cue components/policy.cue
+! exec holos render platform --log-level debug
+stderr 'component app: projects/books.json: data.owner: is missing, and the policy needs string:\n    ./components/policy.cue:4:'
+stderr 'component app: tools/sub/a.yaml: data.data.key: conflicts with the policy:\n    ./components/policy.cue:5:'
+! stderr 'c2VjcmV0dmFsdWU='
+cmp deploy/projects/books.json $WORK/want/books.json
+
+# A file of the type object has to be an object.
+cp $WORK/fixtures/data/add.cue components/policy.cue
+cp $WORK/fixtures/data/untyped.cue components/app/untyped.cue
+! exec holos render platform
+stderr 'component app: other.json: document 1 is not a Kubernetes object: set artifact: type: on the task other'
+cp $WORK/fixtures/data/format.cue components/app/untyped.cue
+! exec holos render platform
+stderr 'format: .*"toml"'
+
 -- fixtures/empty --
 -- fixtures/platform.cue --
 package holos
@@ -115,6 +157,72 @@ package holos
 platform: components: {
 	app: {name: "app", path: "components/app"}
 	crd: {name: "crd", path: "components/crd"}
+}
+-- fixtures/one.cue --
+package holos
+
+platform: components: app: {name: "app", path: "components/app"}
+-- fixtures/data/app.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "app"
+	spec: policy: _policy
+	spec: tasks: {
+		"read-books": {kind: "File", output: "books.json", file: source: "books.json"}
+		"read-a": {kind: "File", output: "tools/sub/a.yaml", file: source: "a.yaml"}
+		"read-run": {kind: "File", output: "tools/run.sh", file: source: "run.sh"}
+		books: {
+			kind: "Artifact"
+			inputs: ["books.json"]
+			artifact: {path: "projects/books.json", type: "settings"}
+		}
+		tools: {
+			kind: "Artifact"
+			inputs: ["tools"]
+			artifact: {path: "tools", type: "settings"}
+		}
+	}
+}
+-- fixtures/data/untyped.cue --
+package holos
+
+holos: spec: tasks: other: {
+	kind: "Artifact"
+	inputs: ["books.json"]
+	artifact: path: "other.json"
+}
+-- fixtures/data/format.cue --
+package holos
+
+holos: spec: tasks: books: artifact: format: "toml"
+-- fixtures/data/books.json --
+{"name": "books"}
+-- fixtures/data/a.yaml --
+# A Secret in a data file.
+apiVersion: v1
+kind: Secret
+metadata: {name: a}
+data: {key: c2VjcmV0dmFsdWU=}
+-- fixtures/data/run.sh --
+#! /bin/sh
+echo not YAML: [
+-- fixtures/data/add.cue --
+package holos
+
+_policy: settings: {
+	[PATH="projects/books.json"]: {path: PATH, format: "json", data: owner: *"web" | string}
+	[=~"^tools/.*[.]yaml$"]: data: metadata: labels: team: "web"
+	[=~"^tools/"]: path: !~" "
+}
+-- fixtures/data/refuse.cue --
+package holos
+
+_policy: settings: {
+	[=~"^projects/"]: data: owner: string
+	[=~"yaml$"]: data: data: [string]: "Forbidden"
 }
 -- fixtures/typemeta.cue --
 @extern(embed)
@@ -334,3 +442,14 @@ spec:
 -- want/teams --
 deploy/app.yaml:    team: app
 deploy/crd.yaml:    team: crd
+-- want/books.json --
+{
+  "name": "books",
+  "owner": "web"
+}
+-- want/a.yaml --
+# A Secret in a data file.
+apiVersion: v1
+kind: Secret
+metadata: {name: a, labels: {team: web}}
+data: {key: c2VjcmV0dmFsdWU=}

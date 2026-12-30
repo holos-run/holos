@@ -153,7 +153,7 @@ func (b *TaskSet) ApplyPolicy() ([]policy.Problem, error) {
 	var files []policy.File
 	for _, a := range held {
 		for _, rel := range slices.Sorted(maps.Keys(a.Files)) {
-			files = append(files, policy.File{Task: a.Task, Path: path.Join(a.Path, rel), Data: a.Files[rel]})
+			files = append(files, policy.File{Task: a.Task, Path: path.Join(a.Path, rel), Type: a.Type, Format: a.Format, Data: a.Files[rel]})
 		}
 	}
 	changed, problems, err := b.policy.Apply(files)

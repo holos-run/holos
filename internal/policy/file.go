@@ -23,8 +23,19 @@ type File struct {
 	Task string
 	// Path is relative to the write-to directory, with slashes.
 	Path string
-	Data []byte
+	// Type is the first key of the rules for the file, "" for a file of
+	// Kubernetes objects.
+	Type string
+	// Format is "json" or "yaml", or "" to take it from the path.
+	Format string
+	Data   []byte
 }
+
+// The formats that holos reads and writes.
+const (
+	formatJSON = "json"
+	formatYAML = "yaml"
+)
 
 // document is one document of a file.
 type document struct {
@@ -44,11 +55,32 @@ type object struct {
 
 func (o object) String() string { return o.kind + " " + o.name }
 
-// secret reports whether no error may show a value of the object.
-func (o object) secret() bool { return o.kind == "v1/Secret" }
+// secretKind is the kind of an object that no error may show a value of.
+const secretKind = "v1/Secret"
 
-// isJSON reports whether the file is JSON.  Any other file is YAML.
-func (f File) isJSON() bool { return path.Ext(f.Path) == ".json" }
+// subject returns the object as the policy selects it.
+func (o object) subject() subject {
+	return subject{keys: []string{objectType, o.kind, o.name}, secret: o.kind == secretKind}
+}
+
+// isObject reports whether the file holds Kubernetes objects.
+func (f File) isObject() bool { return f.Type == "" || f.Type == objectType }
+
+// format returns how holos reads and writes the file.  It returns "" for a data
+// file that it does not read.  A file of Kubernetes objects is YAML unless it
+// says that it is JSON.
+func (f File) format() string {
+	if f.Format != "" {
+		return f.Format
+	}
+	switch ext := path.Ext(f.Path); {
+	case ext == ".json":
+		return formatJSON
+	case ext == ".yaml" || ext == ".yml" || f.isObject():
+		return formatYAML
+	}
+	return ""
+}
 
 // parse returns the documents of the file with their Kubernetes objects.  Its
 // errors never have a value of the file, which may be a Secret.
@@ -83,7 +115,7 @@ func (f File) parse() ([]document, error) {
 
 // values returns the content of each document, nil for an empty one.
 func (f File) values() ([]any, error) {
-	if f.isJSON() {
+	if f.format() == formatJSON {
 		return decodeJSON(f.Data)
 	}
 	var values []any
@@ -250,21 +282,22 @@ func newObject(data map[string]any, where string) (object, error) {
 	return o, nil
 }
 
-// marshal returns the documents as a file of the same format.  It writes YAML
+// marshal returns the values as the documents of a file of the same format.
+// marshalNode does it for a YAML data file.  It writes YAML
 // with the library of kubectl, which then reads the same values.
-func (f File) marshal(docs []document) ([]byte, error) {
+func (f File) marshal(docs []any) ([]byte, error) {
 	var buf bytes.Buffer
 	for i, doc := range docs {
-		if f.isJSON() {
+		if f.format() == formatJSON {
 			e := json.NewEncoder(&buf)
 			e.SetEscapeHTML(false)
 			e.SetIndent("", "  ")
-			if err := e.Encode(doc.data); err != nil {
+			if err := e.Encode(doc); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		data, err := yaml.Marshal(doc.data)
+		data, err := yaml.Marshal(doc)
 		if err != nil {
 			return nil, errNotYAML
 		}
@@ -279,7 +312,7 @@ func (f File) marshal(docs []document) ([]byte, error) {
 		return nil, errNotYAML
 	}
 	for i, v := range values {
-		if !same(v, docs[i].data) {
+		if !same(v, docs[i]) {
 			return nil, errNotYAML
 		}
 	}

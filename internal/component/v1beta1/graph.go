@@ -381,6 +381,9 @@ func validateTask(name string, task core.Task) error {
 		if path := string(task.Artifact.Path); path != "" && !validLocalPath(path) {
 			return errors.Format("task %s: artifact path %s: path must be relative, must not traverse outside the write-to directory, and must not resolve to the write-to directory", name, path)
 		}
+		if f := task.Artifact.Format; f != "" && f != "json" && f != "yaml" {
+			return errors.Format("task %s: artifact format %s: format must be json or yaml", name, f)
+		}
 	default:
 		return errors.Format("task %s: unsupported kind %s", name, task.Kind)
 	}

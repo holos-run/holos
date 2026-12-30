@@ -277,6 +277,18 @@ func TestBuildPathTraversalError(t *testing.T) {
 			errText: "must not traverse outside the write-to directory",
 		},
 		{
+			name: "ArtifactFormat",
+			tasks: map[string]core.Task{
+				"gen": resourcesTask("a", "a.gen.yaml"),
+				"deploy": {
+					Kind:     "Artifact",
+					Inputs:   []core.FileOrDirectoryPath{"a.gen.yaml"},
+					Artifact: core.Artifact{Path: "a.toml", Format: "toml"},
+				},
+			},
+			errText: "task deploy: artifact format toml: format must be json or yaml",
+		},
+		{
 			name: "ArtifactPathDot",
 			tasks: map[string]core.Task{
 				"gen": resourcesTask("a", "a.gen.yaml"),

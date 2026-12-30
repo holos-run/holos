@@ -121,11 +121,17 @@ package core
 
 	// Policy is unified with each final file of the component before holos
 	// writes it.  A policy may add a field, give a default and check a value.
-	// The first key is the type of the data, object for Kubernetes objects.  The
+	// The first key is the type of the file, object for Kubernetes objects.  The
 	// next two are <apiVersion>/<kind> and <namespace>/<name>, or the bare name of
 	// an object without a namespace.  Use brackets for both:
 	//
 	//	policy: object: ["apps/v1/Deployment"]: ["kube-system/coredns"]: spec: replicas: 3
+	//
+	// For any other type, which [Artifact] sets, the next key is the path of the
+	// file below the write-to directory.  Holos fills in path, format and data, and
+	// writes data only:
+	//
+	//	policy: settings: ["projects/books.json"]: data: owner: string
 	//
 	// A value of the policy need not be concrete, such as >=3, so holos never
 	// decodes it.
@@ -245,6 +251,19 @@ package core
 	// directory (deploy by default).  Defaults to the task's single input path
 	// when empty.
 	path?: #FileOrDirectoryPath @go(Path)
+
+	// Type names what the file is, and is the first key of the policy that
+	// selects it ([TaskSetSpec.Policy]).  Defaults to object, which is a file of
+	// Kubernetes objects, when empty.  Any other type is a name that the package or
+	// the site chooses, such as settings, and is a data file for holos.  For a
+	// directory it holds for each file in it.
+	type?: string @go(Type)
+
+	// Format is json or yaml, how holos reads and writes the file for a policy.
+	// Defaults to json for a file named .json, and to yaml for one named .yaml or
+	// .yml, when empty.  With another name, a file of the type object is yaml, and a
+	// data file has no format, so a policy sees its path and not its data.
+	format?: string & ("json" | "yaml") @go(Format)
 }
 
 // Resource represents one kubernetes api object.

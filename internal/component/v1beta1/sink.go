@@ -36,6 +36,8 @@ type HeldArtifact struct {
 	// Path is the final path, clean, slash-separated and relative to the
 	// write-to directory.
 	Path string
+	// Type and Format are those of the Artifact config of the task.
+	Type, Format string
 	// IsDir is true for a directory artifact.
 	IsDir bool
 	// Files holds the content of each file by its slash-separated path
@@ -94,7 +96,12 @@ func (b *TaskSet) WriteHeld(ctx context.Context) error {
 // artifact of the task.  It writes nothing: see [TaskSet.WriteHeld].
 func (t *taskRunner) artifact() error {
 	input := string(t.task.Inputs[0])
-	a := &HeldArtifact{Task: t.name, Path: path.Clean(filepath.ToSlash(SinkPath(t.task)))}
+	a := &HeldArtifact{
+		Task:   t.name,
+		Path:   path.Clean(filepath.ToSlash(SinkPath(t.task))),
+		Type:   t.task.Artifact.Type,
+		Format: t.task.Artifact.Format,
+	}
 	if data, ok := t.opts.Store.Get(input); ok {
 		a.Files = map[string][]byte{"": data}
 	} else {

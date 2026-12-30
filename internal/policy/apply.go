@@ -3,6 +3,7 @@ package policy
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/ast"
@@ -11,10 +12,11 @@ import (
 	"github.com/holos-run/holos/internal/errors"
 )
 
-// objectFile is the file name of each position in an object.
+// objectFile is the file name of each position in an object or a data file.
 const objectFile = "holos:object"
 
-// Apply unifies each Kubernetes object of files with the policy.  It returns
+// Apply unifies each Kubernetes object and each data file of files with the
+// policy.  It returns
 // the content of each file that the policy adds something to, by path, and
 // modifies no file.  It returns no content when there is a problem.
 func (p *Policy) Apply(files []File) (map[string][]byte, []Problem, error) {
@@ -33,15 +35,15 @@ func (p *Policy) Apply(files []File) (map[string][]byte, []Problem, error) {
 	return e.apply(files)
 }
 
-// evaluator unifies objects with one value of a policy.
+// evaluator unifies files with one value of a policy.
 type evaluator struct {
 	policy cue.Value
 	files  []*ast.File
 	root   string
-	// kinds holds the rules of each kind, so that an object is unified with
-	// the rules for its kind only.
-	kinds map[string]cue.Value
-	// refused is set once the policy refuses an object.
+	// above holds the rules of each kind and of each type of data file, so
+	// that a subject is unified with the rules for its own only.
+	above map[string]cue.Value
+	// refused is set once the policy refuses a subject.
 	refused bool
 }
 
@@ -49,35 +51,17 @@ func (e *evaluator) apply(files []File) (map[string][]byte, []Problem, error) {
 	changed := make(map[string][]byte)
 	var problems []Problem
 	for _, f := range files {
-		docs, err := f.parse()
-		if err != nil {
-			problems = append(problems, Problem{File: f.Path, Text: err.Error()})
-			continue
+		unify := e.data
+		if f.isObject() {
+			unify = e.objects
 		}
-		fileChanged := false
-		for i, doc := range docs {
-			for j, o := range doc.objects {
-				data, added, found := e.unify(o)
-				for _, problem := range found {
-					problem.File, problem.Object = f.Path, o.String()
-					problems = append(problems, problem)
-				}
-				if !added {
-					continue
-				}
-				fileChanged = true
-				if doc.list {
-					doc.data["items"].([]any)[j] = data
-				} else {
-					docs[i].data = data
-				}
-			}
+		data, found := unify(f)
+		for _, problem := range found {
+			problem.File = f.Path
+			problems = append(problems, problem)
 		}
-		if !fileChanged || len(problems) > 0 {
-			continue
-		}
-		if changed[f.Path], err = f.marshal(docs); err != nil {
-			problems = append(problems, Problem{File: f.Path, Text: err.Error()})
+		if data != nil {
+			changed[f.Path] = data
 		}
 	}
 	if len(problems) > 0 {
@@ -86,32 +70,68 @@ func (e *evaluator) apply(files []File) (map[string][]byte, []Problem, error) {
 	return changed, nil, nil
 }
 
-// unify returns the object with what the policy adds, and whether it adds
-// anything.
-func (e *evaluator) unify(o object) (map[string]any, bool, []Problem) {
-	rule, err := e.rule(o)
+// objects unifies each Kubernetes object of f with the policy.  It returns the
+// content of the file when the policy adds something.
+func (e *evaluator) objects(f File) ([]byte, []Problem) {
+	docs, err := f.parse()
 	if err != nil {
-		return nil, false, e.problems(o, cue.Value{}, err)
+		return nil, []Problem{{Text: err.Error()}}
+	}
+	var problems []Problem
+	changed := false
+	values := make([]any, len(docs))
+	for i, doc := range docs {
+		values[i] = doc.data
+		for j, o := range doc.objects {
+			data, added, found := e.object(o)
+			for _, problem := range found {
+				problem.Object = o.String()
+				problems = append(problems, problem)
+			}
+			if !added {
+				continue
+			}
+			changed = true
+			if doc.list {
+				doc.data["items"].([]any)[j] = data
+			} else {
+				values[i] = data
+			}
+		}
+	}
+	if !changed || len(problems) > 0 {
+		return nil, problems
+	}
+	data, err := f.marshal(values)
+	if err != nil {
+		return nil, []Problem{{Text: err.Error()}}
+	}
+	return data, nil
+}
+
+// object returns the object with what the policy adds, and whether it adds
+// anything.
+func (e *evaluator) object(o object) (map[string]any, bool, []Problem) {
+	s := o.subject()
+	rule, err := e.rule(s)
+	if err != nil {
+		return nil, false, e.problems(s, cue.Value{}, err)
 	}
 	if !rule.Exists() {
 		return nil, false, nil
 	}
-	result, err := unify(rule, o)
+	result, err := unify(rule, withoutNull(o.data))
 	if err != nil {
-		return nil, false, e.problems(o, rule, err)
+		return nil, false, e.problems(s, rule, err)
 	}
 	if err := result.Validate(cue.Concrete(true)); err != nil {
-		return nil, false, e.problems(o, rule, err)
+		return nil, false, e.problems(s, rule, err)
 	}
-	data, err := result.MarshalJSON()
+	value, err := decodeValue(result)
 	if err != nil {
-		return nil, false, e.problems(o, rule, err)
+		return nil, false, e.problems(s, rule, err)
 	}
-	values, err := decodeJSON(data)
-	if err != nil {
-		return nil, false, e.problems(o, rule, err)
-	}
-	merged, added := add(o.data, values[0])
+	merged, added := add(o.data, value)
 	if !added {
 		return nil, false, nil
 	}
@@ -127,27 +147,40 @@ func (e *evaluator) unify(o object) (map[string]any, bool, []Problem) {
 	return unified, true, nil
 }
 
-// rule returns what the policy has for the object, which does not exist when
-// the policy has nothing.  An optional selector also finds the patterns that
-// fit, and evaluates no rule for another object.
-func (e *evaluator) rule(o object) (cue.Value, error) {
-	kind, ok := e.kinds[o.kind]
+// subject is an object or a data file, as the policy selects it.
+type subject struct {
+	// keys are the type and the keys below it.
+	keys []string
+	// secret is set when no error may show a value.
+	secret bool
+}
+
+// rule returns what the policy has for s, which does not exist when the policy
+// has nothing.  An optional selector also finds the patterns that fit, and
+// evaluates no rule for another subject.
+func (e *evaluator) rule(s subject) (cue.Value, error) {
+	above, last := s.keys[:len(s.keys)-1], s.keys[len(s.keys)-1]
+	id := strings.Join(above, "\x00")
+	v, ok := e.above[id]
 	if !ok {
-		types, err := decided(e.policy.LookupPath(optional(objectType)))
-		if err != nil {
-			return absent(types, err)
+		v = e.policy
+		for _, key := range above {
+			var err error
+			if v, err = decided(v); err != nil {
+				return absent(v, err)
+			}
+			v = v.LookupPath(optional(key))
 		}
-		kind = types.LookupPath(optional(o.kind))
-		if e.kinds == nil {
-			e.kinds = make(map[string]cue.Value)
+		if e.above == nil {
+			e.above = make(map[string]cue.Value)
 		}
-		e.kinds[o.kind] = kind
+		e.above[id] = v
 	}
-	names, err := decided(kind)
+	v, err := decided(v)
 	if err != nil {
-		return absent(names, err)
+		return absent(v, err)
 	}
-	return names.LookupPath(optional(o.name)), nil
+	return v.LookupPath(optional(last)), nil
 }
 
 func optional(key string) cue.Path { return cue.MakePath(cue.Str(key).Optional()) }
@@ -160,19 +193,25 @@ func absent(v cue.Value, err error) (cue.Value, error) {
 	return v, err
 }
 
-// unify returns the object unified with rule.  Labels and annotations that are
-// null count as absent.
-func unify(rule cue.Value, o object) (cue.Value, error) {
-	data := o.data
-	if metadata, ok := data["metadata"].(map[string]any); ok {
-		data = without(data, "metadata")
-		for _, key := range []string{"labels", "annotations"} {
-			if v, ok := metadata[key]; ok && v == nil {
-				metadata = without(metadata, key)
-			}
-		}
-		data["metadata"] = metadata
+// withoutNull returns the object data without labels and annotations that are
+// null, which count as absent.
+func withoutNull(data map[string]any) map[string]any {
+	metadata, ok := data["metadata"].(map[string]any)
+	if !ok {
+		return data
 	}
+	for _, key := range []string{"labels", "annotations"} {
+		if v, ok := metadata[key]; ok && v == nil {
+			metadata = without(metadata, key)
+		}
+	}
+	data = without(data, "metadata")
+	data["metadata"] = metadata
+	return data
+}
+
+// unify returns data unified with rule.
+func unify(rule cue.Value, data map[string]any) (cue.Value, error) {
 	src, err := encode(data)
 	if err != nil {
 		return cue.Value{}, err
@@ -183,6 +222,19 @@ func unify(rule cue.Value, o object) (cue.Value, error) {
 	}
 	v := cuecontext.New().BuildExpr(expr)
 	return rule.Unify(v), v.Err()
+}
+
+// decodeValue returns v, which is concrete, as decodeJSON does.
+func decodeValue(v cue.Value) (any, error) {
+	data, err := v.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	values, err := decodeJSON(data)
+	if err != nil {
+		return nil, err
+	}
+	return values[0], nil
 }
 
 // without returns a copy of m that has no key.
