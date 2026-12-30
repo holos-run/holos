@@ -15,7 +15,6 @@ import (
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/util"
-	"gopkg.in/yaml.v3"
 	"helm.sh/helm/v3/pkg/cli"
 )
 
@@ -100,7 +99,7 @@ func (t *taskRunner) helm(ctx context.Context) error {
 		var data []byte
 		switch valueFile.Kind {
 		case "Values":
-			if data, err = yaml.Marshal(valueFile.Values); err != nil {
+			if data, err = marshalYAML(valueFile.Values); err != nil {
 				return errors.Format("could not marshal value file %s: %w", valueFile.Name, err)
 			}
 		default:
@@ -116,7 +115,7 @@ func (t *taskRunner) helm(ctx context.Context) error {
 	}
 
 	// The final values files
-	data, err := yaml.Marshal(h.Values)
+	data, err := marshalYAML(h.Values)
 	if err != nil {
 		return errors.Format("could not marshal values: %w", err)
 	}

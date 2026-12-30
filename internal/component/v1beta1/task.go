@@ -15,7 +15,6 @@ import (
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/logger"
 	"github.com/holos-run/holos/internal/util"
-	"gopkg.in/yaml.v3"
 )
 
 // TaskEnv carries what the platform engine sets on the run of one task.  The
@@ -150,12 +149,12 @@ func (t *taskRunner) resources() error {
 
 	msg := fmt.Sprintf("could not generate %s%s", t.task.Output, t.forID())
 
-	buf, err := marshal(list)
+	data, err := marshalResources(list)
 	if err != nil {
 		return errors.Format("%s: %w", msg, err)
 	}
 
-	if err := t.opts.Store.Set(string(t.task.Output), buf.Bytes()); err != nil {
+	if err := t.opts.Store.Set(string(t.task.Output), data); err != nil {
 		return errors.Format("%s: %w", msg, err)
 	}
 
@@ -188,7 +187,7 @@ func (t *taskRunner) kustomize(ctx context.Context) error {
 	defer util.Remove(ctx, tempDir)
 
 	// Write the kustomization
-	data, err := yaml.Marshal(t.task.Kustomize.Kustomization)
+	data, err := marshalYAML(t.task.Kustomize.Kustomization)
 	if err != nil {
 		return errors.Format("%s: %w", msg, err)
 	}
@@ -326,15 +325,4 @@ func (t *taskRunner) command(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-func marshal(list []core.Resource) (buf bytes.Buffer, err error) {
-	encoder := yaml.NewEncoder(&buf)
-	defer encoder.Close()
-	for _, item := range list {
-		if err = encoder.Encode(item); err != nil {
-			return
-		}
-	}
-	return
 }

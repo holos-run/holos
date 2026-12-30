@@ -748,6 +748,13 @@ left open or which the implementation forced:
   kind, then by label, so its output bytes, and the identity of each task
   that reads them, are the same on each run.  It followed map iteration
   order before.  v1alpha5 and v1alpha6 are unchanged.
+- **Strings read back as written.**  A `Resources` task, the values of a Helm
+  task and the kustomization of a Kustomize task are written with
+  `go.yaml.in/yaml/v3`.  The library before it, `gopkg.in/yaml.v3`, lost the
+  first newline of a string.  The new one still writes a block that no reader
+  takes for a string of several lines that starts with a tab, and in a list
+  also for one that starts with a space or a newline, so `quoteBlocks` puts
+  those in double quotes.
 
 ## Migration
 
