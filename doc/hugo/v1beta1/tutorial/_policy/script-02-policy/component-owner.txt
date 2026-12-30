@@ -1,0 +1,3 @@
+error at component/v1beta1/v1beta1.go:183: could not build books: the policy stops the render, so no artifact was written:
+component books: projects/books.json: data.owner: is missing, and the policy needs string:
+    ./policy.cue:8:50

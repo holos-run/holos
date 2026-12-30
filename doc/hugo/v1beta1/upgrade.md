@@ -923,8 +923,8 @@ could not compile component x: component components/x: holos.spec.artifacts: unk
 component components/x: holos.Spec: unknown field "Spec" in TaskSet (did you mean "spec"?) (components/x/x.cue:6:2)
 ```
 
-**An unknown field in a component of the platform.**  The first release after
-v0.109.1 refuses it.  An older one ignores it.  Remove the field, or put it in
+**An unknown field in a component of the platform.**  Holos v0.110.0
+and later refuse it.  An older one ignores it.  Remove the field, or put it in
 `parameters` or `annotations`:
 
 ```text
@@ -932,7 +932,7 @@ holos.spec.components.app.owner: unknown field "owner" in Component (platform/pl
 ```
 
 If the platform is closed by `core.#Platform`, CUE finds the field.  To set
-`policyMode` there, [add the schemas](#add-the-v1beta1-schemas) of that release.
+`policyMode` there, [add the schemas](#add-the-v1beta1-schemas) of v0.110.0 or later.
 
 Run `holos render platform --help` for a summary of the counts, the
 manifest, pruning and `--no-prune`.

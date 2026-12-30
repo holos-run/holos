@@ -1,0 +1,5 @@
+error at component/v1beta1/v1beta1.go:183: could not build web: the policy stops the render, so no artifact was written:
+component web: components/web/web.gen.yaml: apps/v1/Deployment default/web: spec.replicas: conflicting values 3 and 2:
+    ./policy.cue:6:20
+component web: components/web/web.gen.yaml: apps/v1/Deployment default/web: spec.replicas: invalid value 2 (out of bound >=3):
+    ./policy.cue:6:24

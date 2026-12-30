@@ -1,0 +1,4 @@
+rendered books
+rendered web
+wrote deploy/holos.manifest.json: 2 entries, tree 3d68ef453ea5c6f8da84a14d3350b2c5ad78ad81c7a719f3f9660f487b5b4c2f
+rendered platform: 5 tasks, 5 ran, 0 reused a run

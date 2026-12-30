@@ -1,0 +1,374 @@
+# The small site of the Policy tutorial, policy.md.  Each NAME.sh is a block of the
+# page, and NAME.txt is what it prints.  run.sh runs a block and compares what it
+# prints with NAME.txt, so the page cannot show another output than holos prints.
+# HOLOS_UPDATE_SCRIPTS=1 writes NAME.txt instead.
+#
+# No step needs the network.
+
+# Set $HOME because Git requires it for setting author name/email globally.
+env HOME=$WORK/.tmp
+env LC_ALL=C
+# Fix the dates of the commits, so the hash of each commit is the same on every
+# run.
+env GIT_AUTHOR_DATE=2025-01-01T00:00:00+00:00
+env GIT_COMMITTER_DATE=2025-01-01T00:00:00+00:00
+env RUN=$WORK/run.sh
+
+exec git config --global user.name 'Holos Docs'
+exec git config --global user.email 'hello@holos.run'
+exec git config --global commit.gpgsign false
+
+exec rm -rf holos-policy-tutorial
+exec bash -euo pipefail $WORK/init.sh
+cd holos-policy-tutorial
+
+# 1. Render without a policy, and commit the files.
+exec bash $RUN pass language
+exec bash $RUN pass typemeta
+exec bash $RUN pass web
+exec bash $RUN pass books
+exec bash $RUN pass platform
+exec bash $RUN pass render
+exec bash $RUN pass commit
+
+# 2. The policy adds a label and the replicas that are missing.
+exec bash $RUN pass policy
+exec bash $RUN pass render-policy
+exec bash $RUN pass diff-policy
+exec bash $RUN pass commit-policy
+
+# 3. A patch that conflicts stops the render, which changes no file.
+exec bash $RUN pass patch
+exec bash $RUN fail render-patch
+exec bash $RUN fail component-patch
+exec bash $RUN pass status-patch
+exec bash $RUN pass undo-patch
+
+# 4. A rule forbids a Secret, and no output has its value.
+exec bash $RUN pass secret
+exec bash $RUN fail render-secret
+exec bash $RUN fail component-secret
+exec bash $RUN pass grep-secret
+exec bash $RUN pass secret-shape
+exec bash $RUN fail render-secret-shape
+exec bash $RUN pass grep-secret
+exec bash $RUN fail component-secret-shape
+exec bash $RUN pass undo-secret
+
+# 5. A data file has to have an owner.
+exec bash $RUN pass owner
+exec bash $RUN fail render-owner
+exec bash $RUN fail component-owner
+exec bash $RUN pass undo-owner
+
+# 6. The platform requires a policy.
+exec bash $RUN pass required
+exec bash $RUN fail render-required
+exec bash $RUN pass optional
+exec bash $RUN pass render-optional
+exec bash $RUN pass undo-required
+
+# 7. Misspelled names render, and Holos says so.
+exec bash $RUN pass names
+exec bash $RUN pass render-names
+exec bash $RUN pass undo-names
+
+# 8. A misspelled reference stops the render.
+exec bash $RUN pass reference
+exec bash $RUN fail render-reference
+exec bash $RUN pass undo-reference
+
+# 9. holos render component writes the same artifacts, and no manifest.
+exec bash $RUN pass component
+exec bash $RUN pass undo-component
+exec git status --short
+! stdout .
+
+cd $WORK
+exec rm -rf holos-policy-tutorial
+exec rm -rf $HOME
+
+-- run.sh --
+#! /bin/bash
+# run.sh pass|fail NAME runs NAME.sh, which has to pass or to fail, and compares
+# what it prints with NAME.txt.
+set -uo pipefail
+dir="$(dirname "$0")"
+out="$dir/$2.txt"
+got="$(bash -uo pipefail "$dir/$2.sh" 2>&1)" && status=pass || status=fail
+# Leave out how long each step took.
+got="$(sed -E 's/,? in [0-9.]+(ns|µs|ms|s)$//' <<<"$got")"
+if [[ $status != "$1" ]]; then
+  echo "$2.sh: want $1, got $status:"
+  echo "$got"
+  exit 1
+fi
+if [[ -n ${HOLOS_UPDATE_SCRIPTS:-} ]]; then
+  if [[ -n $got ]]; then echo "$got" > "$out"; else rm -f "$out"; fi
+elif [[ -n $got ]]; then
+  # An error names the line of the Go code, which moves.
+  lines='s/\.go:[0-9]+:/.go:N:/'
+  diff -u <(sed -E "$lines" "$out") <(sed -E "$lines" <<<"$got")
+elif [[ -e $out ]]; then
+  echo "$2.sh: printed nothing, want $out"
+  exit 1
+fi
+-- init.sh --
+mkdir holos-policy-tutorial && cd holos-policy-tutorial
+holos init platform v1beta1
+git init -q -b main .
+-- language.sh --
+holos cue mod edit --language-version v0.17.1
+-- typemeta.sh --
+mkdir -p components/web components/books
+
+cat <<'EOF' > components/web/typemeta.yaml
+apiVersion: v1beta1
+kind: TaskSet
+EOF
+
+cat <<'EOF' > components/web/typemeta.cue
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext:  json.Unmarshal(_buildContext)
+}
+EOF
+
+cp components/web/typemeta.* components/books/
+-- web.sh --
+cat <<'EOF' > components/web/web.cue
+package holos
+
+holos: Component.TaskSet
+
+Component: #Kubernetes & {
+	Name: "web"
+	Resources: Deployment: {
+		[NAME=string]: {
+			metadata: namespace: "default"
+			spec: {
+				selector: matchLabels: app: NAME
+				template: {
+					metadata: labels: app: NAME
+					spec: containers: [{
+						name:  "podinfo"
+						image: "ghcr.io/stefanprodan/podinfo:6.6.2"
+					}]
+				}
+			}
+		}
+		web: {}
+		worker: spec: replicas: 5
+	}
+}
+EOF
+
+cat <<'EOF' > components/web/patch.cue
+package holos
+
+Component: KustomizeConfig: Kustomization: patches: [{
+	target: {kind: "Deployment", name: "web"}
+	patch: """
+		- op: add
+		  path: /spec/minReadySeconds
+		  value: 10
+		"""
+}]
+EOF
+-- books.sh --
+cat <<'EOF' > components/books/books.json
+{
+  "name": "books",
+  "owner": "library-team"
+}
+EOF
+
+cat <<'EOF' > components/books/books.cue
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "books"
+	spec: tasks: {
+		read: {
+			kind:   "File"
+			output: "books.json"
+			file: source: "books.json"
+		}
+		deploy: {
+			kind:     "Artifact"
+			inputs:   ["books.json"]
+			artifact: {path: "projects/books.json", type: "settings"}
+		}
+	}
+}
+EOF
+-- platform.sh --
+cat <<'EOF' > platform/components.cue
+package holos
+
+platform: components: {
+	books: {name: "books", path: "components/books"}
+	web:   {name: "web", path: "components/web"}
+}
+EOF
+-- render.sh --
+holos render platform
+-- commit.sh --
+git add . && git commit -q -m 'render without a policy'
+-- policy.sh --
+cat <<'EOF' > policy.cue
+package holos
+
+_policy: {
+	object: ["apps/v1/Deployment"]: [_]: {
+		metadata: labels: team: *"platform" | string
+		spec: replicas: *3 | >=3
+	}
+	settings: ["projects/books.json"]: data: owner: string
+}
+EOF
+
+cat <<'EOF' > components/web/policy.cue
+package holos
+
+holos: spec: policy: _policy
+EOF
+
+cp components/web/policy.cue components/books/policy.cue
+-- render-policy.sh --
+holos render platform
+-- diff-policy.sh --
+git diff --ignore-all-space deploy
+-- commit-policy.sh --
+git add . && git commit -q -m 'add a policy'
+-- patch.sh --
+cat <<'EOF' > components/web/patch.cue
+package holos
+
+Component: KustomizeConfig: Kustomization: patches: [{
+	target: {kind: "Deployment", name: "web"}
+	patch: """
+		- op: add
+		  path: /spec/replicas
+		  value: 2
+		"""
+}]
+EOF
+-- render-patch.sh --
+holos render platform
+-- component-patch.sh --
+holos render component components/web
+-- status-patch.sh --
+git status --short
+-- undo-patch.sh --
+git restore components/web/patch.cue
+-- secret.sh --
+cat <<'EOF' > components/web/secret.cue
+package holos
+
+Component: Resources: Secret: login: {
+	apiVersion: "v1"
+	metadata: namespace:  "default"
+	stringData: password: "swordfish"
+}
+EOF
+
+cat <<'EOF' > secrets.cue
+package holos
+
+_policy: object: ["v1/Secret"]: [_]: kind: error("use an ExternalSecret")
+EOF
+-- render-secret.sh --
+holos render platform
+-- component-secret.sh --
+holos render component components/web
+-- grep-secret.sh --
+holos render platform --log-level debug 2>&1 | grep -c swordfish || true
+holos render component components/web --log-level debug 2>&1 | grep -c swordfish || true
+-- secret-shape.sh --
+cat <<'EOF' > secrets.cue
+package holos
+
+_policy: object: ["v1/Secret"]: [_]: "Forbidden"
+EOF
+-- render-secret-shape.sh --
+holos render platform
+-- component-secret-shape.sh --
+holos render component components/web
+-- undo-secret.sh --
+rm components/web/secret.cue secrets.cue
+-- owner.sh --
+cat <<'EOF' > components/books/books.json
+{
+  "name": "books"
+}
+EOF
+-- render-owner.sh --
+holos render platform
+-- component-owner.sh --
+holos render component components/books
+-- undo-owner.sh --
+git restore components/books/books.json
+-- required.sh --
+cat <<'EOF' > platform/policy-mode.cue
+package holos
+
+holos: spec: components: [string]: policyMode: *"Required" | "Optional"
+EOF
+
+rm components/books/policy.cue
+-- render-required.sh --
+holos render platform
+-- optional.sh --
+cat <<'EOF' >> platform/policy-mode.cue
+holos: spec: components: books: policyMode:    "Optional"
+EOF
+-- render-optional.sh --
+holos render platform
+-- undo-required.sh --
+rm platform/policy-mode.cue
+git restore components/books/policy.cue
+-- names.sh --
+cat <<'EOF' > names.cue
+package holos
+
+_policy: {
+	object: {
+		["apps/v1/Deployment"]: ["default/wbe"]: spec: replicas: 4
+		["apps/v1/Deploymnt"]: [_]: spec: replicas:              4
+	}
+	setings: ["projects/books.json"]: data: name: string
+}
+EOF
+-- render-names.sh --
+holos render platform
+-- undo-names.sh --
+rm names.cue
+-- reference.sh --
+cat <<'EOF' > reference.cue
+package holos
+
+_limits: ready: 5
+
+_policy: object: ["apps/v1/Deployment"]: [_]: spec: minReadySeconds: >=_limits.raedy
+EOF
+-- render-reference.sh --
+holos render platform
+-- undo-reference.sh --
+rm reference.cue
+-- component.sh --
+rm -r deploy
+holos render component components/web
+holos render component components/books
+git status --short
+-- undo-component.sh --
+git restore deploy

@@ -52,6 +52,10 @@ func TestValidators(t *testing.T) {
 	runTutorial(t, "_validators")
 }
 
+func TestPolicy(t *testing.T) {
+	runTutorial(t, "_policy")
+}
+
 // runTutorial runs the scripts in examples/ of the tutorial directory dir,
 // in order.
 func runTutorial(t *testing.T, dir string) {

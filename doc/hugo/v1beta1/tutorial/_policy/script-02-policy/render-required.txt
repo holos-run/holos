@@ -1,0 +1,2 @@
+error at v1beta1/engine/policy.go:97: the platform requires a policy, so no task ran:
+component books: spec.policy has no rule (platform/policy-mode.cue:3:36)

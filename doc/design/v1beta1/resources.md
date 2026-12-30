@@ -9,7 +9,7 @@ are cited as `resources.md#v1-key-formats` and so on.  It builds on the
 platform DAG of [rendering.md](rendering.md).
 
 **Status: the policy is built,** in `internal/policy` and
-`internal/platform/v1beta1/engine`.  The first release after v0.109.1 has it.
+`internal/platform/v1beta1/engine`.  Holos v0.110.0 is the first release that has it.
 `holos show resources` ([V5](#v5-cli-surface)) is designed and not built yet, and
 the present tense also says what it will do.  Each CUE example was run with `cue` v0.17.1, the version that
 the sites declare, and with v0.19.0-0.dev.0.20261204105454-efccc26b4e45, the
@@ -351,7 +351,7 @@ the platform, and nothing is required.
   of the others stay as they are.  So CI renders the whole platform.
 - `holos render component` does not read the platform, so it cannot say that
   a policy is missing, or that a name in one selects nothing.
-- **The first release after v0.109.1 has `policyMode`.**  An older Holos ignores
+- **Holos v0.110.0 is the first release that has `policyMode`.**  An older Holos ignores
   it.  A platform that unifies its components with the schema `core.#Platform`
   or `author.#Platform` needs the schema of that release in `cue.mod/gen` too.
   With an older one CUE stops the render with `policyMode: field not allowed`.
