@@ -68,6 +68,12 @@ that validates an artifact has to take it as an input, not read it from `deploy`
 modules of its policy as they are in CUE's cache, so keep a policy in the
 platform's own repository.
 
+A platform has one major version of each module.  The exception is
+`packages.holos.run/package`, the shared module with the shape of every Holos
+package, which writes no object by itself.  With Holos v0.109.1 or later, a
+platform can have two major versions of it while its packages move from one to
+the other.
+
 `holos module check --help` lists everything that it refuses.
 
 ## Raise a version
