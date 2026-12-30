@@ -22,7 +22,7 @@ must be split into additional sibling files and added to the document map.
 | [rendering-migration.md](rendering-migration.md) | v1alpha5/v1alpha6 components in the platform DAG | complete | HOL-1503 |
 | [identity.md](identity.md) | Task identity and dedupe | complete | — |
 | [manifest.md](manifest.md) | The manifest of managed files, and pruning | complete | — |
-| [resources.md](resources.md) | Rendered-resource round-trip | complete | HOL-1504 |
+| [resources.md](resources.md) | The policy on the final files | designed, not built | HOL-1504 |
 | [modules.md](modules.md) | CUE module packaging and distribution | complete | HOL-1505 |
 | [use-case.md](use-case.md) | Canonical management-cluster use case | complete | HOL-1506 |
 
@@ -261,7 +261,7 @@ criteria this document set covers at the design level.
 | HOL-1492 AC 5 | Three-module composition at the Role layer (community + Security + SRE Observability) by unification, no overwrite semantics | [use-case.md U5](use-case.md#u5-three-module-composition-by-unification) |
 | HOL-1492 AC 6 | Role-layer transformation: Secret → ExternalSecret knockout without modifying the upstream module | [use-case.md U6](use-case.md#u6-the-secret--externalsecret-knockout) |
 | HOL-1492 AC 7 | First-class `Command` task modeling in the v1beta1 Task schema | [schema.md](schema.md), [Command as a first-class task kind](schema.md#command-as-a-first-class-task-kind) and [Task kinds](schema.md#task-kinds) |
-| HOL-1492 AC 8 | Rendered-resource round-trip structure keyed by file path → GVK → namespace/name, unifiable by other modules | [resources.md](resources.md), [the round-trip structure](resources.md#the-round-trip-structure) and [V1](resources.md#v1-key-formats)–[V6](resources.md#v6-unification-by-downstream-modules) |
+| HOL-1492 AC 8 | Rendered-resource round-trip structure keyed by file path → GVK → namespace/name, unifiable by other modules | [resources.md](resources.md), [the structure of a policy](resources.md#the-structure-of-a-policy) and [V1](resources.md#v1-key-formats)–[V6](resources.md#v6-unification-by-downstream-modules).  The design changed on 2026-12-30: the keys are the type, then GVK → namespace/name or the path, for one component at a time |
 | HOL-1492 AC 9 | CUE module packaging: `cue mod publish` to OCI, `CUE_REGISTRY` routing, MVS, platform-layer pinning, embedded charts under `vendor/charts/`, britney2-style reverse-dependency checking | [modules.md](modules.md), [M1](modules.md#m1-publishing)–[M7](modules.md#m7-reverse-dependency-checking) |
 | HOL-1492 AC 10 | `make lint && make test` pass; docs do not break `make update-docs` | Verified on every chapter PR (#464–#469) and on the HOL-1507 review PR |
 | HOL-1491 AC 7 | Concrete canonical use case designed: Service Mesh Role (Istio Ambient) on a Cilium VXLAN data plane Role, composed by a Management Cluster Profile, with module structure and CUE type definitions | [use-case.md](use-case.md), whole chapter (design level; Phase 5 HOL-1498 implements the fixture) |

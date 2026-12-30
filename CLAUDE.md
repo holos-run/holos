@@ -87,7 +87,7 @@ chapter for the work:
 - `rendering-migration.md` — v1alpha5 and v1alpha6 components in the platform DAG
 - `identity.md` — task identity and dedupe
 - `manifest.md` — `holos.manifest.json` and pruning
-- `resources.md` — rendered-resource round-trip
+- `resources.md` — the policy on the final files (design, not built yet)
 - `modules.md` — CUE module packaging and distribution
 - `use-case.md` — canonical management-cluster use case
 

@@ -571,8 +571,10 @@ profile and role names the author layers assigned, so the grouping is a
 fold over TaskSet metadata — the Go tooling still knows nothing of profiles
 and roles structurally, honoring the
 [layer-model normative rule](README.md#normative-the-go-tooling-knows-only-platform--component).
-The listing is the input to the Phase 4 rendered-resource round-trip
-verification of [resources.md](resources.md).  The files written are listed
+The policy of [resources.md](resources.md) is designed and not built yet.
+With it, holos holds every artifact until all tasks have passed, unifies each
+file with the policy of its component, and only then writes
+([V3](resources.md#v3-the-policy-of-a-taskset)).  The files written are listed
 in `holos.manifest.json` ([manifest.md](manifest.md)), with the identity of
 the task that produced each.  Tasks with the same identity already share
 one run within a render ([identity.md](identity.md)); a cache across

@@ -614,6 +614,6 @@ moving the pin, and the report says exactly which profiles break and how
 the BuildContext carry-over M6 preserves; [rendering.md](rendering.md)
 step 3 deduplicates remote chart pulls, and M5's embedded charts are the
 no-pull case it already anticipates; [resources.md](resources.md) V6 gives
-mixin modules their unification surface over rendered output; and
+modules that export policy rules their place in a site; and
 [use-case.md](use-case.md) composes published modules into the canonical
 management-cluster profile.
