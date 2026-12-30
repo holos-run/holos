@@ -42,6 +42,11 @@ type unit struct {
 	// buildPlan is set for a v1alpha5 or v1alpha6 component, an opaque node.
 	buildPlan holos.BuildPlan
 
+	// policyRequired is set when the platform requires a policy, at the line
+	// policyModeLine.
+	policyRequired bool
+	policyModeLine string
+
 	// noTypeMeta is set for a component without typemeta.yaml, which
 	// renders as v1alpha5.
 	noTypeMeta bool

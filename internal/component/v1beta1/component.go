@@ -4,14 +4,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 
+	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/token"
 	core "github.com/holos-run/holos/api/core/v1beta1"
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 )
 
 var _ holos.Component = &Component{}
+
+// The values of policyMode (resources.md V3).
+const (
+	policyRequired = "Required"
+	policyOptional = "Optional"
+)
 
 // Component is one component of a v1beta1 platform.  The component it names
 // may be of any api version; its typemeta.yaml decides how it renders.
@@ -21,7 +30,68 @@ type Component struct {
 	// "holos_component_key" when the component declares it.
 	Key       string         `json:"key,omitempty" yaml:"key,omitempty"`
 	Component core.Component `json:"component,omitempty" yaml:"component,omitempty"`
+	// PolicyModeLine is the line of the platform that sets the policyMode of
+	// Component, as " (file:line:column)", or "".
+	PolicyModeLine string `json:"-" yaml:"-"`
 }
+
+// CheckComponent checks v, a component of the platform at root.  It fails on a
+// field that core.Component does not have, which the decode ignores, and on an
+// unknown policyMode.  It returns the PolicyModeLine.
+func CheckComponent(v cue.Value, root string) (policyModeLine string, err error) {
+	v, _ = v.Default()
+	if err := v.Err(); err != nil {
+		return "", errors.Wrap(err)
+	}
+	if err := checkFields(v, reflect.TypeFor[core.Component](), root); err != nil {
+		return "", errors.Wrap(err)
+	}
+	mode := v.LookupPath(cue.ParsePath("policyMode"))
+	if !mode.Exists() {
+		return "", nil
+	}
+	line := position(sourcePos(mode), root)
+	s, err := mode.String()
+	if err != nil {
+		return "", errors.Wrap(err)
+	}
+	if s != policyRequired && s != policyOptional {
+		return "", errors.Format("%s: unknown value %q%s: want %q or %q", mode.Path(), s, line, policyRequired, policyOptional)
+	}
+	return line, nil
+}
+
+// sourcePos returns the position that gives v its value.  Several fields can
+// make v, such as one of a schema, which says string only, and one of a pattern,
+// which has a default.
+func sourcePos(v cue.Value) token.Pos {
+	var fixed, defaults []token.Pos
+	var visit func(v cue.Value)
+	visit = func(v cue.Value) {
+		if op, args := v.Expr(); op == cue.AndOp {
+			for _, arg := range args {
+				visit(arg)
+			}
+			return
+		}
+		if _, ok := v.Default(); ok {
+			defaults = append(defaults, v.Pos())
+		} else if v.IsConcrete() {
+			fixed = append(fixed, v.Pos())
+		}
+	}
+	visit(v)
+	for _, pos := range append(fixed, defaults...) {
+		if pos.IsValid() {
+			return pos
+		}
+	}
+	return v.Pos()
+}
+
+// PolicyRequired reports whether the platform requires a policy of the
+// component.
+func (c *Component) PolicyRequired() bool { return c.Component.PolicyMode == policyRequired }
 
 // Describe returns the app.holos.run/description annotation, or the component
 // name when the annotation is not set.

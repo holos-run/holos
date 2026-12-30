@@ -1,0 +1,11 @@
+Render one component of a platform to manifest files under --write-to.
+
+DIRECTORY is the path of the component relative to the platform root, which is
+the current directory.
+
+A v1beta1 component may have a policy in spec.policy of its TaskSet.  Holos
+applies it to the final files as holos render platform does.
+
+This command does not read the platform.  So it cannot say that a policy is
+missing where the platform has policyMode: "Required", or that a name in a policy
+selects nothing in the platform.  Run holos render platform to check both.

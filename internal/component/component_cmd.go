@@ -1,6 +1,7 @@
 package component
 
 import (
+	_ "embed"
 	"fmt"
 	"io"
 	"os"
@@ -46,11 +47,15 @@ func NewConfig() Config {
 	return cfg
 }
 
+//go:embed long-render-component.txt
+var longRenderComponentHelp string
+
 // NewCommand returns the subcommand that renders individual components.
 func NewCommand(cfg Config) *cobra.Command {
 	cmd := command.New("component DIRECTORY")
 	cmd.Args = cobra.ExactArgs(1)
 	cmd.Short = "render a platform component"
+	cmd.Long = longRenderComponentHelp
 	cmd.Flags().AddFlagSet(cfg.flagSet())
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Root().Context()

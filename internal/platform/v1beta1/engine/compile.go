@@ -132,6 +132,9 @@ func (e *engine) newUnit(c *v1beta1.Component) (*unit, error) {
 		path:     c.Path(),
 		describe: c.Describe(),
 		stderr:   newLineWriter(e.cfg.Stderr, e.stderrMu, c.Key+": "),
+
+		policyRequired: c.PolicyRequired(),
+		policyModeLine: c.PolicyModeLine,
 	}
 	u.opts = holos.NewBuildOpts(e.cfg.Root, u.path, e.cfg.WriteTo, tempDir)
 	u.opts.Stderr = u.stderr

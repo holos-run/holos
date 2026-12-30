@@ -174,6 +174,9 @@ func (b *TaskSet) ApplyPolicy() ([]policy.Problem, error) {
 	return problems, nil
 }
 
+// Policy returns the policy of the component, or nil when it has no rule.
+func (b *TaskSet) Policy() *policy.Policy { return b.policy }
+
 // RejectPolicy fails when hv, the holos field of the v1alpha5 or v1alpha6
 // component at leaf, has the field spec.policy, which its loader ignores.
 func RejectPolicy(hv cue.Value, tm holos.TypeMeta, root, leaf string) error {

@@ -8,15 +8,10 @@ are cited as `resources.md#v1-key-formats` and so on.  It builds on the
 `Artifact` sink of [schema.md D2](schema.md#d2-artifact-writing) and on the
 platform DAG of [rendering.md](rendering.md).
 
-**Status: the policy for Kubernetes objects and data files is built,** in
-`internal/policy`.  These parts are designed and not built yet:
-
-- `policyMode`, the check for unknown fields in a component of the platform,
-  and the warnings about rules that select nothing
-  ([V3](#v3-the-policy-of-a-taskset)).
-- `holos show resources` ([V5](#v5-cli-surface)).
-
-The present tense also says what these parts will do.  Each CUE example was run with `cue` v0.17.1, the version that
+**Status: the policy is built,** in `internal/policy` and
+`internal/platform/v1beta1/engine`.  The first release after v0.109.1 has it.
+`holos show resources` ([V5](#v5-cli-surface)) is designed and not built yet, and
+the present tense also says what it will do.  Each CUE example was run with `cue` v0.17.1, the version that
 the sites declare, and with v0.19.0-0.dev.0.20261204105454-efccc26b4e45, the
 version in the `go.mod` of holos.  An example that needs another version
 says which.
@@ -338,21 +333,28 @@ The example starts with `holos:`.  Without it CUE makes a new field beside
 the platform, and nothing is required.
 
 - It is `"Required"` or `"Optional"`, and `"Optional"` when it is not set.
-  Holos refuses any other string.  There is no setting for the whole
+  Holos refuses any other string, and names its line.  There is no setting for the whole
   platform, since a pattern sets all components as above.
 - **A required component without a rule stops the render** before any task
-  runs, and the error names every such component.  A policy without a rule,
-  such as `{}` or `{...}`, does not count.
+  runs, and the error names every such component with the line of its
+  `policyMode`.  A policy without a rule, such as `{}` or `{...}`, does not
+  count.
 - **`"Optional"` allows a component to have no policy.**  It does not turn a
   policy off.
-- **Holos refuses an unknown field in a component of the platform.**  Today
-  it ignores one, so a misspelled `policyMode` would require nothing.
+- **Holos refuses an unknown field in a component of the platform,** and a
+  known one in another case, such as `PolicyMode`.  Otherwise a misspelled
+  `policyMode` would require nothing.  Hidden fields and definitions are
+  allowed.
 - A `v1alpha5` or `v1alpha6` component has no policy, so a required one stops
   the render.  A disabled component is not checked.
 - With `--selector` only the selected components are checked, and old files
   of the others stay as they are.  So CI renders the whole platform.
 - `holos render component` does not read the platform, so it cannot say that
-  a policy is missing.
+  a policy is missing, or that a name in one selects nothing.
+- **The first release after v0.109.1 has `policyMode`.**  An older Holos ignores
+  it.  A platform that unifies its components with the schema `core.#Platform`
+  or `author.#Platform` needs the schema of that release in `cue.mod/gen` too.
+  With an older one CUE stops the render with `policyMode: field not allowed`.
 
 ```go
 type Component struct {
@@ -378,9 +380,28 @@ it selects nothing:
 | exact kinds with only `[_]` or regular expressions below | one line at the info level that lists them |
 | a regular expression or `[_]` | nothing |
 
+```
+policy: no file has the type setings (./policy.cue:5:2)
+policy: no file of the type settings has the path projects/book.json (./policy.cue:6:13)
+policy: no object apps/v1/Deployment kube-system/coredn (./policy.cue:8:29)
+policy: no object of these kinds: v1/Secret, apps/v1/Deploymnt
+```
+
+- **A name counts once for the whole platform.**  It is used when it selects
+  something in one component that has it in its policy.  An object in a component
+  without that rule does not count, since the rule does nothing for it.
+- **Each name of `["a" | "b"]` counts by itself.**  An exact object below two
+  kinds is used when one of them has it.
+- A path below a type that no file has gives no second warning, and a kind is not
+  in the line when an object below it has a warning.
+- The names of a disabled component do not count.
+- With `--selector` Holos says nothing of this, since the rest of the platform is
+  not known.  A render that a policy stops says nothing of it either.
+
 A file of another type that holds a Kubernetes object, in a component with
-`object` rules, gives a line at the info level too.  With `--selector` there
-is no warning.
+`object` rules, gives a line at the info level too, also with `--selector`.  It is
+allowed ([V1](#v1-key-formats)), but a misspelled `type: "Object"` looks the
+same.
 
 ### V4: Loader mechanics
 
@@ -435,8 +456,8 @@ them.
 
 **For each data file** Holos fills in `path`, `format` and `data`, unifies
 them with what the policy has for the type and the path, and stops at a
-conflict and at a value that is not concrete.  It does not read a file that no
-rule selects.  `null` is a value in a data file, also for `metadata.labels`.
+conflict and at a value that is not concrete.  A file that no rule selects cannot
+stop the render.  `null` is a value in a data file, also for `metadata.labels`.
 
 **Writing.**
 

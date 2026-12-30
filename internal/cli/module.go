@@ -116,6 +116,7 @@ func compareObjects(ctx context.Context, cfg *platform.Config, root, leaf string
 		Concurrency:   cfg.Concurrency,
 		TagMap:        cfg.TagMap,
 		Stderr:        cfg.Stderr,
+		Subset:        len(cfg.ComponentSelectors) > 0,
 		UniqueObjects: true,
 	}, p.Select(cfg.ComponentSelectors...))
 }

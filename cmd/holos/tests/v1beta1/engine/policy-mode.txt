@@ -1,0 +1,219 @@
+# A platform requires a policy of a component with policyMode, and hears of names
+# in the policies that select nothing (resources.md V3).
+
+mkdir $WORK/site
+cd $WORK/site
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform.cue platform/components.cue
+mkdir components/db components/web components/old
+cp $WORK/fixtures/typemeta.cue components/db/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/db/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/web/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/web/typemeta.yaml
+cp $WORK/fixtures/alpha6.yaml components/old/typemeta.yaml
+cp $WORK/fixtures/alpha6.cue components/old/alpha6.cue
+
+# Without policyMode no component needs a policy.
+exec holos render platform
+! stderr 'policy'
+
+# The error names every required component without a policy, and no task runs.  An
+# empty policy does not count, and a v1alpha6 component cannot have one.
+rm deploy
+cp $WORK/fixtures/required.cue platform/required.cue
+cp $WORK/fixtures/policy/empty.cue components/db/policy.cue
+! exec holos render platform --log-level debug
+stderr 'the platform requires a policy, so no task ran:\ncomponent db: spec.policy has no rule \(platform/required.cue:3:36\)\ncomponent old: only a v1beta1 TaskSet can have a policy \(platform/required.cue:3:36\)\ncomponent web: spec.policy has no rule \(platform/required.cue:3:36\)\n'
+! stderr 'running task'
+! exists deploy
+cp $WORK/fixtures/policy/open.cue components/db/policy.cue
+! exec holos render platform
+stderr 'component db: spec.policy has no rule'
+rm components/db/policy.cue
+
+# A selector checks the selected components only.
+cp $WORK/fixtures/policy/web.cue components/web/policy.cue
+exec holos render platform --selector tier=web
+! exec holos render platform --selector tier!=web
+stderr 'component db: spec.policy has no rule'
+! stderr 'component web:'
+# holos render component cannot say that a policy is missing.
+exec holos render component components/db
+
+# "Optional" allows a component to have no policy.  A disabled component needs
+# none.
+cp $WORK/fixtures/optional.cue platform/optional.cue
+! exec holos render platform
+stderr 'component db: spec.policy has no rule'
+! stderr 'component old:'
+cp $WORK/fixtures/disabled.cue components/db/disabled.cue
+exec holos render platform
+! stderr 'policy'
+# A disabled v1alpha6 component needs none too.
+rm platform/optional.cue
+! exec holos render platform
+stderr 'component old: only a v1beta1 TaskSet can have a policy'
+cp $WORK/fixtures/disabled.cue components/old/disabled.cue
+exec holos render platform
+rm components/db/disabled.cue components/old/disabled.cue
+rm platform/required.cue
+
+# Any other policyMode and an unknown field stop the render.
+cp $WORK/fixtures/bad-mode.cue platform/bad.cue
+! exec holos render platform
+stderr 'holos.spec.components.web.policyMode: unknown value "required" \(platform/bad.cue:3:31\): want "Required" or "Optional"'
+cp $WORK/fixtures/bad-field.cue platform/bad.cue
+cp $WORK/fixtures/bare.cue platform/platform.gen.cue
+cp $WORK/fixtures/bare-typemeta.cue platform/typemeta.cue
+! exec holos render platform
+stderr 'holos.spec.components.web.policyMod: unknown field "policyMod" in Component \(platform/bad.cue:3:31\)'
+rm platform/bad.cue
+exec holos render platform
+
+# A name in brackets that selects nothing in the whole platform gives a warning,
+# and the kinds give one line.  A rule that selects an object of one component only
+# gives none.
+cp $WORK/fixtures/policy/names.cue components/web/policy.cue
+cp $WORK/fixtures/policy/names.cue components/db/policy.cue
+exec holos render platform
+exists deploy/web.yaml
+stderr 'warning: policy: no file has the type objects \(./components/db/policy.cue:10:2, ./components/web/policy.cue:10:2\)'
+stderr 'warning: policy: no file of the type settings has the path b.json \(./components/db/policy.cue:12:13, '
+stderr 'warning: policy: no object v1/ConfigMap wbe \(./components/db/policy.cue:6:22, '
+stderr -count=3 'warning'
+stderr -count=1 '^policy: no object of these kinds: v1/Secret, apps/v1/Deploymnt\n'
+# A data file that holds an object has its own line.
+stderr -count=1 '^policy: component db: db.json holds a Kubernetes object and has the type settings from the task data, so no rule for object selects it'
+stderr -count=4 'policy: no '
+
+# With a selector the names of the other components are not known.
+exec holos render platform --selector tier=web
+! stderr 'policy: no '
+exec holos render component components/web
+! stderr 'policy: no '
+
+-- fixtures/platform.cue --
+package holos
+
+platform: components: {
+	db: {name: "db", path: "components/db", labels: tier: "db"}
+	old: {name: "old", path: "components/old", labels: tier: "old"}
+	web: {name: "web", path: "components/web", labels: tier: "web"}
+}
+-- fixtures/bare.cue --
+package holos
+
+platform: components: _
+
+holos: spec: components: platform.components
+-- fixtures/bare-typemeta.cue --
+package holos
+
+holos: {
+	apiVersion: "v1beta1"
+	kind:       "Platform"
+	metadata: name: "default"
+}
+-- fixtures/required.cue --
+package holos
+
+holos: spec: components: [string]: policyMode: *"Required" | "Optional"
+-- fixtures/optional.cue --
+package holos
+
+holos: spec: components: old: policyMode: "Optional"
+-- fixtures/bad-mode.cue --
+package holos
+
+holos: spec: components: web: policyMode: "required"
+-- fixtures/bad-field.cue --
+package holos
+
+holos: spec: components: web: policyMod: "Required"
+-- fixtures/disabled.cue --
+package holos
+
+holos: spec: disabled: true
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import (
+	"encoding/json"
+
+	"github.com/holos-run/holos/api/core/v1beta1:core"
+)
+
+_name: string | *"db" @tag(holos_component_name)
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: core.#TaskSet & {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+	metadata: name: _name
+	spec: tasks: {
+		object: {
+			kind:   "Resources"
+			output: "object.yaml"
+			resources: ConfigMap: (_name): {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: _name
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["object.yaml"]
+			artifact: path: "\(_name).yaml"
+		}
+		if _name == "db" {
+			data: {
+				kind: "Artifact"
+				inputs: ["object.yaml"]
+				artifact: {path: "db.json", type: "settings", format: "yaml"}
+			}
+		}
+	}
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/alpha6.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/alpha6.cue --
+package holos
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	metadata: name: "old"
+	spec: artifacts: []
+	...
+}
+-- fixtures/policy/empty.cue --
+package holos
+
+holos: spec: policy: {}
+-- fixtures/policy/open.cue --
+package holos
+
+holos: spec: policy: {...}
+-- fixtures/policy/web.cue --
+package holos
+
+holos: spec: policy: object: ["v1/ConfigMap"]: ["web"]: {...}
+-- fixtures/policy/names.cue --
+package holos
+
+holos: spec: policy: {
+	object: {
+		["v1/ConfigMap"]: ["db"]: {...}
+		["v1/ConfigMap"]: ["wbe"]: {...}
+		["v1/Secret"]: [_]: {...}
+		["apps/v1/Deploymnt"]: [=~"^a"]: {...}
+	}
+	objects: ["apps/v1/Deployment"]: [_]: {...}
+	settings: ["db.json"]: data: {...}
+	settings: ["b.json"]: data: {...}
+}

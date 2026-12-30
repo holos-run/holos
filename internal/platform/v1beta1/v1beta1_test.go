@@ -3,7 +3,31 @@ package v1beta1
 import (
 	"strings"
 	"testing"
+
+	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/cuecontext"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// TestCheckComponents holds that a default above a component hides no mistake.
+func TestCheckComponents(t *testing.T) {
+	const app = `{name: "app", path: "app", policyMode: "Requird"}`
+	for _, src := range []string{
+		`spec: components: app: ` + app,
+		`spec: components: app: *` + app + ` | {}`,
+		`spec: components: *{app: ` + app + `} | {}`,
+		`spec: *{components: app: ` + app + `} | {}`,
+		`*{spec: components: app: ` + app + `} | {}`,
+	} {
+		v := cuecontext.New().CompileString(src, cue.Filename("/site/platform.cue"))
+		p := &Platform{}
+		require.NoError(t, p.Load(v), src)
+		err := p.checkComponents(v, "/site")
+		require.Error(t, err, src)
+		assert.Contains(t, err.Error(), `policyMode: unknown value "Requird" (platform.cue:1:`, src)
+	}
+}
 
 func TestValidateComponentKey(t *testing.T) {
 	testCases := []struct {

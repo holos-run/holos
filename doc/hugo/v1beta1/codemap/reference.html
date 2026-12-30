@@ -123,13 +123,14 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       <tr><td><code>sink.go</code></td><td>The <code>Artifact</code> sink: <code>HeldArtifact</code>, <code>WriteHeld</code>, atomic file and directory
         writes with <code>.holos-new</code> and <code>.holos-old</code>, <code>RecoverArtifact</code>.</td></tr>
       <tr><td><code>policy.go</code></td><td><code>ApplyPolicy</code>: unifies the held files with
-        <code>spec.policy</code> through <code>internal/policy</code>. <code>RejectPolicy</code>.</td></tr>
+        <code>spec.policy</code> through <code>internal/policy</code>. <code>Policy</code>, <code>RejectPolicy</code>.</td></tr>
       <tr><td><code>typemeta.go</code></td><td><code>CheckTypeMeta</code> and <code>RejectTaskSet</code>:
         the exported type meta must agree with <code>typemeta.yaml</code>.</td></tr>
       <tr><td><code>load.go</code></td><td><code>BuildValue</code>, the lock-free loader with its own
         <code>cue.Context</code>; <code>HolosValue</code>.</td></tr>
       <tr><td><code>component.go</code></td><td><code>Component</code> of a v1beta1 platform:
-        <code>Key</code>, <code>Tags</code>, <code>ComponentKeyer</code>.</td></tr>
+        <code>Key</code>, <code>Tags</code>, <code>ComponentKeyer</code>. <code>CheckComponent</code>: refuses an
+        unknown field and an unknown <code>policyMode</code>.</td></tr>
       <tr><td><code>writeto.go</code></td><td><code>RelWriteTo</code>: resolves an absolute write-to
         once for sinks, opaque nodes and the store hook.</td></tr>
     </tbody>
@@ -169,7 +170,8 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
         <code>carryOver</code>, <code>prune</code>, <code>keepStale</code>,
         <code>writeManifest</code>.</td></tr>
       <tr><td><code>policy.go</code></td><td><code>applyPolicies</code>: the policies of all components,
-        with their problems in one error.</td></tr>
+        with their problems in one error. <code>checkRequired</code>: <code>policyMode</code>.
+        <code>reportPolicies</code>: the names that select nothing.</td></tr>
       <tr><td><code>legacy.go</code></td><td><code>writtenFiles</code> and <code>legacyStore</code>:
         claims and holds the files an opaque node saves.</td></tr>
       <tr><td><code>stderr.go</code></td><td><code>lineWriter</code>: whole stderr lines, prefixed with

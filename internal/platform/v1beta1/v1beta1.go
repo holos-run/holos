@@ -28,6 +28,8 @@ const InternalComponentKey = "holos.internal"
 // Platform represents a v1beta1 platform builder.
 type Platform struct {
 	Platform core.Platform
+	// policyModeLines holds the line of the policyMode by component key.
+	policyModeLines map[string]string
 }
 
 // Load loads the platform from a cue value.
@@ -168,11 +170,34 @@ func (p *Platform) LoadDir(root, leaf string, tags []string) error {
 	if err := p.Load(holos); err != nil {
 		return errors.Wrap(err)
 	}
+	if err := p.checkComponents(holos, root); err != nil {
+		return errors.Wrap(err)
+	}
 	if kind := p.Platform.Kind; kind != "Platform" {
 		return errors.Format("%s: holos field has kind %q, want Platform", leaf, kind)
 	}
 	if version := p.Platform.APIVersion; version != "v1beta1" {
 		return errors.Format("%s: holos field has apiVersion %q, want v1beta1", leaf, version)
+	}
+	return nil
+}
+
+// checkComponents checks each component of the platform value v, which Load
+// loaded.  See [component.CheckComponent].  Each struct can be a disjunction with
+// a default, which the decode takes and LookupPath does not.
+func (p *Platform) checkComponents(v cue.Value, root string) error {
+	field := func(v cue.Value, name string) cue.Value {
+		v, _ = v.Default()
+		return v.LookupPath(cue.MakePath(cue.Str(name)))
+	}
+	components := field(field(v, "spec"), "components")
+	p.policyModeLines = make(map[string]string)
+	for _, key := range p.keys() {
+		line, err := component.CheckComponent(field(components, key), root)
+		if err != nil {
+			return errors.Wrap(err)
+		}
+		p.policyModeLines[key] = line
 	}
 	return nil
 }
@@ -223,7 +248,7 @@ func (p *Platform) Select(selectors ...holos.Selector) []holos.Component {
 	for _, key := range p.keys() {
 		com := p.Platform.Spec.Components[key]
 		if holos.IsSelected(com.Labels, selectors...) {
-			components = append(components, &component.Component{Key: key, Component: com})
+			components = append(components, &component.Component{Key: key, Component: com, PolicyModeLine: p.policyModeLines[key]})
 		}
 	}
 	return components
