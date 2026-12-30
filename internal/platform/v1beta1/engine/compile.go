@@ -272,15 +272,11 @@ func (e *engine) loadAlpha5(u *unit, tm holos.TypeMeta, tags []string) error {
 	return nil
 }
 
-// hookLegacy gives an opaque node's BuildPlan the store that records and
-// checks each final artifact file it writes, before the BuildPlan copies the
+// hookLegacy gives an opaque node's BuildPlan the store that checks and holds
+// each final artifact file it writes, before the BuildPlan copies the
 // build options.
 func (e *engine) hookLegacy(u *unit) {
-	store := &legacyStore{Store: u.opts.Store, writeTo: filepath.Clean(u.opts.AbsWriteTo()), unit: u, files: &e.written}
-	if e.cfg.UniqueObjects {
-		store.hold = e.hold
-	}
-	u.opts.Store = store
+	u.opts.Store = &legacyStore{Store: u.opts.Store, writeTo: filepath.Clean(u.opts.AbsWriteTo()), unit: u, files: &e.written}
 }
 
 // loadValue evaluates the component's cue instance with the lock-free loader

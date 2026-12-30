@@ -314,7 +314,9 @@ that path in its `inputs`, and the `Artifact` sink declares the same path in
 its `inputs` **and** names the validator in `dependsOn`.  The sink cannot
 run until both the producer (data edge) and the validator (explicit edge)
 complete successfully; a failed validator fails the render before anything
-is written.
+is written.  The sink holds its artifact in memory, and holos writes it once
+every task of the render succeeded
+([rendering.md R8](rendering.md#r8-failure-semantics)).
 
 Rationale: a sink task keeps the executor uniform — Phase 2's platform-wide
 scheduler ([rendering.md](rendering.md)) sees one node type with edges, no

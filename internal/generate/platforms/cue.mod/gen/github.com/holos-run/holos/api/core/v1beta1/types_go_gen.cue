@@ -529,7 +529,8 @@ package core
 	// file, as the platform's spec.components names it.
 	component: string @go(Component)
 
-	// Task is the canonical ID of the task that produced the file's bytes.
+	// Task is the canonical ID of the task that produced the file.  A policy
+	// may have changed the bytes after it.
 	// Empty for the opaque node of a v1alpha5 or v1alpha6 component.
 	task?: string @go(Task)
 

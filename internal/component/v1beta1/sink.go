@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/holos-run/holos/internal/errors"
@@ -26,53 +28,105 @@ type keyer interface {
 	Keys() []string
 }
 
-// artifact writes the single input from the artifact store to the final
-// artifact path relative to the write-to directory (schema.md D2).  The write
-// is atomic (rendering.md R8): a file by rename(2), a directory by the
-// .holos-new and .holos-old sequence of [writeDirAtomic].  A reader never sees
-// a partly written artifact, and a re-render never leaves stale files from a
-// previous render under a directory artifact.
-func (t *taskRunner) artifact(ctx context.Context) error {
-	input := string(t.task.Inputs[0])
-	dest := filepath.Join(t.opts.AbsWriteTo(), SinkPath(t.task))
+// HeldArtifact is the final artifact of one Artifact task (schema.md D2), held
+// in memory until every task of the render succeeded (rendering.md R8).
+type HeldArtifact struct {
+	// Task is the name of the Artifact task.
+	Task string
+	// Path is the final path, clean, slash-separated and relative to the
+	// write-to directory.
+	Path string
+	// IsDir is true for a directory artifact.
+	IsDir bool
+	// Files holds the content of each file by its slash-separated path
+	// relative to Path, "" for a file artifact.  The bytes are those of the
+	// artifact store: replace a value, do not modify it.
+	Files map[string][]byte
+}
 
-	if data, ok := t.opts.Store.Get(input); ok {
-		if err := writeFileAtomic(dest, data); err != nil {
-			return errors.Wrap(err)
-		}
-	} else if err := t.artifactDir(input, dest); err != nil {
-		return errors.Wrap(err)
+// write writes the artifact to the absolute path dest.  The write is atomic
+// (rendering.md R8): a file by rename(2), a directory by the .holos-new and
+// .holos-old sequence of [writeDirAtomic].  A reader never sees a partly
+// written artifact, and a re-render never leaves stale files from a previous
+// render under a directory artifact.  An empty directory removes dest.
+func (a *HeldArtifact) write(dest string) error {
+	switch {
+	case !a.IsDir:
+		return writeFileAtomic(dest, a.Files[""])
+	case len(a.Files) == 0:
+		return errors.Wrap(os.RemoveAll(dest))
+	default:
+		return writeDirAtomic(dest, a.Files)
 	}
+}
 
-	logger.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("wrote %s", dest))
-	if t.env.OnWrite != nil {
-		t.env.OnWrite(dest)
+// Held returns the artifacts that the tasks run so far hold, sorted by path.
+func (b *TaskSet) Held() []*HeldArtifact {
+	b.heldMu.Lock()
+	defer b.heldMu.Unlock()
+	return slices.SortedFunc(slices.Values(b.held), func(x, y *HeldArtifact) int {
+		return strings.Compare(x.Path, y.Path)
+	})
+}
+
+// hold holds the artifact a until [TaskSet.WriteHeld].
+func (b *TaskSet) hold(a *HeldArtifact) {
+	b.heldMu.Lock()
+	defer b.heldMu.Unlock()
+	b.held = append(b.held, a)
+}
+
+// WriteHeld writes the held artifacts to the write-to directory.  Call it
+// only after every task of the render succeeded.
+func (b *TaskSet) WriteHeld(ctx context.Context) error {
+	log := logger.FromContext(ctx)
+	for _, a := range b.Held() {
+		dest := filepath.Join(b.Opts.AbsWriteTo(), filepath.FromSlash(a.Path))
+		if err := a.write(dest); err != nil {
+			return errors.Format("could not write the artifact of task %s: %w", a.Task, err)
+		}
+		log.DebugContext(ctx, fmt.Sprintf("wrote %s", dest))
 	}
 	return nil
 }
 
-// artifactDir writes the store paths under the directory input to dest.
-func (t *taskRunner) artifactDir(input, dest string) error {
-	store, ok := t.opts.Store.(keyer)
-	if !ok {
-		return errors.Format("could not list directory input %s: store does not list its paths", input)
-	}
-	prefix := input + "/"
-	files := make(map[string][]byte)
-	for _, key := range store.Keys() {
-		if rel, ok := strings.CutPrefix(key, prefix); ok {
-			files[rel], _ = t.opts.Store.Get(key)
+// artifact holds the single input from the artifact store as the final
+// artifact of the task.  It writes nothing: see [TaskSet.WriteHeld].
+func (t *taskRunner) artifact() error {
+	input := string(t.task.Inputs[0])
+	a := &HeldArtifact{Task: t.name, Path: path.Clean(filepath.ToSlash(SinkPath(t.task)))}
+	if data, ok := t.opts.Store.Get(input); ok {
+		a.Files = map[string][]byte{"": data}
+	} else {
+		files, err := t.directory(input)
+		if err != nil {
+			return err
 		}
-	}
-	if len(files) == 0 {
-		if SinkPath(t.task) != input {
+		// An empty directory input written in place leaves nothing.
+		if len(files) == 0 && SinkPath(t.task) != input {
 			return errors.Format("missing input %s", input)
 		}
-		// An empty directory input written in place leaves nothing, as it
-		// did before the write was atomic.
-		return errors.Wrap(os.RemoveAll(dest))
+		a.IsDir = true
+		a.Files = files
 	}
-	return writeDirAtomic(dest, files)
+	t.hold(a)
+	return nil
+}
+
+// directory returns the files of the store under the directory dir, by their
+// clean paths relative to dir.
+func (t *taskRunner) directory(dir string) (map[string][]byte, error) {
+	store, ok := t.opts.Store.(keyer)
+	if !ok {
+		return nil, errors.Format("could not list directory input %s: store does not list its paths", dir)
+	}
+	files := make(map[string][]byte)
+	for _, key := range store.Keys() {
+		if rel, ok := strings.CutPrefix(key, dir+"/"); ok {
+			files[path.Clean(strings.TrimLeft(rel, "/"))], _ = t.opts.Store.Get(key)
+		}
+	}
+	return files, nil
 }
 
 // writeFileAtomic writes data to dest.  It materializes the file at

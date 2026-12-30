@@ -31,17 +31,20 @@
 //     sinks, tasks holos cannot hash, and opaque nodes run alone.  A Command
 //     or a Kustomize task that may read more than its inputs fails when it
 //     sets dedupe without identity.
-//  5. Write.  Artifact sinks write atomically (R8); see
-//     [v1beta1.RecoverArtifact].  The previous manifest is read and checked
-//     after the components compile and before any task runs.  Once every
-//     task succeeded, holos deletes the files the previous manifest lists for
-//     a selected component that this render did not write (F7), then writes
-//     holos.manifest.json and its sidecar holos.manifest.json.sha256 at the
-//     root of the write-to directory (manifest.md).  With Config.NoPrune
-//     holos deletes nothing and the new manifest keeps the stale entries.
-//     A failed render prunes nothing and leaves the previous manifest.
-//     With Config.UniqueObjects the artifacts are written after the graph
-//     ran, once no two components have the same Kubernetes object.
+//  5. Write.  Holos holds each artifact in memory and writes none until every
+//     task succeeded, then writes them (R8); see
+//     [v1beta1.TaskSet.WriteHeld] and [v1beta1.RecoverArtifact].  With
+//     Config.UniqueObjects it first checks that no two components have the
+//     same Kubernetes object.  The previous manifest is read and checked
+//     after the components compile and before any task runs.  Once the
+//     artifacts are written, holos deletes the files the previous manifest
+//     lists for a selected component that this render did not write (F7),
+//     then writes holos.manifest.json and its sidecar
+//     holos.manifest.json.sha256 at the root of the write-to directory
+//     (manifest.md).  With Config.NoPrune holos deletes nothing and the new
+//     manifest keeps the stale entries.
+//     A failed render writes and prunes nothing and leaves the previous
+//     manifest.
 //
 // After the components compiled, the render takes an exclusive lock on the
 // write-to directory ([manifest.Lock]) and holds it from before it reads the
@@ -148,10 +151,23 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 	if err := e.run(ctx, g, units); err != nil {
 		return err
 	}
-	if err := e.writeHeld(ctx); err != nil {
-		return err
+	if cfg.UniqueObjects {
+		if err := checkObjects(ctx, units); err != nil {
+			return err
+		}
 	}
-	if err := e.writeManifest(ctx, units); err != nil {
+	// A path the manifest cannot list fails the render before the first
+	// artifact is written.
+	written, dirs, err := e.entries(units)
+	if err != nil {
+		return surface(err)
+	}
+	for _, u := range units {
+		if err := u.write(ctx); err != nil {
+			return surface(err)
+		}
+	}
+	if err := e.writeManifest(ctx, units, written, dirs); err != nil {
 		return err
 	}
 
@@ -200,8 +216,6 @@ type engine struct {
 
 	mu       sync.Mutex
 	tempDirs []string
-	// held holds the artifact writes of a render with Config.UniqueObjects.
-	held []heldWrite
 	// identities holds the identity of each v1beta1 task that has one, by
 	// canonical ID, for its manifest entries (manifest.md F4).
 	identities map[string]string
@@ -238,11 +252,6 @@ func (e *engine) recover(units []*unit) error {
 
 // run executes the platform graph.  Each node run goes through dispatch.
 func (e *engine) run(ctx context.Context, g *dag.Graph, units []*unit) error {
-	for _, u := range units {
-		if u.nodes == 0 {
-			u.finish(ctx)
-		}
-	}
 	err := g.Run(ctx, dag.Options{Concurrency: e.cfg.Concurrency, Dispatch: e.dispatch})
 	for _, u := range units {
 		u.stderr.Flush()

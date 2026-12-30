@@ -220,11 +220,11 @@ holos.manifest.json: <span class="c-ok">OK</span>
 
       <rect class="svg-box" x="465" y="70" width="130" height="56" rx="8"/>
       <text class="svg-label" x="530" y="94" text-anchor="middle">run tasks</text>
-      <text class="svg-sub" x="530" y="112" text-anchor="middle">sinks write R8</text>
+      <text class="svg-sub" x="530" y="112" text-anchor="middle">sinks hold</text>
 
       <rect class="svg-box" x="615" y="70" width="115" height="56" rx="8"/>
       <text class="svg-label" x="672" y="94" text-anchor="middle">entries</text>
-      <text class="svg-sub" x="672" y="112" text-anchor="middle">hash from disk</text>
+      <text class="svg-sub" x="672" y="112" text-anchor="middle">hash, then write</text>
 
       <line x1="130" y1="98" x2="165" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
       <line x1="295" y1="98" x2="315" y2="98" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
@@ -266,24 +266,24 @@ holos.manifest.json: <span class="c-ok">OK</span>
       <text class="svg-sub" x="465" y="350" style="fill:var(--accent-2)">manifest stays</text>
     </svg>
     <figcaption>Everything from reading the previous manifest to writing the sidecar runs under one lock.
-    The numbered boxes are the F8 order: prune, then the manifest, then the sidecar. A failed render
+    The artifacts are written after <code>entries</code> hashed the held bytes. The numbered boxes are the rest of the F8 order: prune, then the manifest, then the sidecar. A failed render
     skips straight to <code>Release</code>.</figcaption>
   </figure>
 
   <div class="callout safety">
     <div class="co-title">⚠ Load-bearing decision: the F8 order</div>
-    <p>Only after every task succeeded does holos prune, then write the manifest, then the sidecar.
-    <code>writeManifest</code> runs after <code>e.run</code> returns no error, so a failed render never
-    deletes a file and leaves the previous manifest in place. That manifest still lists every path holos
+    <p>Only after every task succeeded does holos write the artifacts, then prune, then write the manifest,
+    then the sidecar. All of it runs after <code>e.run</code> returns no error, so a failed task never
+    changes or deletes an artifact and leaves the previous manifest in place. That manifest still lists every path holos
     owned, so the next render prunes what this one would have. A crash between the manifest and the
     sidecar leaves a sidecar that does not match; <code>sha256sum -c</code> reports it and the next
     render writes both again.</p>
   </div>
 
   <h2 id="entries">Gathering entries</h2>
-  <p><code>engine.entries</code> (<code>engine/manifest.go:542</code>) walks each unit's
-  <code>Written()</code> paths, the absolute final paths each sink or opaque node recorded
-  (<code>engine/unit.go:71</code>). It hashes every file as it is on disk now that its node finished.</p>
+  <p><code>engine.entries</code> walks the artifacts each unit holds: <code>TaskSet.Held</code> for a
+  v1beta1 component, <code>unit.held</code> for an opaque node. It hashes the held bytes, which are the
+  bytes holos writes, and runs before the first write.</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Writer</th><th>Entries</th><th>task</th><th>identity</th></tr></thead>
     <tbody>
@@ -291,8 +291,7 @@ holos.manifest.json: <span class="c-ok">OK</span>
         <td>One per file written</td><td>empty</td><td>empty</td></tr>
       <tr><td>v1beta1 <code>Artifact</code> sink, file</td><td>One</td>
         <td>The producer of the sink's input</td><td>That task's identity</td></tr>
-      <tr><td>v1beta1 <code>Artifact</code> sink, directory</td><td>One per regular file under it
-        (<code>artifactFiles</code>, line 615)</td><td>Each file's own producer</td><td>Each producer's
+      <tr><td>v1beta1 <code>Artifact</code> sink, directory</td><td>One per file under it</td><td>Each file's own producer</td><td>Each producer's
         identity</td></tr>
       <tr><td>Sink whose input no task produced</td><td>One</td><td>The sink's own ID</td>
         <td>empty, the sink runs alone</td></tr>

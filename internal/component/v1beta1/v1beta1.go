@@ -47,6 +47,11 @@ type TaskSet struct {
 	// the shared build temp directory at most once.
 	saveMu sync.Mutex
 	saved  map[string]error
+
+	// heldMu guards held, the final artifacts of the Artifact tasks that ran,
+	// held until every task of the render succeeded.
+	heldMu sync.Mutex
+	held   []*HeldArtifact
 }
 
 // sharedSave materializes a store path into the shared build temp directory at
@@ -100,9 +105,9 @@ func (b *TaskSet) Export(idx int, encoder holos.OrderedEncoder) error {
 }
 
 // Build derives the task graph per schema.md D1, then executes tasks in
-// topological order with concurrency bounded by Opts.Concurrency.  Build runs
-// the component on its own: a dependsOn key naming another component's task
-// is an error.
+// topological order with concurrency bounded by Opts.Concurrency.  It writes
+// the artifacts only after every task succeeded.  Build runs the component on
+// its own: a dependsOn key naming another component's task is an error.
 func (b *TaskSet) Build(ctx context.Context) error {
 	name := b.Metadata.Name
 	log := logger.FromContext(ctx).With(
@@ -144,6 +149,9 @@ func (b *TaskSet) Build(ctx context.Context) error {
 		}
 	}
 	if err := d.Run(ctx, opts); err != nil {
+		return errors.Format("%s: %w", msg, err)
+	}
+	if err := b.WriteHeld(ctx); err != nil {
 		return errors.Format("%s: %w", msg, err)
 	}
 	return nil

@@ -120,7 +120,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
         <code>kustomize</code>, <code>join</code>, <code>command</code>.</td></tr>
       <tr><td><code>helm.go</code></td><td>The <code>Helm</code> task: <code>PullChart</code>,
         <code>ComponentChartDir</code>, <code>helm template</code>.</td></tr>
-      <tr><td><code>sink.go</code></td><td>The <code>Artifact</code> sink: atomic file and directory
+      <tr><td><code>sink.go</code></td><td>The <code>Artifact</code> sink: <code>HeldArtifact</code>, <code>WriteHeld</code>, atomic file and directory
         writes with <code>.holos-new</code> and <code>.holos-old</code>, <code>RecoverArtifact</code>.</td></tr>
       <tr><td><code>typemeta.go</code></td><td><code>CheckTypeMeta</code> and <code>RejectTaskSet</code>:
         the exported type meta must agree with <code>typemeta.yaml</code>.</td></tr>
@@ -153,7 +153,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
         switch <code>load</code>, <code>loadTaskSet</code>, <code>loadAlpha6</code>,
         <code>loadAlpha5</code>, <code>warnNoTypeMeta</code>.</td></tr>
       <tr><td><code>unit.go</code></td><td><code>unit</code>: one compiled component, its nodes, sinks
-        and written files.</td></tr>
+        and held files.</td></tr>
       <tr><td><code>merge.go</code></td><td><code>CanonicalID</code>, <code>merger</code>,
         <code>addTaskSet</code>, <code>addOpaque</code>, the artifact path collision check,
         cross-component edges.</td></tr>
@@ -167,7 +167,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
         <code>carryOver</code>, <code>prune</code>, <code>keepStale</code>,
         <code>writeManifest</code>.</td></tr>
       <tr><td><code>legacy.go</code></td><td><code>writtenFiles</code> and <code>legacyStore</code>:
-        records and claims the files an opaque node writes.</td></tr>
+        claims and holds the files an opaque node saves.</td></tr>
       <tr><td><code>stderr.go</code></td><td><code>lineWriter</code>: whole stderr lines, prefixed with
         the component key.</td></tr>
       <tr><td><code>errors.go</code></td><td><code>surface</code> and <code>annotate</code>, which keep
@@ -229,7 +229,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       <tr><td>D6</td><td>Every new v1beta1 bool field and CLI bool flag defaults to false.</td><td><code>schema.md</code></td></tr>
       <tr><td>R6</td><td>Chart pull tasks live under the reserved key <code>holos.internal</code>, named <code>pull-&lt;chart&gt;-&lt;12 hex&gt;</code>.</td><td><code>rendering.md</code></td></tr>
       <tr><td>R7</td><td>The ready queue is a min-heap by canonical ID, byte-wise; dispatch order is a function of completion order.</td><td><code>rendering.md</code></td></tr>
-      <tr><td>R8</td><td>Fail fast: the first failure cancels the shared context and the render exits nonzero naming the task. Sinks write atomically.</td><td><code>rendering.md</code></td></tr>
+      <tr><td>R8</td><td>Fail fast: the first failure cancels the shared context and the render exits nonzero naming the task. Holos writes the artifacts only after every task succeeded.</td><td><code>rendering.md</code></td></tr>
       <tr><td>R9</td><td>Compile components in goroutines, each with its own <code>cue.Context</code>.</td><td><code>rendering.md</code></td></tr>
       <tr><td>I1</td><td>The identity is the lowercase hex sha256 over the JCS form of <code>{kind, options, inputs}</code>.</td><td><code>identity.md</code></td></tr>
       <tr><td>I2</td><td>Each input is a pair of name and digest; every file a task reads is an input.</td><td><code>identity.md</code></td></tr>
@@ -248,7 +248,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       <tr><td>F5</td><td><code>tree</code> is the sha256 over the lines <code>&lt;hex&gt;  &lt;path&gt;\n</code>.</td><td><code>manifest.md</code></td></tr>
       <tr><td>F6</td><td><code>holos.manifest.json.sha256</code> holds the sha256 of the manifest bytes in <code>sha256sum</code> form.</td><td><code>manifest.md</code></td></tr>
       <tr><td>F7</td><td>After a render, delete each file the previous manifest lists for a selected component that this render did not write, with a warning if it was changed by hand.</td><td><code>manifest.md</code></td></tr>
-      <tr><td>F8</td><td>Only after every task succeeds: prune, then the manifest, then the sidecar, each atomically.</td><td><code>manifest.md</code></td></tr>
+      <tr><td>F8</td><td>Only after every task succeeds: the artifacts, then prune, then the manifest, then the sidecar.</td><td><code>manifest.md</code></td></tr>
     </tbody>
   </table></div>
   <p class="small">R1 to R5 specify a protobuf compiler pool that R9 made unnecessary; it is not
@@ -299,8 +299,8 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       inputs differ.</dd>
     <dt>memo</dt><dd>The engine's map from identity key to <code>sharedRun</code>. It keeps every run
       until the render ends, so a late task still finds a finished run.</dd>
-    <dt>sink</dt><dd>An <code>Artifact</code> task: it writes its one input to a final path under the
-      write-to directory, atomically, and never shares a run.</dd>
+    <dt>sink</dt><dd>An <code>Artifact</code> task: it holds its one input until every task succeeded. Holos then
+      writes it to a final path under the write-to directory, atomically. It never shares a run.</dd>
     <dt>manifest</dt><dd><code>holos.manifest.json</code>: one entry per file the render manages, with
       its digest, component, task and identity.</dd>
     <dt>sidecar</dt><dd><code>holos.manifest.json.sha256</code>: the sha256 of the manifest bytes in
@@ -315,7 +315,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       held from before the previous manifest is read until the sidecar is written
       (<code>manifest.Lock</code>).</dd>
     <dt>unit</dt><dd>The engine's record of one compiled component: its TaskSet or BuildPlan, build
-      options, sinks and written files.</dd>
+      options, sinks and held files.</dd>
   </dl>
 
   <div class="callout tip">

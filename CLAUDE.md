@@ -24,10 +24,11 @@ it compiles every component in a goroutine with its own `cue.Context`, merges
 the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
 adds one opaque node per v1alpha5 or v1alpha6 component and the chart pull
 tasks (one per chart with `helm.pull.dedupe`, else one per Helm task), runs
-the graph, and writes Artifact sinks atomically.  Tasks with `dedupe: true`
+the graph, and holds each Artifact sink in memory.  Tasks with `dedupe: true`
 and the same identity (identity.md, `internal/identity`) share one run within
-a render; each gets its own copy of the output.  After every task
-succeeded the engine prunes the files the previous manifest lists for a
+a render; each gets its own copy of the output.  Only after every task
+succeeded does the engine write the held artifacts, so a
+failed render writes none (rendering.md R8).  It then prunes the files the previous manifest lists for a
 selected component that the render did not write (manifest.md F7), then
 writes `holos.manifest.json` and its sidecar at the root of the write-to
 directory (manifest.md, `internal/manifest`); `holos render component` and
@@ -37,7 +38,8 @@ before it reads the previous manifest, until it wrote the sidecar
 (`manifest.Lock`).  A
 v1alpha5 or v1alpha6 platform keeps one `holos render component` subprocess
 per component.  `holos render component` runs one v1beta1 component with
-`(*TaskSet).Build` on the same scheduler.
+`(*TaskSet).Build` on the same scheduler, and holds its writes in the same way
+(`(*TaskSet).WriteHeld`).
 
 ## API Versions
 

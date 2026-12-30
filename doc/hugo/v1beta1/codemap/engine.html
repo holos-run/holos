@@ -63,8 +63,8 @@ description: "holos render platform renders a v1beta1 platform in one process as
       <text class="svg-sub" x="472" y="172" text-anchor="middle">dag.Run, dispatch</text>
 
       <rect class="svg-box" x="205" y="130" width="165" height="56" rx="8"/>
-      <text class="svg-label" x="287" y="154" text-anchor="middle">7 writeManifest</text>
-      <text class="svg-sub" x="287" y="172" text-anchor="middle">prune, then write</text>
+      <text class="svg-label" x="287" y="154" text-anchor="middle">7 write</text>
+      <text class="svg-sub" x="287" y="172" text-anchor="middle">artifacts, manifest</text>
 
       <rect x="20" y="130" width="165" height="56" rx="8" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
       <text class="svg-label" x="102" y="154" text-anchor="middle" style="fill:var(--accent-2)">8 release</text>
@@ -91,7 +91,7 @@ description: "holos render platform renders a v1beta1 platform in one process as
     <li><b>Merge</b> <code>e.merge</code> (<code>merge.go:53</code>) builds the platform graph and adds pull nodes. It fails before any task runs on a bad graph, a colliding final path, or an unknown or cyclic dependency.</li>
     <li><b>Recover</b> <code>e.recover</code> (<code>engine.go:217</code>) runs <code>RecoverArtifact</code> on every sink's final path. See <a href="/docs/holos/v1beta1/codemap/tasksets/#sink">Atomic sinks</a>.</li>
     <li><b>Run</b> <code>e.run</code> (<code>engine.go:229</code>) calls <code>g.Run</code> with <code>Config.Concurrency</code> and <code>e.dispatch</code>, which counts nodes for the summary line.</li>
-    <li><b>Write manifest</b> <code>e.writeManifest</code> (<code>manifest.go:95</code>) gathers entries, carries over unselected components, prunes stale files unless <code>--no-prune</code>, then writes the manifest and its <code>.sha256</code> sidecar.</li>
+    <li><b>Write</b> With <code>Config.UniqueObjects</code>, <code>checkObjects</code> compares the objects of the components. <code>e.entries</code> gathers the manifest entries from the held bytes, then <code>unit.write</code> writes the held artifacts of each component and logs <code>rendered &lt;component&gt;</code>. No artifact is written before every task succeeded. Last, <code>e.writeManifest</code> carries over unselected components, prunes stale files unless <code>--no-prune</code>, then writes the manifest and its <code>.sha256</code> sidecar.</li>
     <li><b>Release</b> A deferred <code>lock.Release</code> frees the lock. A deferred <code>e.cleanup</code> removes every build temp dir.</li>
   </ol>
   <p>The final info line reads <code>rendered platform: N tasks, X ran, Y reused a run</code>, plus
@@ -258,7 +258,7 @@ description: "holos render platform renders a v1beta1 platform in one process as
   <ol class="steps">
     <li><b>Skip disabled</b> A disabled TaskSet marks the unit disabled, logs a warning, and adds nothing.</li>
     <li><b>Derive the graph</b> <code>ts.Graph(true)</code> allows canonical <code>dependsOn</code> keys and records them in <code>External</code>. <code>LoadFiles</code> fills the component's own store.</li>
-    <li><b>Schedule</b> <code>g.Schedule</code> adds each task under its canonical ID. Each run gets <code>TaskEnv{ID, OnWrite: u.recordWrite}</code>, is wrapped by <code>e.dedupe</code>, then by <code>u.node</code>, which logs <code>rendered &lt;component&gt;</code> when the unit's last node finishes.</li>
+    <li><b>Schedule</b> <code>g.Schedule</code> adds each task under its canonical ID. Each run gets <code>TaskEnv{ID}</code>, is wrapped by <code>e.dedupe</code>, then by <code>u.node</code>, which takes the unit's duration when its last node finishes.</li>
     <li><b>Resolve Helm charts late</b> For a Helm task, <code>m.chartDir</code> registers a pull unless the chart is committed under <code>vendor/</code>. The run reads <code>m.vendor.chartDir</code> when it executes, because pull nodes are only known after every component merged.</li>
     <li><b>Register sinks</b> Each sink path passes <code>checkManifestPath</code>, which rejects the manifest's own file names and any path the manifest cannot list, then <code>addSink</code>.</li>
   </ol>
@@ -271,7 +271,7 @@ description: "holos render platform renders a v1beta1 platform in one process as
     <tbody>
       <tr><td>v1beta1 sink</td><td>v1beta1 sink</td><td><span class="tag deny">error</span> naming both</td></tr>
       <tr><td>v1beta1 sink</td><td>opaque node</td><td><span class="tag deny">error</span> naming both</td></tr>
-      <tr><td>opaque node</td><td>opaque node</td><td><span class="tag confirm">allowed</span>, checked per file as written</td></tr>
+      <tr><td>opaque node</td><td>opaque node</td><td><span class="tag confirm">allowed</span>, checked per file as claimed</td></tr>
     </tbody>
   </table></div>
   <p>Legacy components may share a directory artifact, as v1alpha6 platforms did, so the static
@@ -297,12 +297,12 @@ description: "holos render platform renders a v1beta1 platform in one process as
     <li><b>Pass through</b> A save outside the write-to directory, such as into a build temp dir, goes straight to the wrapped store.</li>
     <li><b>List</b> <code>list</code> returns the files the save writes: the path itself, or every store path under it.</li>
     <li><b>Claim</b> <code>writtenFiles.claim</code> (<code>legacy.go:37</code>) fails, claiming nothing, when another component wrote one of the files, a file where one of them needs a directory, or a file under one of them. The error names both components.</li>
-    <li><b>Delegate and record</b> The wrapped <code>Save</code> writes the bytes, and each file goes into the unit's written list for the manifest.</li>
+    <li><b>Hold</b> The unit holds the bytes of each file. <code>writeLegacy</code> writes them in place once every task succeeded.</li>
   </ol>
   <div class="callout warn">
     <div class="co-title">△ Caveat</div>
-    <p>A clash between two legacy components fails the render while it runs, not before. The first
-    component's files are already on disk. v1beta1 sinks never have this problem, because merge
+    <p>A clash between two legacy components fails the render while it runs, not before. Holos
+    writes nothing then. v1beta1 sinks never have this problem, because merge
     rejects their collisions before any task runs.</p>
   </div>
 
@@ -331,8 +331,8 @@ description: "holos render platform renders a v1beta1 platform in one process as
   <p><code>dag.Graph.Run</code> schedules ready nodes from a min-heap by ID, at most
   <code>Concurrency</code> at once, and fails fast with the failed node's ID (see
   <a href="/docs/holos/v1beta1/codemap/dag/">The DAG scheduler</a>). <code>e.dispatch</code> counts each dispatched node.
-  <code>e.dedupe</code> counts reused runs. A unit with no nodes, such as a disabled one, finishes
-  before the run and logs nothing. After the run every unit's line writer flushes, so a partial last
+  <code>e.dedupe</code> counts reused runs. A unit with no nodes, such as a disabled one, logs
+  nothing. After the run every unit's line writer flushes, so a partial last
   line of stderr is not lost.</p>
 
   <h3 id="errors">Error surfacing</h3>

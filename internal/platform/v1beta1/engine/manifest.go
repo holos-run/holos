@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,18 +25,11 @@ import (
 // This file writes holos.manifest.json and its sidecar after a render
 // (doc/design/v1beta1/manifest.md).  [Render] reads the previous manifest
 // before any task runs ([engine.readPrevious]), and once every task
-// succeeded gathers one entry per file the render wrote ([engine.entries]),
-// carries over the entries of the components not selected
-// ([engine.carryOver]), deletes the stale files ([engine.prune], F7), then
-// writes the manifest and the sidecar ([manifest.Write]), the order of F8.
-
-// sinkInfo describes one v1beta1 Artifact sink, by its absolute final path.
-type sinkInfo struct {
-	// id is the canonical ID of the sink.
-	id string
-	// input is the store path of the sink's single input.
-	input string
-}
+// succeeded gathers one entry per file the render writes ([engine.entries]).
+// After the artifacts are written it carries over the entries of the
+// components not selected ([engine.carryOver]), deletes the stale files
+// ([engine.prune], F7), then writes the manifest and the sidecar
+// ([manifest.Write]), the order of F8.
 
 // writeToDir returns the write-to directory the sinks and opaque nodes write
 // under, as the unit build options resolve it.
@@ -89,18 +83,15 @@ func (e *engine) readPrevious(ctx context.Context) error {
 	return nil
 }
 
-// writeManifest gathers the entries of this render, carries over the entries
-// of the components not selected, deletes the stale files, then writes the
-// manifest and its sidecar (F8).  It runs only after every task succeeded.
-func (e *engine) writeManifest(ctx context.Context, units []*unit) error {
+// writeManifest carries over the entries of the components not selected,
+// deletes the stale files, then writes the manifest and its sidecar (F8).
+// written and dirs are what [engine.entries] returned.  It runs only after
+// every artifact was written.
+func (e *engine) writeManifest(ctx context.Context, units []*unit, written []core.ManifestEntry, dirs []string) error {
 	dir := e.writeToDir()
 	components := make([]string, 0, len(units))
 	for _, u := range units {
 		components = append(components, u.key)
-	}
-	written, dirs, err := e.entries(dir, units)
-	if err != nil {
-		return surface(err)
 	}
 	carried, stale := e.carryOver(components, written, dirs)
 	var kept []core.ManifestEntry
@@ -533,53 +524,43 @@ func (e *engine) carryOver(components []string, written []core.ManifestEntry, di
 	return carried, stale
 }
 
-// entries returns one entry for each file this render wrote (F4), and the
-// directory artifacts written, slash-separated relative to dir.  A file of a
-// v1beta1 sink carries the canonical ID of the task that produced it and that
-// task's identity; a directory artifact gives one entry for each regular
-// file under it.  A file of an opaque node carries its component only.  Each
-// file is hashed as it is on disk now that its node finished.
-func (e *engine) entries(dir string, units []*unit) ([]core.ManifestEntry, []string, error) {
+// entries returns one entry for each file the units hold (F4), and the paths of
+// the directory artifacts.  A file of a v1beta1 sink carries the canonical ID
+// of the task that produced it and that task's identity; a directory artifact
+// gives one entry for each file under it.  A file of an opaque node carries its
+// component only.  Each digest is of the held bytes, which are the bytes holos
+// writes.
+func (e *engine) entries(units []*unit) ([]core.ManifestEntry, []string, error) {
 	var entries []core.ManifestEntry
 	var dirs []string
 	for _, u := range units {
-		for _, dest := range u.Written() {
-			if u.taskSet == nil {
-				entry, err := fileEntry(dir, dest, u.key)
+		if u.taskSet == nil {
+			for _, p := range slices.Sorted(maps.Keys(u.held)) {
+				entry, err := fileEntry(p, u.key, u.held[p])
 				if err != nil {
 					return nil, nil, err
 				}
 				entries = append(entries, entry)
-				continue
 			}
-			sink, ok := u.artifacts[dest]
-			if !ok {
-				return nil, nil, errors.Format("component %s: wrote %s, which no sink declares", u.key, dest)
+			continue
+		}
+		for _, a := range u.taskSet.Held() {
+			id := CanonicalID(u.key, a.Task)
+			// A directory artifact owns the whole path, also when it is empty.
+			if a.IsDir {
+				dirs = append(dirs, a.Path)
 			}
-			files, isDir, err := artifactFiles(dest)
-			if err != nil {
-				return nil, nil, errors.Format("task %s: %w", sink.id, err)
-			}
-			// A directory artifact, or one whose empty input removed it, owns
-			// the whole path.
-			if isDir || len(files) == 0 {
-				rel, err := relPath(dir, dest)
-				if err != nil {
-					return nil, nil, errors.Format("task %s: %w", sink.id, err)
-				}
-				dirs = append(dirs, rel)
-			}
-			for _, rel := range files {
-				file, store := dest, sink.input
+			input := string(u.taskSet.Spec.Tasks[a.Task].Inputs[0])
+			for _, rel := range slices.Sorted(maps.Keys(a.Files)) {
+				store := input
 				if rel != "" {
-					file = filepath.Join(dest, filepath.FromSlash(rel))
-					store = sink.input + "/" + rel
+					store += "/" + rel
 				}
-				entry, err := fileEntry(dir, file, u.key)
+				entry, err := fileEntry(path.Join(a.Path, rel), u.key, a.Files[rel])
 				if err != nil {
-					return nil, nil, errors.Format("task %s: %w", sink.id, err)
+					return nil, nil, errors.Format("task %s: %w", id, err)
 				}
-				entry.Task = sink.id
+				entry.Task = id
 				if producer := u.producer(store); producer != "" {
 					entry.Task = CanonicalID(u.key, producer)
 				}
@@ -587,6 +568,10 @@ func (e *engine) entries(dir string, units []*unit) ([]core.ManifestEntry, []str
 				entries = append(entries, entry)
 			}
 		}
+	}
+	// One path under another fails here, before the first write.
+	if _, err := manifest.New(entries); err != nil {
+		return nil, nil, err
 	}
 	return entries, dirs, nil
 }
@@ -607,80 +592,19 @@ func (u *unit) producer(p string) string {
 	return ""
 }
 
-// artifactFiles lists the files of the artifact a sink wrote at dest: ""
-// for a file, the slash-separated path of each regular file under it for a
-// directory.  A sink writes only regular files, so anything else under a
-// directory is an error.  A missing dest, an empty directory input written
-// in place, has no files.
-func artifactFiles(dest string) (files []string, isDir bool, err error) {
-	fi, err := os.Lstat(dest)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
-	} else if err != nil {
-		return nil, false, err
+// fileEntry returns the entry of the file at p, relative to the write-to
+// directory, with the content data, written by component key.  A path that
+// breaks the rules of F3 fails the render.
+func fileEntry(p, key string, data []byte) (core.ManifestEntry, error) {
+	if err := manifest.CheckPath(p); err != nil {
+		return core.ManifestEntry{}, fmt.Errorf("component %s: could not list %s in %s: %w", key, p, manifest.Name, err)
 	}
-	if fi.Mode().IsRegular() {
-		return []string{""}, false, nil
-	}
-	if !fi.IsDir() {
-		return nil, false, fmt.Errorf("artifact %s: not a regular file or directory", dest)
-	}
-	err = filepath.WalkDir(dest, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		switch {
-		case d.IsDir():
-			return nil
-		case d.Type().IsRegular():
-			rel, err := filepath.Rel(dest, p)
-			if err != nil {
-				return err
-			}
-			files = append(files, filepath.ToSlash(rel))
-			return nil
-		default:
-			return fmt.Errorf("artifact file %s: not a regular file", p)
-		}
-	})
-	if err != nil {
-		return nil, true, err
-	}
-	return files, true, nil
-}
-
-// fileEntry returns the entry of the file at the absolute path file, written
-// by component key, with its path relative to dir checked against F3 and its
-// digest hashed from disk.
-func fileEntry(dir, file, key string) (core.ManifestEntry, error) {
-	rel, err := relPath(dir, file)
-	if err != nil {
-		return core.ManifestEntry{}, err
-	}
-	if manifest.Reserved(rel) {
-		return core.ManifestEntry{}, fmt.Errorf("component %s: wrote %s, a path reserved for the manifest", key, rel)
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return core.ManifestEntry{}, fmt.Errorf("component %s: could not hash %s: %w", key, file, err)
+	if manifest.Reserved(p) {
+		return core.ManifestEntry{}, fmt.Errorf("component %s: cannot write %s, a path reserved for the manifest", key, p)
 	}
 	return core.ManifestEntry{
-		Path:      rel,
+		Path:      p,
 		Digest:    core.Digest{SHA256: manifest.FileDigest(data)},
 		Component: key,
 	}, nil
-}
-
-// relPath returns file relative to dir, slash-separated, checked against the
-// path rules of F3.  A path that breaks them fails the render.
-func relPath(dir, file string) (string, error) {
-	rel, err := filepath.Rel(dir, file)
-	if err != nil {
-		return "", err
-	}
-	rel = filepath.ToSlash(rel)
-	if err := manifest.CheckPath(rel); err != nil {
-		return "", fmt.Errorf("could not list %s in %s: %w", file, manifest.Name, err)
-	}
-	return rel, nil
 }

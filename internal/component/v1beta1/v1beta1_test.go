@@ -702,6 +702,50 @@ func TestBuildTaskFailureStopsBuild(t *testing.T) {
 	assert.NotContains(t, *order, "deploy", "expected downstream task to be skipped on failure")
 }
 
+// TestBuildFailureWritesNothing checks that a render that fails after an
+// Artifact task ran writes no artifact (rendering.md R8).
+func TestBuildFailureWritesNothing(t *testing.T) {
+	b := newTestTaskSet(t, map[string]core.Task{
+		"gen":    resourcesTask("a", "a.gen.yaml"),
+		"deploy": {Kind: "Artifact", Inputs: []core.FileOrDirectoryPath{"a.gen.yaml"}},
+		"new": {
+			Kind:     "Artifact",
+			Inputs:   []core.FileOrDirectoryPath{"a.gen.yaml"},
+			Artifact: core.Artifact{Path: "new.gen.yaml"},
+		},
+		"check": {
+			Kind:      "Command",
+			Inputs:    []core.FileOrDirectoryPath{"a.gen.yaml"},
+			Command:   core.Command{Args: []string{"false"}},
+			DependsOn: map[string]core.Dependency{"deploy": {}, "new": {}},
+		},
+	})
+	order := recordOrder(b)
+	dest := filepath.Join(b.Opts.AbsWriteTo(), "a.gen.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o777))
+	require.NoError(t, os.WriteFile(dest, []byte("previous\n"), 0o666))
+
+	require.ErrorContains(t, b.Build(t.Context()), "check")
+
+	assert.Contains(t, *order, "deploy")
+	assert.Equal(t, "previous\n", readFile(t, dest))
+	assert.NoFileExists(t, filepath.Join(b.Opts.AbsWriteTo(), "new.gen.yaml"))
+}
+
+// TestBuildEmptyDirectoryArtifact checks that an empty directory input written
+// in place removes the artifact of the previous render.
+func TestBuildEmptyDirectoryArtifact(t *testing.T) {
+	b := newTestTaskSet(t, map[string]core.Task{
+		"deploy": {Kind: "Artifact", Inputs: []core.FileOrDirectoryPath{"manifests"}},
+	})
+	require.NoError(t, os.MkdirAll(filepath.Join(b.Opts.AbsLeaf(), "manifests"), 0o777))
+	dest := filepath.Join(b.Opts.AbsWriteTo(), "manifests")
+	require.NoError(t, os.MkdirAll(dest, 0o777))
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "stale.yaml"), nil, 0o666))
+	require.NoError(t, b.Build(t.Context()))
+	assert.NoDirExists(t, dest)
+}
+
 func TestBuildCommandStdin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test depends on the cat command")

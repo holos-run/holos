@@ -45,9 +45,6 @@ type merger struct {
 	// dedupe wraps the run of a v1beta1 task, so it shares one run with the
 	// tasks of the same identity.
 	dedupe func(*task, dag.RunFunc) dag.RunFunc
-	// holdSink wraps the run of an Artifact sink to hold its write.  It is
-	// nil when the sinks write as they run.
-	holdSink func(*task, dag.RunFunc) dag.RunFunc
 }
 
 // merge builds one platform-wide graph from every unit (step 2) and adds the
@@ -62,9 +59,6 @@ func (e *engine) merge(ctx context.Context, units []*unit) (*dag.Graph, error) {
 		opaque:   make(map[string]bool),
 		vendor:   newVendors(),
 		dedupe:   e.dedupe,
-	}
-	if e.cfg.UniqueObjects {
-		m.holdSink = e.holdSink
 	}
 	for _, u := range units {
 		var err error
@@ -118,11 +112,8 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 		}
 	}
 	run := func(name string) dag.RunFunc {
-		env := v1beta1.TaskEnv{ID: id(name), OnWrite: u.recordWrite}
+		env := v1beta1.TaskEnv{ID: id(name)}
 		t := &task{id: id(name), name: name, unit: u, task: ts.Spec.Tasks[name], exported: u.exported[name]}
-		if t.task.Kind == "Artifact" && m.holdSink != nil {
-			return u.node(m.holdSink(t, ts.Runner(name, env)))
-		}
 		if t.task.Kind != "Helm" {
 			return u.node(m.dedupe(t, ts.Runner(name, env)))
 		}
@@ -142,7 +133,6 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 		m.external[id(name)] = targets
 	}
 	u.outputs = make(map[string]string, len(ts.Spec.Tasks))
-	u.artifacts = make(map[string]sinkInfo, len(g.Sinks))
 	for _, name := range g.Names {
 		if output := ts.Spec.Tasks[name].Output; output != "" {
 			u.outputs[string(output)] = name
@@ -156,9 +146,7 @@ func (m *merger) addTaskSet(ctx context.Context, u *unit) error {
 		if err := m.addSink(path, declarer{name: id(name)}); err != nil {
 			return err
 		}
-		dest := filepath.Join(u.opts.AbsWriteTo(), path)
-		u.sinks = append(u.sinks, dest)
-		u.artifacts[dest] = sinkInfo{id: id(name), input: string(ts.Spec.Tasks[name].Inputs[0])}
+		u.sinks = append(u.sinks, filepath.Join(u.opts.AbsWriteTo(), path))
 	}
 	return nil
 }
@@ -218,7 +206,7 @@ func (m *merger) chartDir(u *unit, id string, h core.Helm) string {
 // declared final artifact paths join the platform-wide collision check
 // against v1beta1 sinks.  They are not exclusive against another opaque
 // node's: v1alpha6 components share a directory artifact, and a file both
-// write fails the render when the second writes it (see [writtenFiles]).
+// write fails the render when the second saves it (see [writtenFiles]).
 func (m *merger) addOpaque(u *unit) error {
 	id := u.key
 	u.disabled = disabled(u.buildPlan)
@@ -281,7 +269,7 @@ type declarer struct {
 
 // exclusive reports whether two declarations of one path, or of a path and
 // a path under it, collide.  Two or more opaque nodes may share a path:
-// their files are checked as they are written instead.
+// their files are checked as they are saved instead.
 func exclusive(a, b declarer) bool {
 	return !a.legacy || !b.legacy
 }

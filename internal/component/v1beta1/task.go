@@ -29,12 +29,11 @@ type TaskEnv struct {
 	// a shared vendor task pulled (rendering.md step 3).  A Helm task with a
 	// ChartDir never pulls.
 	ChartDir string
-	// OnWrite records the absolute final path of each artifact the task
-	// writes.  It is the seam for holos.manifest.json (manifest.md F4).
-	OnWrite func(path string)
 }
 
-// Runner returns the run of task name, for the scheduler of package dag.
+// Runner returns the run of task name, for the scheduler of package dag.  The
+// run of an Artifact task writes nothing: the TaskSet holds the artifact until
+// [TaskSet.WriteHeld].
 func (b *TaskSet) Runner(name string, env TaskEnv) func(context.Context) error {
 	t := &taskRunner{
 		name:        name,
@@ -42,6 +41,7 @@ func (b *TaskSet) Runner(name string, env TaskEnv) func(context.Context) error {
 		task:        b.Spec.Tasks[name],
 		opts:        b.Opts,
 		sharedSave:  b.sharedSave,
+		hold:        b.hold,
 		env:         env,
 	}
 	return t.run
@@ -56,7 +56,9 @@ type taskRunner struct {
 	// sharedSave materializes a store path into the shared build temp
 	// directory at most once across concurrent tasks.
 	sharedSave func(dir, path string) error
-	env        TaskEnv
+	// hold holds the artifact of an Artifact task until every task succeeded.
+	hold func(*HeldArtifact)
+	env  TaskEnv
 }
 
 // id uniquely identifies the task for log and error messages.
@@ -119,7 +121,7 @@ func (t *taskRunner) run(ctx context.Context) error {
 			return errors.Format("%scould not run command: %w", msg, err)
 		}
 	case "Artifact":
-		if err := t.artifact(ctx); err != nil {
+		if err := t.artifact(); err != nil {
 			return errors.Format("%scould not write artifact: %w", msg, err)
 		}
 	default:

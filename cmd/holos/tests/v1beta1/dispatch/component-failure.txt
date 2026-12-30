@@ -1,0 +1,77 @@
+# holos render component of a v1beta1 component writes no artifact when a task
+# fails, also not one whose Artifact task ran before the failure
+# (rendering.md R8).
+
+mkdir $WORK/site
+cd $WORK/site
+exec holos init platform v1beta1 --force
+mkdir components/late
+cp $WORK/fixtures/typemeta.cue components/late/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/late/typemeta.yaml
+cp $WORK/fixtures/taskset.cue components/late/taskset.cue
+exec holos render component components/late --inject greeting=one --inject check=true
+grep 'greeting: one' deploy/components/late/late.gen.yaml
+cp deploy/components/late/late.gen.yaml $WORK/late.gen.yaml
+rm deploy/components/late/new.gen.yaml
+! exec holos render component components/late --inject greeting=two --inject check=false
+stderr 'command failed'
+cmp deploy/components/late/late.gen.yaml $WORK/late.gen.yaml
+! exists deploy/components/late/new.gen.yaml
+
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/taskset.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_greeting: string @tag(greeting)
+_check:    string @tag(check)
+
+holos: core.#TaskSet & {
+	metadata: name: "late"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "late.gen.yaml"
+			"resources": ConfigMap: late: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "late"
+				data: greeting: _greeting
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["late.gen.yaml"]
+			artifact: path: "components/late/late.gen.yaml"
+		}
+		new: {
+			kind: "Artifact"
+			inputs: ["late.gen.yaml"]
+			artifact: path: "components/late/new.gen.yaml"
+		}
+		check: {
+			kind: "Command"
+			inputs: ["late.gen.yaml"]
+			command: args: [_check]
+			dependsOn: {
+				deploy: {}
+				new:    {}
+			}
+		}
+	}
+}

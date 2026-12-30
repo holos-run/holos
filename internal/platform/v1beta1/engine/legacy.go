@@ -1,8 +1,8 @@
 package engine
 
 import (
-	"context"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,7 +11,6 @@ import (
 
 	"github.com/holos-run/holos/internal/artifact"
 	"github.com/holos-run/holos/internal/errors"
-	"github.com/holos-run/holos/internal/modcheck"
 )
 
 // writtenFiles records, for one render, the component that wrote each final
@@ -81,19 +80,15 @@ func (w *writtenFiles) claim(key string, files []string) error {
 // BuildPlan.  The v1alpha5 and v1alpha6 builds write each final artifact
 // with Save into the write-to directory and nothing else there, so Save is
 // the write hook of an opaque node: it lists the files the artifact writes,
-// claims them in the render's [writtenFiles] before any is written, then
-// delegates to the store's own Save and records them in the unit's written
-// list.  The bytes written are the store's; the v1alpha5 and v1alpha6
-// packages are unchanged.
+// claims them in the render's [writtenFiles], and holds them in the unit
+// until every task of the render succeeded ([unit.write]).  The bytes written
+// are the store's; the v1alpha5 and v1alpha6 packages are unchanged.
 type legacyStore struct {
 	artifact.Store
 	// writeTo is the absolute write-to directory.
 	writeTo string
 	unit    *unit
 	files   *writtenFiles
-	// hold takes the write of a final artifact when it has to wait until the
-	// objects were compared.  It is nil when Save writes at once.
-	hold func(heldWrite)
 }
 
 // storeKeyer is the part of [artifact.MapStore] that lists every store path.
@@ -101,59 +96,62 @@ type storeKeyer interface {
 	Keys() []string
 }
 
-// Save writes the file or directory tree p from the store under dir.  A
-// save outside the write-to directory, into a build temp directory, is not
+// Save holds the file or directory tree p of the store as a final artifact.
+// A save outside the write-to directory, into a build temp directory, is not
 // a final artifact and passes through.
 func (s *legacyStore) Save(dir, p string) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != s.writeTo || strings.HasSuffix(p, "/") {
 		return s.Store.Save(dir, p)
 	}
-	keys, err := s.list(p)
+	files, err := s.list(p)
 	if err != nil {
 		return err
 	}
-	if err := s.files.claim(s.unit.key, keys); err != nil {
+	if err := s.files.claim(s.unit.key, slices.Sorted(maps.Keys(files))); err != nil {
 		return err
 	}
-	write := func(context.Context) error {
-		if err := s.Store.Save(dir, p); err != nil {
-			return err
-		}
-		for _, key := range keys {
-			s.unit.recordWrite(filepath.Join(dir, filepath.FromSlash(key)))
-		}
-		return nil
-	}
-	if s.hold == nil {
-		return write(context.Background())
-	}
-	files := make([]modcheck.File, 0, len(keys))
-	for _, key := range keys {
-		data, _ := s.Get(key)
-		files = append(files, modcheck.File{Component: s.unit.key, Name: s.unit.name(), Path: key, Data: data})
-	}
-	s.hold(heldWrite{name: s.unit.key, files: files, write: write})
+	s.unit.hold(files)
 	return nil
 }
 
-// list returns the cleaned store paths of the files [artifact.MapStore.Save]
-// writes for p, sorted: p itself when the store holds it, otherwise every
-// store path under the directory p.
-func (s *legacyStore) list(p string) ([]string, error) {
-	if _, ok := s.Get(p); ok {
-		return []string{path.Clean(p)}, nil
+// list returns the files [artifact.MapStore.Save] writes for p, by cleaned
+// store path: p itself when the store holds it, otherwise every store path
+// under the directory p.
+func (s *legacyStore) list(p string) (map[string][]byte, error) {
+	if data, ok := s.Get(p); ok {
+		return map[string][]byte{relClean(p): data}, nil
 	}
 	keyer, ok := s.Store.(storeKeyer)
 	if !ok {
 		return nil, errors.Format("could not save %s: store does not list its paths", p)
 	}
-	prefix := p + "/"
-	var keys []string
+	files := make(map[string][]byte)
 	for _, key := range keyer.Keys() {
-		if strings.HasPrefix(key, prefix) {
-			keys = append(keys, path.Clean(key))
+		if strings.HasPrefix(key, p+"/") {
+			files[relClean(key)], _ = s.Get(key)
 		}
 	}
-	slices.Sort(keys)
-	return slices.Compact(keys), nil
+	return files, nil
+}
+
+// relClean returns the store path p clean and without a leading slash, since a
+// v1alpha5 or v1alpha6 component may declare /a.yaml for a.yaml.
+func relClean(p string) string {
+	return path.Clean(strings.TrimLeft(p, "/"))
+}
+
+// writeLegacy writes the files an opaque node holds under dir, as
+// [artifact.MapStore.Save] does: v1alpha5 and v1alpha6 components share
+// directories, so a directory is not replaced as a whole.
+func writeLegacy(dir string, files map[string][]byte) error {
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		dest := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
+			return errors.Wrap(err)
+		}
+		if err := os.WriteFile(dest, files[p], 0o666); err != nil {
+			return errors.Wrap(err)
+		}
+	}
+	return nil
 }

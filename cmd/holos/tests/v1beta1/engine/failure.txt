@@ -1,6 +1,7 @@
 # A task failure fails the render fast, naming the failed task's canonical ID
 # (rendering.md R8).  The failed command's stderr is prefixed with its
-# component key.  No task after the failure runs, and sinks that ran stay.
+# component key.  No task after the failure runs, and no artifact is written,
+# also not one whose Artifact task ran before the failure.
 
 mkdir $WORK/fail
 cd $WORK/fail
@@ -25,6 +26,91 @@ stderr '^bad: broken$'
 # dispatches.
 ! exists deploy/components/good/good.gen.yaml
 
+# The site has no cue.mod/holos.sum.  late:check runs after late:deploy and
+# good:deploy and fails, so their artifacts keep the content of the previous
+# render, and the previous manifest stays.
+rm components/bad
+cp $WORK/fixtures/late/platform.cue platform/components.cue
+mkdir components/late
+cp $WORK/fixtures/typemeta.cue components/late/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/late/typemeta.yaml
+cp $WORK/fixtures/late/taskset.cue components/late/taskset.cue
+! exists cue.mod/holos.sum
+cp $WORK/fixtures/late/one.cue components/late/greeting.cue
+cp $WORK/fixtures/late/one.cue pass
+exec holos render platform
+stderr '^rendered good in '
+stderr '^rendered late in '
+grep 'greeting: one' deploy/components/late/late.gen.yaml
+cp deploy/components/late/late.gen.yaml $WORK/late.gen.yaml
+cp deploy/holos.manifest.json $WORK/holos.manifest.json
+rm deploy/components/good
+cp $WORK/fixtures/late/two.cue components/late/greeting.cue
+rm pass
+! exec holos render platform
+stderr 'task late:check failed'
+cmp deploy/components/late/late.gen.yaml $WORK/late.gen.yaml
+! stderr '^rendered '
+cmp deploy/holos.manifest.json $WORK/holos.manifest.json
+! exists deploy/components/good
+
+-- fixtures/late/platform.cue --
+package holos
+
+platform: components: {
+	good: {
+		name: "good"
+		path: "components/good"
+	}
+	late: {
+		name: "late"
+		path: "components/late"
+	}
+}
+-- fixtures/late/one.cue --
+package holos
+
+_greeting: "one"
+-- fixtures/late/two.cue --
+package holos
+
+_greeting: "two"
+-- fixtures/late/taskset.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_greeting: string
+
+holos: core.#TaskSet & {
+	metadata: name: "late"
+	spec: tasks: {
+		resources: {
+			kind:   "Resources"
+			output: "late.gen.yaml"
+			"resources": ConfigMap: late: {
+				apiVersion: "v1"
+				kind:       "ConfigMap"
+				metadata: name: "late"
+				data: greeting: _greeting
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["late.gen.yaml"]
+			artifact: path: "components/late/late.gen.yaml"
+		}
+		check: {
+			kind: "Command"
+			inputs: ["late.gen.yaml"]
+			command: args: ["test", "-e", "pass"]
+			dependsOn: {
+				deploy:        {}
+				"good:deploy": {}
+			}
+		}
+	}
+}
 -- fixtures/platform/components.cue --
 package holos
 

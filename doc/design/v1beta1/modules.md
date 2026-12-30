@@ -553,8 +553,10 @@ is `internal/modcheck`.
 - **Objects.**  With `holos.sum`, `holos render platform` fails when two
   components of a v1beta1 platform have the same Kubernetes object, and names
   the object and both components.  The check does the same with a render to a
-  temporary directory.  The objects are known only after the tasks ran, so the
-  engine holds every artifact until then and writes nothing when it fails.  A
+  temporary directory.  The objects are known only after the tasks ran.  The
+  engine holds every artifact until then, as for any site
+  ([rendering.md R8](rendering.md#r8-failure-semantics)), so it writes nothing
+  when the comparison fails.  A
   task that depends on an `Artifact` task therefore runs before the file is
   written, so it has to read the artifact's input and not the write-to
   directory.  Only the components that `--selector` chooses are compared.

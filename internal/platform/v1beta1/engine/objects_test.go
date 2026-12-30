@@ -40,12 +40,10 @@ func TestUniqueObjects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeTo := filepath.Join(root, "deploy")
-			e := &engine{cfg: Config{Root: root, WriteTo: "deploy", UniqueObjects: true}}
+			e := &engine{cfg: Config{Root: root, WriteTo: "deploy"}}
 
 			beta := directoryUnit(t, root, "beta", "east/components/beta", pod)
-			sink := &task{id: "beta:deploy", unit: beta, task: beta.taskSet.Spec.Tasks["deploy"]}
-			env := v1beta1.TaskEnv{ID: sink.id, OnWrite: beta.recordWrite}
-			require.NoError(t, e.holdSink(sink, beta.taskSet.Runner("deploy", env))(t.Context()))
+			require.NoError(t, beta.taskSet.Runner("deploy", v1beta1.TaskEnv{})(t.Context()))
 
 			file := tt.base + "/components/legacy/legacy.yaml"
 			legacy := legacyUnit(t, e, root, "legacy", map[string]string{file: pod})
@@ -55,16 +53,17 @@ func TestUniqueObjects(t *testing.T) {
 			require.NoError(t, legacy.opts.Store.Save(writeTo, file))
 
 			// Nothing is written before the objects were compared.
+			units := []*unit{beta, legacy}
+			err := checkObjects(t.Context(), units)
 			assert.NoDirExists(t, writeTo)
-			err := e.writeHeld(t.Context())
 			if tt.err != "" {
 				assert.ErrorContains(t, err, tt.err)
-				assert.NoDirExists(t, writeTo)
-				assert.Empty(t, beta.Written())
-				assert.Empty(t, legacy.Written())
 				return
 			}
 			require.NoError(t, err)
+			for _, u := range units {
+				require.NoError(t, u.write(t.Context()))
+			}
 			var files []string
 			require.NoError(t, filepath.WalkDir(writeTo, func(p string, d fs.DirEntry, err error) error {
 				if err == nil && !d.IsDir() {
@@ -76,8 +75,6 @@ func TestUniqueObjects(t *testing.T) {
 				filepath.Join(writeTo, "east/components/beta/x.yaml"),
 				filepath.Join(writeTo, file),
 			}, files)
-			assert.Equal(t, []string{filepath.Join(writeTo, "east/components/beta")}, beta.Written())
-			assert.Equal(t, []string{filepath.Join(writeTo, file)}, legacy.Written())
 		})
 	}
 }

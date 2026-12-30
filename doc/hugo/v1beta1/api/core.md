@@ -265,7 +265,7 @@ type Dependency struct{}
 ```
 
 <a name="Digest"></a>
-## type [Digest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L492-L495>)
+## type [Digest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L493-L496>)
 
 Digest represents an in\-toto DigestSet.
 
@@ -429,7 +429,7 @@ type Manifest struct {
 ```
 
 <a name="ManifestEntry"></a>
-## type [ManifestEntry](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L473-L489>)
+## type [ManifestEntry](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L473-L490>)
 
 ManifestEntry represents one managed file.
 
@@ -443,7 +443,8 @@ type ManifestEntry struct {
     // Component is the key of the component instance that rendered the
     // file, as the platform's spec.components names it.
     Component string `json:"component" yaml:"component"`
-    // Task is the canonical ID of the task that produced the file's bytes.
+    // Task is the canonical ID of the task that produced the file.  A policy
+    // may have changed the bytes after it.
     // Empty for the opaque node of a v1alpha5 or v1alpha6 component.
     Task string `json:"task,omitempty" yaml:"task,omitempty"`
     // Identity is the identity of that task: the identity holos computed, or
