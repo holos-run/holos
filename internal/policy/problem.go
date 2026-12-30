@@ -55,10 +55,10 @@ func Error(problems []Problem) error {
 	return errors.New("the policy stops the render, so no artifact was written:\n" + strings.Join(lines, "\n"))
 }
 
-// problems returns the errors of err, which CUE found in the object unified
-// with rule.  For a Secret they have no message of CUE, which can
-// hold a value of the Secret.
-func (e *evaluator) problems(o object, rule cue.Value, err error) []Problem {
+// problems returns the errors of err, which CUE found in s unified with rule.
+// For a Secret they have no message of CUE, which can hold a value of the
+// Secret.
+func (e *evaluator) problems(s subject, rule cue.Value, err error) []Problem {
 	e.refused = true
 	var problems []Problem
 	for _, err := range cueerrors.Errors(err) {
@@ -66,7 +66,7 @@ func (e *evaluator) problems(o object, rule cue.Value, err error) []Problem {
 		if strings.Contains(format, "errors in empty disjunction") {
 			continue // the errors of each part follow
 		}
-		path := objectPath(err.Path(), o)
+		path := fieldPath(err.Path(), s)
 		p := Problem{
 			Field:     strings.Join(path, "."),
 			Text:      fmt.Sprintf(format, args...),
@@ -81,10 +81,10 @@ func (e *evaluator) problems(o object, rule cue.Value, err error) []Problem {
 				break
 			}
 			p.Text = "is missing"
-			if !o.secret() {
+			if !s.secret {
 				p.Text = fmt.Sprintf("is missing, and the policy needs %v", args[0])
 			}
-		case o.secret() && !e.isUserError(err):
+		case s.secret && !e.isUserError(err):
 			p.Text = "conflicts with the policy"
 		}
 		if len(p.Positions) == 0 {
@@ -101,14 +101,20 @@ func (e *evaluator) problems(o object, rule cue.Value, err error) []Problem {
 	return problems
 }
 
-// objectPath returns the part of path below the object.
-func objectPath(path []string, o object) []string {
-	kind := cue.MakePath(cue.Str(o.kind)).String()
-	name := cue.MakePath(cue.Str(o.name)).String()
-	for i := 1; i < len(path); i++ {
-		if path[i-1] == kind && path[i] == name {
-			return path[i+1:]
+// fieldPath returns the part of path below the object or the entry of the file.
+func fieldPath(path []string, s subject) []string {
+	keys := make([]string, 2) // the last two are enough
+	for i, key := range s.keys[len(s.keys)-2:] {
+		keys[i] = cue.MakePath(cue.Str(key)).String()
+	}
+	for i := 2; i <= len(path); i++ {
+		if slices.Equal(path[i-2:i], keys) {
+			return path[i:]
 		}
+	}
+	// A definition has the last key, such as in #Rules.a.data.
+	if i := slices.Index(path, keys[1]); i >= 0 {
+		return path[i+1:]
 	}
 	return path
 }

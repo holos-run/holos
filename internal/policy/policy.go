@@ -11,6 +11,7 @@ package policy
 
 import (
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 
@@ -23,7 +24,9 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// objectType is the first key of the rules for Kubernetes objects.
+// objectType is the first key of the rules for Kubernetes objects, which are
+// selected by kind and name.  Under any other type, the next key is the path of a
+// data file.
 const objectType = "object"
 
 // Source is a policy in the value of its component.
@@ -42,19 +45,20 @@ type Policy struct {
 	copied cue.Value
 	reload func() (Source, error)
 	root   string
+	types  []string
 }
 
 // Load returns the policy src, or nil when it has no rule.  It fails when a rule
-// is not a type, a kind, a name and a struct, or when CUE cannot decide a level
-// above the object, so that no rule is skipped without a word.  Apply calls
+// is not a type, the keys below it and a struct, or when CUE cannot decide a
+// level above the struct, so that no rule is skipped without a word.  Apply calls
 // reload to evaluate the component again.  Positions in errors are relative to
 // root.
 func Load(src Source, root string, reload func() (Source, error)) (*Policy, error) {
-	rules, err := checkShape(src.Policy, root)
+	types, rules, err := checkShape(src.Policy, root)
 	if err != nil || len(rules) == 0 {
 		return nil, err
 	}
-	return &Policy{copied: copyValue(src, rules), reload: reload, root: root}, nil
+	return &Policy{copied: copyValue(src, rules), reload: reload, root: root, types: types}, nil
 }
 
 // copyValue copies the policy src, which has rules, into a new cue.Context.  It
@@ -73,7 +77,7 @@ func copyValue(src Source, rules []string) cue.Value {
 		return cue.Value{}
 	}
 	c := cuecontext.New().BuildFile(file)
-	if got, err := checkShape(c, ""); err != nil || !slices.Equal(got, rules) {
+	if _, got, err := checkShape(c, ""); err != nil || !slices.Equal(got, rules) {
 		return cue.Value{}
 	}
 	return c
@@ -99,7 +103,7 @@ func language(files []*ast.File) (string, bool) {
 }
 
 // inDefinition reports whether a definition may close the policy v above the
-// objects, and so each struct of each rule.  The syntax of v does not say so.  It
+// rules, and so each struct of each rule.  The syntax of v does not say so.  It
 // also reports true for a policy that a definition passes on.
 func inDefinition(v cue.Value) bool {
 	if v.IsClosedRecursively() {
@@ -107,9 +111,14 @@ func inDefinition(v cue.Value) bool {
 	}
 	types, _ := level(v, "", "")
 	return slices.ContainsFunc(types, func(t rule) bool {
+		if t.value.IsClosedRecursively() {
+			return true
+		}
+		if t.dataOnly() {
+			return false // the next level has the rules
+		}
 		kinds, _ := level(t.value, "", "")
-		return t.value.IsClosedRecursively() ||
-			slices.ContainsFunc(kinds, func(k rule) bool { return k.value.IsClosedRecursively() })
+		return slices.ContainsFunc(kinds, func(k rule) bool { return k.value.IsClosedRecursively() })
 	})
 }
 
@@ -119,55 +128,129 @@ type rule struct {
 	label string
 	// exact holds the keys that the rule names, none for another pattern.
 	exact []string
+	// open is set when the rule can also select a key that it does not name.
+	open  bool
 	value cue.Value
 	// at is the rule itself, for its position.
 	at cue.Value
 }
 
-// checkShape returns the path of each rule of the policy v.
-func checkShape(v cue.Value, root string) ([]string, error) {
-	var paths []string
-	types, err := level(v, "spec.policy", root)
-	if err != nil {
-		return nil, err
+// objectOnly reports whether the rule for a type is for Kubernetes objects only.
+func (r rule) objectOnly() bool {
+	return !r.open && !slices.ContainsFunc(r.exact, func(s string) bool { return s != objectType })
+}
+
+// dataOnly reports whether the rule for a type is for data files only.
+func (r rule) dataOnly() bool {
+	if !r.open {
+		return !slices.Contains(r.exact, objectType)
 	}
-	for _, t := range types {
+	return r.at.Unify(cuecontext.New().Encode(objectType)).Err() != nil
+}
+
+// checkShape returns the types that the policy v has rules for, and the path of
+// each rule.
+func checkShape(v cue.Value, root string) (types, paths []string, err error) {
+	rules, err := level(v, "spec.policy", root)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, t := range rules {
 		path := "spec.policy" + t.label
-		for _, name := range t.exact {
-			if name != objectType {
-				return nil, errors.Format("%s: %s is not a type that holos knows%s: the type of Kubernetes objects is %s", path, name, position(t.at.Pos(), root), objectType)
+		keys, err := level(t.value, path, root)
+		if err != nil {
+			return nil, nil, err
+		}
+		var found []string
+		switch {
+		case len(keys) == 0:
+			continue
+		case t.objectOnly():
+			found, err = checkObjects(keys, path, root)
+		case t.dataOnly():
+			found, err = checkFiles(keys, path, root)
+		case !slices.ContainsFunc(keys, hasRules):
+			continue // a schema, such as [string]: [string]: _
+		default:
+			err = errors.Format("%s%s selects Kubernetes objects and data files: write the rules for %s, which have a kind and a name, apart from those for other types, which have a path", path, position(t.at.Pos(), root), objectType)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(found) == 0 {
+			continue
+		}
+		paths = append(paths, found...)
+		if t.open {
+			types = append(types, t.label)
+			continue
+		}
+		types = append(types, t.exact...)
+	}
+	slices.Sort(types)
+	return slices.Compact(types), paths, nil
+}
+
+// hasRules reports whether the value of r has a field or a pattern.
+func hasRules(r rule) bool {
+	rules, err := level(r.value, "", "")
+	return err != nil || len(rules) > 0
+}
+
+// checkObjects returns the path of each rule below kinds, the rules for objects
+// at path.
+func checkObjects(kinds []rule, path, root string) ([]string, error) {
+	var paths []string
+	for _, k := range kinds {
+		path := path + k.label
+		for _, name := range k.exact {
+			if !isKind(name) {
+				return nil, errors.Format("%s: %s is not <apiVersion>/<kind>, such as apps/v1/Deployment%s", path, name, position(k.at.Pos(), root))
 			}
 		}
-		kinds, err := level(t.value, path, root)
+		names, err := level(k.value, path, root)
 		if err != nil {
 			return nil, err
 		}
-		for _, k := range kinds {
-			path := path + k.label
-			for _, name := range k.exact {
-				if !isKind(name) {
-					return nil, errors.Format("%s: %s is not <apiVersion>/<kind>, such as apps/v1/Deployment%s", path, name, position(k.at.Pos(), root))
-				}
-			}
-			names, err := level(k.value, path, root)
-			if err != nil {
-				return nil, err
-			}
-			for _, n := range names {
-				path := path + n.label
-				// CUE may know the body only with the object, so an error
-				// in it counts when the rule selects one.
-				if kind := n.value.IncompleteKind(); kind != cue.BottomKind && kind&cue.StructKind == 0 {
-					return nil, errors.Format("%s is of type %s%s: the policy of an object is a struct", path, kind, position(n.at.Pos(), root))
-				}
-				paths = append(paths, path)
-			}
+		found, err := checkStructs(names, path, root, "an object")
+		if err != nil {
+			return nil, err
 		}
+		paths = append(paths, found...)
 	}
 	return paths, nil
 }
 
-// level returns the rules of the struct v, which is above the objects.  It
+// checkFiles returns the path of each rule of files, the rules for data files at
+// path.
+func checkFiles(files []rule, path, root string) ([]string, error) {
+	for _, f := range files {
+		for _, name := range f.exact {
+			if !fs.ValidPath(name) || name == "." {
+				return nil, errors.Format("%s%s: %q is not the path of a file below the write-to directory, such as projects/books.json%s", path, f.label, name, position(f.at.Pos(), root))
+			}
+		}
+	}
+	return checkStructs(files, path, root, "a data file")
+}
+
+// checkStructs returns the path of each rule of rules, whose value has to be a
+// struct.
+func checkStructs(rules []rule, path, root, what string) ([]string, error) {
+	var paths []string
+	for _, r := range rules {
+		path := path + r.label
+		// CUE may know the body only with the object, so an error in it
+		// counts when the rule selects one.
+		if kind := r.value.IncompleteKind(); kind != cue.BottomKind && kind&cue.StructKind == 0 {
+			return nil, errors.Format("%s is of type %s%s: the policy of %s is a struct", path, kind, position(r.at.Pos(), root), what)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+// level returns the rules of the struct v, which is above the objects and files.  It
 // fails when v is anything else, or not decided.  CUE reports neither from
 // Validate nor from Fields that it could not decide a condition.
 func level(v cue.Value, path, root string) ([]rule, error) {
@@ -179,7 +262,7 @@ func level(v cue.Value, path, root string) ([]rule, error) {
 		return nil, nil
 	}
 	if v.Kind() != cue.StructKind {
-		return nil, errors.Format("%s is of type %s%s: the keys of a policy are a type, a kind and a name, such as object: [\"apps/v1/Deployment\"]: [\"kube-system/coredns\"]", path, v.IncompleteKind(), position(v.Pos(), root))
+		return nil, errors.Format("%s is of type %s%s: the keys of a policy are a type, a kind and a name, such as object: [\"apps/v1/Deployment\"]: [\"kube-system/coredns\"], or a type and a path, such as settings: [\"projects/books.json\"]", path, v.IncompleteKind(), position(v.Pos(), root))
 	}
 	iter, err := v.Fields(cue.Patterns(true), cue.Optional(true))
 	if err != nil {
@@ -196,13 +279,14 @@ func level(v cue.Value, path, root string) ([]rule, error) {
 			if err := p.Err(); err != nil {
 				return nil, errors.Format("%s: %w", path, err)
 			}
-			rules = append(rules, rule{fmt.Sprintf("[%v]", p), exactKeys(p), value, p})
+			exact, open := exactKeys(p)
+			rules = append(rules, rule{label: fmt.Sprintf("[%v]", p), exact: exact, open: open, value: value, at: p})
 			continue
 		}
 		if sel.IsConstraint() {
-			return nil, errors.Format("%s.%s%s: a key above the object has no ? and no !: use brackets, such as [%q]", path, sel, position(value.Pos(), root), sel.Unquoted())
+			return nil, errors.Format("%s.%s%s: a key above the object or the file has no ? and no !: use brackets, such as [%q]", path, sel, position(value.Pos(), root), sel.Unquoted())
 		}
-		rules = append(rules, rule{"." + sel.String(), []string{sel.Unquoted()}, value, value})
+		rules = append(rules, rule{label: "." + sel.String(), exact: []string{sel.Unquoted()}, value: value, at: value})
 	}
 	return rules, nil
 }
@@ -228,20 +312,21 @@ func decided(v cue.Value) (cue.Value, error) {
 }
 
 // exactKeys returns the keys that the pattern p names, which is a string or a
-// disjunction of strings, and none for any other pattern.
-func exactKeys(p cue.Value) []string {
+// disjunction of strings.  open is true when p has another part too, such as a
+// regular expression.
+func exactKeys(p cue.Value) (keys []string, open bool) {
 	op, args := p.Expr()
 	if op != cue.OrOp {
 		if s, err := p.String(); err == nil {
-			return []string{s}
+			return []string{s}, false
 		}
-		return nil
+		return nil, true
 	}
-	var keys []string
 	for _, arg := range args {
-		keys = append(keys, exactKeys(arg)...)
+		k, o := exactKeys(arg)
+		keys, open = append(keys, k...), open || o
 	}
-	return keys
+	return keys, open
 }
 
 // isKind reports whether s is <version>/<kind> or <group>/<version>/<kind>.
@@ -250,5 +335,6 @@ func isKind(s string) bool {
 	return (len(parts) == 2 || len(parts) == 3) && !slices.Contains(parts, "")
 }
 
-// Types returns the types of data that the policy has rules for.
-func (p *Policy) Types() []string { return []string{objectType} }
+// Types returns the types of data that the policy has rules for, sorted.  A
+// pattern is in brackets.
+func (p *Policy) Types() []string { return p.types }

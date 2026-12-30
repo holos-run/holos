@@ -183,6 +183,11 @@ type Artifact struct {
 	// directory (deploy by default).  Defaults to the task's single input
 	// path when empty.
 	Path FileOrDirectoryPath `json:"path,omitempty" yaml:"path,omitempty"`
+	// Type names what the file is for a policy.  "object" when empty.
+	Type string `json:"type,omitempty" yaml:"type,omitempty"`
+	// Format is how holos reads and writes the file for a policy.  Taken from
+	// the file extension when empty.
+	Format string `json:"format,omitempty" yaml:"format,omitempty" cue:"\"json\" | \"yaml\""`
 }
 ```
 
@@ -192,9 +197,9 @@ over from v1alpha6 with their existing fields; only their wrapper changes
 carry over unchanged.
 
 `policy` on `TaskSetSpec` is the policy of [resources.md](resources.md)
-([V3](resources.md#v3-the-policy-of-a-taskset)).  Holos never decodes it.  That
-chapter designs two more fields, which no code has yet: `type` and `format` on
-`Artifact` ([V1](resources.md#v1-key-formats)).
+([V3](resources.md#v3-the-policy-of-a-taskset)).  Holos never decodes it.
+`type` and `format` on `Artifact` say how a policy selects and reads the file
+([V1](resources.md#v1-key-formats)).
 
 ### Task kinds
 

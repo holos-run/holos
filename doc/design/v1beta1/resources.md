@@ -8,12 +8,9 @@ are cited as `resources.md#v1-key-formats` and so on.  It builds on the
 `Artifact` sink of [schema.md D2](schema.md#d2-artifact-writing) and on the
 platform DAG of [rendering.md](rendering.md).
 
-**Status: the policy for Kubernetes objects is built,** in
+**Status: the policy for Kubernetes objects and data files is built,** in
 `internal/policy`.  These parts are designed and not built yet:
 
-- Data files: the types other than `object`, and `type` and `format` of an
-  `Artifact` ([V1](#v1-key-formats)).  Until then Holos refuses a policy with
-  another type, and takes each file of a component with a policy as `object`.
 - `policyMode`, the check for unknown fields in a component of the platform,
   and the warnings about rules that select nothing
   ([V3](#v3-the-policy-of-a-taskset)).
@@ -140,13 +137,20 @@ holos: spec: policy: settings: ["projects/books.json"]: data: owner: string
   check `path` and `format`, and cannot change them.
 - **`path` is the same as `artifact: path`.**  For an artifact that is a
   directory, the path of the file below it is added, and the type holds for
-  each file in it.
-- **`format` comes from the file name**: `.json` is `json`, and `.yaml` and
+  each file in it.  An exact path that is not clean, such as
+  `./books.json` or `../books.json`, stops the render when the policy loads,
+  since no file has it.
+- **`format` comes from the file name,** in lower case: `.json` is `json`, and `.yaml` and
   `.yml` are `yaml`.  `artifact: format` says it for another name.
 - **A file of another format has no `data`,** such as a script.  A rule for
-  its `path` works.  A rule that names `data` stops the render.
+  its `path` works.  A rule that names `data` or `format` stops the render.
 - **A YAML file with several documents stops the render** when a rule
-  selects it, since `data` is one value.
+  selects it, since `data` is one value.  An empty document does not count.
+- **A field beside these three stops the render,** such as `owner: string`
+  where `data: owner: string` was meant, since Holos would not write it.
+- **A rule for a type is for `object` or for other types, and not for both,**
+  since the keys below differ.  So a rule with `[_]` as the type stops the render, and
+  `[!="object"]` selects every other type.
 
 `data` is a field of its own, so that a rule can also speak about the file,
 and so that Holos can add more facts about it later.
@@ -201,10 +205,11 @@ type Artifact struct {
 	// ... Path, as today.
 
 	// Type names what the file is, and is the first key of the policy that
-	// selects it.  "object", a Kubernetes object, when empty.
+	// selects it.  "object", a file of Kubernetes objects, when empty.
 	Type string `json:"type,omitempty" yaml:"type,omitempty"`
-	// Format is "json" or "yaml": how holos reads and writes a file whose
-	// type is not "object".  Taken from the file extension when empty.
+	// Format is "json" or "yaml": how holos reads and writes the file.
+	// Taken from the file extension when empty.  A file whose type is
+	// "object" is YAML when its extension says nothing.
 	Format string `json:"format,omitempty" yaml:"format,omitempty"`
 }
 ```
@@ -429,24 +434,37 @@ policy adds one.  Otherwise a rule that adds a label would conflict with
 them.
 
 **For each data file** Holos fills in `path`, `format` and `data`, unifies
-them with what the policy has for the type and the path, and stops in the
-same cases.
+them with what the policy has for the type and the path, and stops at a
+conflict and at a value that is not concrete.  It does not read a file that no
+rule selects.  `null` is a value in a data file, also for `metadata.labels`.
 
 **Writing.**
 
 - A file to which the policy adds nothing keeps its exact bytes.  Holos
   decides that by the data, and not by CUE's `Equals`, which also sees hidden
   fields and definitions.
-- **Holos changes no value that the policy does not name.**  A changed file is
-  read and written with `sigs.k8s.io/yaml`, the library of `kubectl`.  The
+- **Holos changes no value that the policy does not name.**  A changed file of
+  objects is read and written with `sigs.k8s.io/yaml`, the library of `kubectl`.  The
   encoder of the `Resources` task damaged some strings in a trial.
 - A string that the library cannot write so that it reads the same stops the
   render, such as one with a control character.
 - As for `kubectl`, a block string at the end of a file without a final
   newline ends in a newline.
-- A changed file loses its comments, the order of its fields and its
+- A changed file of objects loses its comments, the order of its fields and its
   indentation.
-- A JSON file stays JSON, and a changed one is indented.
+- **A YAML data file has readers that disagree,** such as about an unquoted `on`,
+  `010` or `1.20`.  So Holos adds to the file, at the end of a mapping or list, and
+  keeps the text of every value, with its comment, tag and anchor.  Only the
+  indentation and a folded string look different.  Then it reads the result
+  again.  It stops the render when a value could read in another way, and when
+  the policy changes only one place of an anchor and its aliases.
+- A policy sees a word such as `on` or `yes`, a date and each key of a YAML data
+  file as the string that the file has.  A tagged value such as `!Ref x` is the
+  value without the tag.
+- A JSON file stays JSON, and a changed one is indented, with its fields sorted.
+- A JSON data file with a field twice, or with a character that is not valid
+  Unicode, stops the render when a rule selects it, and so does a YAML one with a
+  key twice.
 
 **Errors.**  Each one has the component, the file, the object, the field, a
 text, and the line of the policy.
@@ -457,7 +475,9 @@ text, and the line of the policy.
   one field two defaults, the error names the lines of both.
 - **For a Secret, Holos prints the path, the line and the text of an
   `error()`,** and never a message of CUE, which can hold the value.  Holos
-  knows only that a `v1/Secret` is secret.  A rule on another kind can print a
+  knows only that a `v1/Secret` is secret.  A data file that holds one, at any
+  depth, counts as a Secret as a whole, but not one that has the text of a
+  Secret in a string.  A rule on another kind can print a
   value of the file.  So can a rule that makes the name of a field from a
   value of the Secret, since the path has that name.
 

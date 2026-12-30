@@ -21,9 +21,11 @@ not on disk yet.
 
 A v1beta1 component may have a policy in spec.policy of its TaskSet.  Holos
 unifies each Kubernetes object of the component's final files with the policy,
-which may add a field and check a value.  When a policy refuses an object, the
-render writes nothing and lists the problems of all components, each with the
-file, the object, the field and the line of the policy.
+which may add a field and check a value.  A file with another artifact type,
+such as settings, is a data file, and the policy selects it by its path.  When a
+policy refuses an object or a file, the render writes nothing and lists the
+problems of all components, each with the file, the object, the field and the
+line of the policy.
 
 A v1beta1 render writes holos.manifest.json, the list of the files it
 manages, and its sidecar holos.manifest.json.sha256 at the root of the

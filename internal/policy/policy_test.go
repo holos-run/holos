@@ -16,15 +16,16 @@ import (
 // loadSource returns the policy that src, a CUE file policy.cue, sets.
 func loadSource(t testing.TB, src string) (Source, string) {
 	t.Helper()
-	return loadFile(t, "package p\n\n"+src)
+	return loadFile(t, "v0.17.1", "package p\n\n"+src)
 }
 
-// loadFile returns the policy of the CUE file policy.cue.
-func loadFile(t testing.TB, content string) (Source, string) {
+// loadFile returns the policy of the CUE file policy.cue, in a module with the
+// language version.
+func loadFile(t testing.TB, version, content string) (Source, string) {
 	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, "cue.mod"), 0o777))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "cue.mod", "module.cue"), []byte("module: \"example.com/site\"\nlanguage: version: \"v0.17.1\"\n"), 0o666))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "cue.mod", "module.cue"), []byte("module: \"example.com/site\"\nlanguage: version: \""+version+"\"\n"), 0o666))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "policy.cue"), []byte(content), 0o666))
 	inst := load.Instances([]string{"."}, &load.Config{Dir: root})[0]
 	require.NoError(t, inst.Err)
@@ -218,7 +219,6 @@ func TestLoad(t *testing.T) {
 		{"schema", `policy: {[string]: _}`, ""},
 		{"no kind", `policy: object: {}`, ""},
 		{"not a struct", `policy: "x"`, "spec.policy is of type string (./policy.cue:3:1)"},
-		{"unknown type", `policy: objects: ["v1/Pod"]: [_]: {}`, "spec.policy.objects: objects is not a type that holos knows"},
 		{"kind too shallow", `policy: object: ["v1/Secret"]: "Forbidden"`, `spec.policy.object["v1/Secret"] is of type string (./policy.cue:3:17)`},
 		{"name too shallow", `policy: object: ["v1/Secret"]: [_]: "Forbidden"`, `spec.policy.object["v1/Secret"][_] is of type string`},
 		{"kind without a version", `policy: object: ["Deployment"]: [_]: x: 1`, "Deployment is not <apiVersion>/<kind>, such as apps/v1/Deployment (./policy.cue:3:18)"},
@@ -229,6 +229,21 @@ func TestLoad(t *testing.T) {
 		{"validator of a type", `policy: object: matchN(0, [{x!: _}])`, "spec.policy.object is of type _"},
 		{"kind with an empty part", `policy: object: ["/v1/Pod"]: [_]: x: 1`, "/v1/Pod is not <apiVersion>/<kind>"},
 		{"optional key", `policy: object: "v1/Pod"?: [_]: x: 1`, "has no ? and no !"},
+		{"type too shallow", `policy: settings: "Forbidden"`, "spec.policy.settings is of type string (./policy.cue:3:"},
+		{"path too shallow", `policy: settings: ["a.json"]: "Forbidden"`, `spec.policy.settings["a.json"] is of type string (./policy.cue:3:20): the policy of a data file is a struct`},
+		{"path of another directory", `policy: settings: ["../a.json"]: data: x: 1`, `spec.policy.settings["../a.json"]: "../a.json" is not the path of a file below the write-to directory, such as projects/books.json (./policy.cue:3:20)`},
+		{"path that is not clean", `policy: settings: "./a.json": data: x: 1`, `"./a.json" is not the path of a file`},
+		{"one of two paths", `policy: settings: ["a.json" | "/a.json"]: data: x: 1`, `"/a.json" is not the path of a file`},
+		{"optional path", `policy: settings: "a.json"?: data: x: 1`, "has no ? and no !"},
+		{"undecided data file type", `_x: string
+policy: settings: {if _x == "a" {[_]: data: x: 1}}`, "spec.policy.settings: "},
+		{"pattern for every type", `policy: [_]: ["v1/Pod"]: [_]: x: 1`, "spec.policy[_] (./policy.cue:3:10) selects Kubernetes objects and data files"},
+		{"object and another type", `policy: ["object" | "settings"]: ["a.json"]: data: x: 1`, "selects Kubernetes objects and data files"},
+		{"another type and a pattern for object", `policy: ["settings" | =~"^obj"]: [_]: data: x: 1`, "selects Kubernetes objects and data files"},
+		{"object and a pattern", `policy: ["object" | =~"^set"]: [_]: data: x: 1`, "selects Kubernetes objects and data files"},
+		{"path and a pattern", `policy: settings: ["./a.json" | =~"^b"]: data: x: 1`, `"./a.json" is not the path of a file`},
+		{"schema of three keys", `policy: [string]: [string]: [string]: _`, ""},
+		{"schema of the types", `policy: {[string]: {...}}`, ""},
 		{"error", `policy: object: {a: 1} & {a: 2}`, "conflicting values"},
 		{"undecided policy", `_x: string
 policy: {if _x == "a" {object: ["v1/Pod"]: [_]: x: 1}}`, "spec.policy: "},
@@ -277,6 +292,10 @@ policy: _s.policy`, problem: "data: conflicts with the policy"},
 policy: #P`, problem: "data: conflicts with the policy"},
 		{name: "experiment", src: `#S: {apiVersion: _, kind: _, metadata: _}
 policy: object: ["v1/Secret"]: [_]: {#S, data: _}`, problem: "data: conflicts with the policy"},
+		{name: "definition with a data file", src: `#P: {object: ["v1/Secret"]: [_]: {apiVersion: _, kind: _, metadata: _}, settings: [_]: data: _}
+policy: #P`, problem: "data: conflicts with the policy"},
+		{name: "definition of the names, by path", src: `#R: [_]: {apiVersion: _, kind: _, metadata: _}
+policy: object: "v1/Secret": #R`, problem: "v1/Secret a: data: conflicts with the policy"},
 		{name: "definition of a rule", src: `#S: {apiVersion: _, kind: _, metadata: _}
 policy: object: ["v1/Secret"]: [_]: #S`, copied: true, problem: "data: conflicts with the policy"},
 		{name: "comparison of structs", copied: true, src: `policy: object: ["v1/Secret"]: [_]: {data: _, if data == {key: "value"} {metadata: labels: x: "1"}}`},
@@ -301,7 +320,7 @@ policy: _f.out.a.spec.policy`},
 			if tt.name == "experiment" {
 				header = "@experiment(explicitopen)\n"
 			}
-			source, root := loadFile(t, header+"package p\n\n"+tt.src)
+			source, root := loadFile(t, "v0.17.1", header+"package p\n\n"+tt.src)
 			p, err := Load(source, root, func() (Source, error) { return source, nil })
 			require.NoError(t, err)
 			require.NotNil(t, p)
