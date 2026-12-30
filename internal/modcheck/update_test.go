@@ -122,7 +122,7 @@ holos: {
 `,
 		"components/one/typemeta.yaml": "apiVersion: v1beta1\nkind: TaskSet\n",
 		"components/one/typemeta.cue":  typeMeta,
-		"components/one/one.cue":       component.Replace(componentCUE("one", "one")),
+		"components/one/one.cue":       component.Replace(componentCUE("alpha", "one", "one")),
 	})
 	// The test keeps the render, and passes unless the file fail exists.
 	write(t, l.site, map[string]string{"test/cluster.sh": "#!/bin/sh\nset -e\ncat \"$1\"/components/one/*.yaml\ntest ! -e fail\n"})

@@ -542,6 +542,14 @@ is `internal/modcheck`.
   the one that no other depends on, did not test is a warning in a site and a
   failure in that meta-package's own check.  There, every module in `deps` needs
   a `tested` field.
+- **Major versions.**  A site has one major version of each module, since two
+  versions of a package would write the same objects.  The one exception is
+  `packages.holos.run/package`, the shared module with the shape of a package.
+  It writes nothing by itself, so a site can have two major versions of it while
+  its packages move from one to the other.  Each version still needs its
+  signature, its line in `holos.sum` and the lowest version that a package asks
+  for.  The path is in the code of Holos, since a module could give itself a
+  field that says so.
 - **Objects.**  With `holos.sum`, `holos render platform` fails when two
   components of a v1beta1 platform have the same Kubernetes object, and names
   the object and both components.  The check does the same with a render to a

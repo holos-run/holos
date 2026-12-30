@@ -194,6 +194,11 @@ const (
 	beta  = "packages.example.com/beta@v0"
 	meta  = "packages.example.com/meta@v0"
 	tree  = "packages.example.com/..."
+
+	// The shared module, with two major versions.
+	shared0    = "packages.holos.run/package@v0"
+	shared1    = "packages.holos.run/package@v1"
+	sharedTree = "packages.holos.run/..."
 )
 
 // upstream is the custom block that the holospkg converter writes.
@@ -305,6 +310,52 @@ func TestCheck(t *testing.T) {
 				return newSite(t, deps("packages.example.com/alpha@v1", "v1.0.0", meta, "v0.1.0"), keyLine(t, tree, k))
 			},
 			problem: "two major versions, since " + meta + " asks for packages.example.com/alpha@v0.1.0",
+		},
+		{
+			name: "two major versions of the shared module",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, shared0, "v0.1.0", "", nil)
+				r.release(k, shared1, "v1.0.0", "", nil)
+				r.release(k, alpha, "v0.1.0", deps(shared0, "v0.1.0"), nil)
+				r.release(k, beta, "v0.1.0", deps(shared1, "v1.0.0"), nil)
+				return newSite(t, deps(shared0, "v0.1.0", shared1, "v1.0.0", alpha, "v0.1.0", beta, "v0.1.0"), keyLine(t, tree, k)+keyLine(t, sharedTree, k))
+			},
+		},
+		{
+			name: "another major version of the shared module than a package asks for",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, shared1, "v1.0.0", "", nil)
+				r.release(k, alpha, "v0.1.0", deps(shared0, "v0.1.0"), nil)
+				return newSite(t, deps(shared1, "v1.0.0", alpha, "v0.1.0"), keyLine(t, tree, k)+keyLine(t, sharedTree, k))
+			},
+		},
+		{
+			name: "two major versions of the shared module, one without a signature",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, shared0, "v0.1.0", "", nil)
+				r.push(shared1, "v1.0.0", "", nil)
+				return newSite(t, deps(shared0, "v0.1.0", shared1, "v1.0.0"), keyLine(t, sharedTree, k))
+			},
+			problem: "packages.holos.run/package@v1.0.0: no signature",
+		},
+		{
+			name: "two major versions of the shared module, one below a stated minimum",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, shared0, "v0.1.0", "", nil)
+				r.release(k, shared1, "v1.0.0", "", nil)
+				r.release(k, beta, "v0.1.0", deps(shared1, "v1.1.0"), nil)
+				return newSite(t, deps(shared0, "v0.1.0", shared1, "v1.0.0", beta, "v0.1.0"), keyLine(t, tree, k)+keyLine(t, sharedTree, k))
+			},
+			problem: "packages.holos.run/package@v1.0.0: " + beta + " asks for v1.1.0 or later",
+		},
+		{
+			name: "two major versions of a module below the path of the shared module",
+			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
+				r.release(k, "packages.holos.run/package/sub@v0", "v0.1.0", "", nil)
+				r.release(k, "packages.holos.run/package/sub@v1", "v1.0.0", "", nil)
+				return newSite(t, deps("packages.holos.run/package/sub@v0", "v0.1.0", "packages.holos.run/package/sub@v1", "v1.0.0"), keyLine(t, sharedTree, k))
+			},
+			problem: "packages.holos.run/package/sub: two major versions, v0.1.0 and v1.0.0",
 		},
 		{
 			name: "tested version with another digest",
@@ -473,11 +524,12 @@ _tags: {
 }
 `
 
-// componentCUE is a component that renders the ConfigMap of alpha.
-func componentCUE(name, configMap string) string {
+// componentCUE is a component that renders the ConfigMap of a package, such as
+// alpha.
+func componentCUE(pkg, name, configMap string) string {
 	return fmt.Sprintf(`package holos
 
-import "packages.example.com/alpha"
+import "packages.example.com/%[3]s"
 
 holos: {
 	metadata: name: %[1]q
@@ -485,7 +537,7 @@ holos: {
 		resources: {
 			kind:   "Resources"
 			output: "out.yaml"
-			"resources": ConfigMap: %[2]q: alpha.configMap & {metadata: name: %[2]q}
+			"resources": ConfigMap: %[2]q: %[3]s.configMap & {metadata: name: %[2]q}
 		}
 		deploy: {
 			kind: "Artifact"
@@ -494,7 +546,7 @@ holos: {
 		}
 	}
 }
-`, name, configMap)
+`, name, configMap, pkg)
 }
 
 // newPlatform makes a site with two components, one and two, that import
@@ -511,6 +563,17 @@ configMap: metadata: name: string
 		"configmap.yaml": "apiVersion: v1\nkind: ConfigMap\ndata:\n  from: signed\n",
 	})
 	site := newSite(t, deps(alpha, "v0.1.0"), keyLine(t, tree, k))
+	writePlatform(t, site, map[string]string{
+		"one": componentCUE("alpha", "one", "one"),
+		"two": componentCUE("alpha", "two", configMapOfTwo),
+	})
+	return site
+}
+
+// writePlatform writes a platform with the components one and two to the site,
+// from the CUE of each, and changes to its directory.
+func writePlatform(t *testing.T, site string, components map[string]string) {
+	t.Helper()
 	files := map[string]string{
 		"platform/typemeta.yaml": "apiVersion: v1beta1\nkind: Platform\n",
 		"platform/platform.cue": `package holos
@@ -525,15 +588,14 @@ holos: {
 	}
 }
 `}
-	for name, configMap := range map[string]string{"one": "one", "two": configMapOfTwo} {
+	for name, component := range components {
 		dir := "components/" + name + "/"
 		files[dir+"typemeta.yaml"] = "apiVersion: v1beta1\nkind: TaskSet\n"
 		files[dir+"typemeta.cue"] = typeMeta
-		files[dir+name+".cue"] = componentCUE(name, configMap)
+		files[dir+name+".cue"] = component
 	}
 	write(t, site, files)
 	t.Chdir(site)
-	return site
 }
 
 func moduleCheck(t *testing.T, args ...string) (stderr string, err error) {
@@ -623,6 +685,61 @@ func TestRender(t *testing.T) {
 	wantError(t, renderPlatform(t), "which cue.mod/holos.keys does not trust")
 	must(t, os.Remove(modcheck.KeysFile))
 	wantError(t, renderPlatform(t), "could not read the keys")
+}
+
+// TestRenderTwoMajorVersions renders a site whose packages use two major versions
+// of the shared module.
+func TestRenderTwoMajorVersions(t *testing.T) {
+	r, k := newRegistry(t), newKey(t)
+	for path, version := range map[string]string{shared0: "v0.1.0", shared1: "v1.0.0"} {
+		r.release(k, path, version, "", map[string]string{
+			"package.cue": fmt.Sprintf("package package\n\n#Data: shape: %q\n", version),
+		})
+	}
+	for name, imports := range map[string][2]string{"alpha": {shared0, "v0.1.0"}, "beta": {shared1, "v1.0.0"}} {
+		r.release(k, "packages.example.com/"+name+"@v0", "v0.1.0", deps(imports[0], imports[1]), map[string]string{
+			name + ".cue": fmt.Sprintf(`package %s
+
+import shape %q
+
+configMap: {
+	apiVersion: "v1"
+	kind:       "ConfigMap"
+	metadata: name: string
+	data: shape.#Data
+}
+`, name, imports[0]+":package"),
+		})
+	}
+	site := newSite(t, deps(alpha, "v0.1.0", beta, "v0.1.0", shared0, "v0.1.0", shared1, "v1.0.0"), keyLine(t, tree, k)+keyLine(t, sharedTree, k))
+	writePlatform(t, site, map[string]string{
+		"one": componentCUE("alpha", "one", "one"),
+		"two": componentCUE("beta", "two", "two"),
+	})
+
+	if msg, err := moduleCheck(t); err != nil {
+		t.Fatal(err, msg)
+	}
+	must(t, renderPlatform(t))
+	for name, version := range map[string]string{"one": "v0.1.0", "two": "v1.0.0"} {
+		got, err := os.ReadFile(filepath.Join("deploy/components", name, name+".gen.yaml"))
+		must(t, err)
+		if !strings.Contains(string(got), "shape: "+version) {
+			t.Errorf("got %s, want the shape of %s", got, version)
+		}
+	}
+
+	// The render checks each of the two versions.
+	sum, err := os.ReadFile(modcheck.SumFile)
+	must(t, err)
+	for path, version := range map[string]string{shared0: "v0.1.0", shared1: "v1.0.0"} {
+		line := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(path+" "+version) + ` .*\n`)
+		if !line.Match(sum) {
+			t.Fatalf("got no line for %s in %s", path, sum)
+		}
+		must(t, os.WriteFile(modcheck.SumFile, line.ReplaceAll(sum, nil), 0o666))
+		wantError(t, renderPlatform(t), "packages.holos.run/package@"+version+" is not in cue.mod/holos.sum")
+	}
 }
 
 func TestDuplicateObject(t *testing.T) {
