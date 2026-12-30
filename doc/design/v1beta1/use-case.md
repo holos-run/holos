@@ -10,8 +10,8 @@ Secret → ExternalSecret knockout.  It is the design authority for Phase 5
 are cited as `use-case.md#u1-the-author-layer-and-the-flattening` and so on.
 The chapter composes its three siblings: the TaskSet the modules produce is
 [schema.md](schema.md)'s, the modules are packaged per
-[modules.md](modules.md), and the verification policy unifies over the
-[resources.md](resources.md) round-trip structure.
+[modules.md](modules.md), and the policy that proves the knockout is
+[resources.md](resources.md)'s.
 
 One constraint governs everything here, fixed by the
 [README layer model](README.md#normative-the-go-tooling-knows-only-platform--component):
@@ -19,7 +19,9 @@ One constraint governs everything here, fixed by the
 requires a Go change beyond what the earlier chapters already specify — the
 Go tooling sees only a Platform holding components, each producing a
 TaskSet.  Every CUE mechanism shown below was verified to evaluate as
-described with `cue vet` (cue v0.16.0).
+described with `cue vet` (cue v0.16.0), but for the policy of
+[U6](#u6-the-secret--externalsecret-knockout), which was run with v0.17.1 and
+v0.19.0-0.dev.0.20261204105454-efccc26b4e45.
 
 ## The canonical target
 
@@ -56,7 +58,6 @@ platform.example.com/
 │   ├── role-cilium-vxlan.cue     # the cilium-vxlan role (U5: three-module composition)
 │   ├── role-service-mesh.cue     # the service-mesh role (U4: inter-role dependency)
 │   └── role-secrets.cue          # the secrets role (U6: the knockout)
-├── policy/secrets/policy.cue     # verification policy over #Resources (resources.md V3)
 └── components/                   # one shim directory per component instance (U2)
     ├── cilium/component.cue
     ├── istio-cni/component.cue
@@ -607,8 +608,6 @@ _site: {
 
 platform: author.#Platform & {
 	name: "example"
-	// The verification policy over rendered resources (resources.md V3, U6).
-	resource: spec: policies: "secret-knockouts": path: "./policy/secrets"
 }
 ```
 
@@ -889,15 +888,15 @@ production.
 three unified additions to the component's TaskSet — a transformer task
 that deletes the resource from the stream, a `Resources` task that adds
 the replacement, and a `Join` that retargets the module's sink through its
-default seam — plus a platform verification policy asserting the resource
-is absent and the replacement present.  The upstream module is not
+default seam — plus a policy on the component's TaskSet that stops the
+render when the resource is still there.  The upstream module is not
 modified; component modules MUST declare their sink `inputs` as a default
 so roles can interpose.**
 
 CUE unification can add and constrain but never delete, so removal happens
 in the data pipeline — where the TaskSet already transforms manifests —
-and is then *proven* in the round-trip structure, where policies check
-final output.  The vault chart emits `v1/Secret vault/vault-unseal`; the
+and is then *proven* by the policy, which Holos unifies with the final
+output.  The vault chart emits `v1/Secret vault/vault-unseal`; the
 site's `secrets` role replaces it with an ExternalSecret:
 
 ```cue
@@ -959,6 +958,9 @@ _roles: secrets: {
 			}
 			deploy: inputs: ["vault.final.yaml"]
 		}
+
+		// Prove it: no Secret may reach the final files (resources.md V3).
+		taskSet: spec: policy: object: ["v1/Secret"]: [_]: kind: error("knocked out by role secrets, use an ExternalSecret")
 	}
 }
 ```
@@ -989,64 +991,25 @@ M1 already specifies.  The derived edges
 ([D1](schema.md#d1-edge-derivation)) rewire themselves from the
 declarations: `helm → remove-unseal-secret → join → deploy` and
 `unseal-external-secret → join`, with no edge left from `helm` directly to
-`deploy`.  The final artifact path is unchanged, so downstream FilePath
-keys ([resources.md V1](resources.md#v1-key-formats)) are stable.
+`deploy`.  The final artifact path is unchanged.
 
-**The verification policy** closes the loop over the round-trip structure.
-Declared as `spec: policies: "secret-knockouts": path: "./policy/secrets"`
-in `site/platform.cue`:
+**The policy** proves the knockout.  It is `spec.policy` of the component's
+TaskSet, in the role above, and holos unifies it with the final files after
+every task has passed ([resources.md V3](resources.md#v3-the-policy-of-a-taskset)).
+No code implements the policy yet.  If the knockout is removed but the policy
+remains, the render stops.  The error names the component, the file, the
+object `v1/Secret vault/vault-unseal`, the text of the rule and its line.  No
+artifact is written, so a deploy tree with the raw Secret never exists.
 
-```cue
-// policy/secrets/policy.cue
-package policy
+The rule selects every Secret with `[_]` and not `vault/vault-unseal` by name.
+An exact name that selects nothing gives a warning, and here nothing to select
+is the good case.
 
-import "list"
-
-// Absence: the knocked-out Secret must not appear in any rendered file.
-// Optional fields scope the constraint to resources that exist (V3).
-resources: [_]: "v1/Secret"?: "vault/vault-unseal"?: kind: "Forbidden: knocked out by role secrets; use ExternalSecret vault/vault-unseal"
-
-// Presence: at least one rendered file must carry the replacement.
-_replacements: [
-	for _, file in resources
-	for gvk, names in file if gvk == "external-secrets.io/v1beta1/ExternalSecret"
-	for name, _ in names if name == "vault/vault-unseal" {true},
-]
-replacementPresent: true & list.Contains(_replacements, true)
-```
-
-The absence check is the [resources.md V3](resources.md#v3-verification-policy)
-conflict mechanism scoped to one GVK and one namespace/name.  The presence
-check is a package-level assertion: holos unifies the loaded structure
-into the policy package's `resources` field and validates the whole
-package value (V3), so `replacementPresent` evaluates against the
-populated data — `list.Contains` over a comprehension that scans every
-file, `true & false` when no file carries the replacement.  Both checks
-were verified with `cue vet` against populated structures.  If the
-knockout is removed but the policy remains:
-
-```console
-$ holos render platform
-error: policy secret-knockouts: resources."deploy/components/vault/vault.gen.yaml"."v1/Secret"."vault/vault-unseal".kind: conflicting values "Forbidden: knocked out by role secrets; use ExternalSecret vault/vault-unseal" and "Secret":
-    ./policy/secrets/policy.cue:8:60
-exit status 1
-```
-
-If the replacement task is removed but the knockout remains:
-
-```console
-$ holos render platform
-error: policy secret-knockouts: replacementPresent: conflicting values false and true:
-    ./policy/secrets/policy.cue:16:21
-    ./policy/secrets/policy.cue:16:28
-exit status 1
-```
-
-Either failure cancels the render at the verification barrier — before any
-sink writes — so a deploy tree containing the raw Secret, or missing its
-replacement, never exists ([V3](resources.md#v3-verification-policy)).
-When both role and policy are in place the render passes: the pipeline
-performs the knockout, and the policy proves it happened.
+A policy cannot say that the replacement is present, since it selects objects
+and never makes or requires one.  A role that has to prove it adds a validator
+`Command` task that reads `vault.final.yaml`, and gates the sink on it
+([schema.md D2](schema.md#d2-artifact-writing)).  That task runs before the
+policy.
 
 ## What Phase 5 builds
 
@@ -1055,7 +1018,7 @@ yet.  Phase 5 (HOL-1498) implements it as a fixture: the platform
 repository tree above, the seven modules, and golden renders for the
 composed platform, exercised end to end — flattening, labels, role config
 injection, the compiled inter-role edges in the platform DAG, the
-three-module composition, and the knockout with its verification policy.
+three-module composition, and the knockout with its policy.
 The fixture will also be the first reference consumer for the
 [modules.md M7](modules.md#m7-reverse-dependency-checking) promotion gate:
 `holos module check example.com/holos/cilium@<candidate>` re-renders this

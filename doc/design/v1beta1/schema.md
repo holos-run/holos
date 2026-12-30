@@ -178,9 +178,8 @@ type Command struct {
 // has completed successfully (see D2).
 type Artifact struct {
 	// Path represents the final artifact path relative to the write-to
-	// directory (deploy by default; resources.md V1 derives FilePath keys
-	// by joining it under that prefix).  Defaults to the task's single
-	// input path when empty.
+	// directory (deploy by default).  Defaults to the task's single input
+	// path when empty.
 	Path FileOrDirectoryPath `json:"path,omitempty" yaml:"path,omitempty"`
 }
 ```
@@ -189,6 +188,11 @@ The `Resources`, `Helm`, `File`, `Kustomize`, and `Join` config structs carry
 over from v1alpha6 with their existing fields; only their wrapper changes
 (from Generator/Transformer to Task).  `Metadata` and `FileOrDirectoryPath`
 carry over unchanged.
+
+[resources.md](resources.md) designs three more fields for these structs,
+which no code has yet: `policy` on `TaskSetSpec`
+([V3](resources.md#v3-the-policy-of-a-taskset)), and `type` and `format` on
+`Artifact` ([V1](resources.md#v1-key-formats)).
 
 ### Task kinds
 

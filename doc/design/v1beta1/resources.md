@@ -1,473 +1,702 @@
-# Resources: The Rendered-Resource Round-Trip
+# Resources: The Policy on the Final Files
 
-This chapter specifies the rendered-resource round-trip: how the manifests
-produced by the platform DAG are loaded back into CUE as one typed structure,
-and how a platform declares verification policies that unify over that
-structure before anything is written to the deploy tree.  It is the design
-authority for Phase 4 (HOL-1497); its decisions
-([V1](#v1-key-formats)–[V6](#v6-unification-by-downstream-modules)) are cited
-by later phases as `resources.md#v1-key-formats` and so on.  It builds on the
-[schema.md](schema.md) `Artifact` sink
-([D2](schema.md#d2-artifact-writing)) and on the
-[rendering.md](rendering.md) platform DAG, whose
-[step 6](rendering.md#step-6-the-result) hands this chapter its input.
-Every CUE mechanism shown below was verified to evaluate as described with
-`cue vet` (cue v0.16.0).
+This chapter specifies the last step of a render.  Holos loads each final
+file of a component into CUE, unifies it with the policy of that component,
+and writes the result.  The chapter is the design authority for that step.
+Its decisions ([V1](#v1-key-formats)–[V6](#v6-unification-by-downstream-modules))
+are cited as `resources.md#v1-key-formats` and so on.  It builds on the
+`Artifact` sink of [schema.md D2](schema.md#d2-artifact-writing) and on the
+platform DAG of [rendering.md](rendering.md).
 
-## Before: rendered YAML never re-enters CUE
+**Status: this is a design, and no code implements it yet.**  The present
+tense says what Holos will do.  Where the text describes the Holos of today,
+it says so.  Each CUE example was run with `cue` v0.17.1, the version that
+the sites declare, and with v0.19.0-0.dev.0.20261204105454-efccc26b4e45, the
+version in the `go.mod` of holos.  An example that needs another version
+says which.
 
-Today the pipeline is one-way.  `holos render platform` evaluates CUE,
-renders manifests, and writes them under the write-to directory — `deploy/`
-by default (`internal/holos/constants.go` line 6,
-`WriteToDefault = "deploy"`) — and stops.  Nothing loads the rendered output
-back into CUE; the final YAML is opaque bytes the moment a generator or
-transformer produces it.
+This design replaces an earlier one that was never built.  There the
+platform named policy packages, which checked all components at once and
+changed nothing.
 
-The consequence is that no platform-wide property of the *final* output is
-checkable.  A v1alpha6 Validator sees one artifact of one component at a
-time, so "no `v1/Secret` anywhere on the platform", "every container image
-is pinned by digest", or "no two components claim the same final artifact
-path with different contents" have no place to be expressed.  The rendered
-manifests pattern makes final output reviewable by humans in git diffs; the
-round-trip makes it verifiable by machines in CUE — with the same
-unification semantics that already govern every other layer of a holos
-platform.
+## Before: nothing checks what is written
 
-## The round-trip structure
+Tasks make objects, Kustomize patches them, and a command may split them
+into files.  A site can check a value in CUE before those steps, and a later
+step can undo what was checked.  A validator `Command` task reads the output
+of other tasks, but each component has to add its own.  So a site cannot
+say once what must be true of every file that it commits.
 
-After the producer subgraph completes, holos loads every rendered manifest
-into one structure keyed by file path, then group/version/kind, then
-namespace/name — three levels, so a single resource can be picked out of a
-multi-document YAML file:
+## The structure of a policy
+
+<a id="the-round-trip-structure"></a>
+
+**The final output is the output of the tasks, unified with the policy.**
+`spec.policy` of a `TaskSet` holds the policy.  Its first key is the type of
+the data:
 
 ```cue
-// The public API platform engineers unify over.
-#Resources: [FilePath=string]: [GVK=string]: [NamespacedName=string]: {...}
-```
+package holos
 
-An instance populated by holos after DAG execution:
+holos: spec: policy: {
+	// Kubernetes objects: <apiVersion>/<kind>, then <namespace>/<name>.
+	object: ["apps/v1/Deployment"]: ["kube-system/coredns"]: spec: replicas: 3
 
-```cue
-resources: #Resources
-resources: "deploy/components/vault/vault.gen.yaml": {
-	"apps/v1/Deployment": "vault/vault": {
-		apiVersion: "apps/v1"
-		kind:       "Deployment"
-		metadata: {name: "vault", namespace: "vault"}
-		spec: replicas: 1
-		// ... the full resource, verbatim
-	}
-	"v1/Secret": "vault/vault-unseal": {...}
+	// Any other type: the path of the file.
+	settings: ["projects/books.json"]: data: owner: string
 }
 ```
 
-The closed-ness of the shape is normative.  All three levels of `#Resources`
-are pattern constraints over `string`: any key may appear at each level, so
-the structure is open in exactly the way `spec.tasks` is open
-([schema.md D5](schema.md#d5-open-and-closed-structs)) — openness is the
-composition mechanism.  A policy adds constraints by unifying new patterns
-or fields into the structure, never by appending to a list.  The innermost
-resource body is an open struct (`{...}`), deliberately untyped for the same
-reason D5 leaves `Values` and resource bodies open: typing bodies would
-couple holos to Kubernetes API versions.  Bodies are loaded verbatim — every
-field of the rendered document, unmodified, so what policies see is exactly
-what would be applied to a cluster.
+A policy may add a field, give a default and check a value, since unification
+does all three.  For Holos there is no difference between a policy that
+says `replicas: 3` where the tasks wrote 3, and one that says it where they
+wrote no replicas:
 
-`#Resources` is published in the v1beta1 CUE schema package alongside
-`#TaskSet`.  No Go struct mirrors it: the structure is data built by the
-loader ([V4](#v4-loader-mechanics)), not schema transcribed into
-`api/core/v1beta1/types.go`.
+| Policy | The file has no `replicas` | The file has 2 | The file has 5 |
+| -- | -- | -- | -- |
+| `replicas: 3` | 3 is written | stops | stops |
+| `replicas: >=3` | stops, since the result is not complete | stops | 5 |
+| `replicas: *3 \| >=3` | 3 is written | stops | 5 |
+
+"Stops" means that the render fails and writes no artifact.
+
+- **Nothing changes a file after the policy.**  A patch that conflicts with
+  the policy stops the render.
+- **A policy selects objects and never makes one.**  Holos looks up what the
+  policy has for each object that exists.  Every component of a site gets
+  the same policy, so a rule for an object that a component does not have
+  does nothing there.
+- **A policy never changes which object it selected.**  So it cannot add a
+  missing namespace, or change a name.
+- **The scope is one component, and one object or one file in it.**  A rule
+  that needs two objects, such as a Secret that needs an ExternalSecret, is
+  not possible in a policy.
 
 ### V1: Key formats
 
-**Decision: `FilePath` is the logical artifact path relative to the platform
-root; `GVK` is the document's `apiVersion`, a `/`, and its `kind`;
-`NamespacedName` is `metadata.namespace`, a `/`, and `metadata.name` when
-the namespace is non-empty, and bare `metadata.name` otherwise.  There are
-no escaping rules: a key segment containing `/` is a load error.**
+**Decision: the first key is the type of the data.  Under `object` the next
+two keys are the resource selector, `<apiVersion>/<kind>` and then
+`<namespace>/<name>`, with the object directly below.  Under any other type
+the next key is the path of the file, and the entry has `path`, `format` and
+`data`.**
 
-- **FilePath** — the `Artifact` sink's final path joined under the default
-  write-to prefix (`deploy`), forward-slash separated:
-  `deploy/components/vault/vault.gen.yaml`.  The key is *logical*: a
-  `--write-to` override relocates bytes on disk but does not change keys, so
-  policies that match file paths are stable across invocations and CI
-  environments.  Artifact paths are `FileOrDirectoryPath`: a sink whose
-  artifact is a directory contributes one FilePath key per manifest file
-  under it — the sink's logical path joined with the file's path relative
-  to the directory root (`deploy/components/vault/manifests/rbac.yaml`) —
-  so every key names a file, never a directory
-  ([V4](#v4-loader-mechanics)).
-- **GVK** — `apiVersion` is already `group/version` for named groups and
-  bare `version` for the core group, so the key is a direct concatenation
-  with no discovery or parsing: `apps/v1/Deployment`, `v1/Secret`,
+**Kubernetes objects.**
+
+- **Kind**: the `apiVersion` of the object, a slash, and its `kind`, such as
+  `apps/v1/Deployment`, `v1/Secret` or
   `gateway.networking.k8s.io/v1/HTTPRoute`.
-- **NamespacedName** — `vault/vault` for a namespaced resource, `vault` for
-  a cluster-scoped one (a Namespace, a ClusterRole).  No sentinel prefix:
-  names cannot contain `/`, so a key containing a slash is unambiguously
-  namespaced and a bare key unambiguously carries no namespace.  Scope is
-  syntactic, not discovered — holos reads `metadata.namespace` from the
-  document and never consults a cluster or an OpenAPI schema, so a
-  *namespaced* resource that omits `metadata.namespace` (deferring to
-  kubectl's context at apply time) also keys as bare `name`.  Components
-  SHOULD set `metadata.namespace` explicitly on namespaced resources;
-  policies that must catch both forms match the whole level with `[_]`.
+- **Name**: `metadata.namespace`, a slash, and `metadata.name`, such as
+  `vault/vault`.  An object without a namespace has its bare name as the
+  key.  Holos reads this from the file and asks no cluster.  So a namespaced
+  object whose file has no namespace has the bare name too, and a rule for
+  both forms uses `[_]`.
+- **No key is escaped.**  An `apiVersion` has at most one slash, and a kind,
+  a namespace and a name have none.  An object that breaks this stops the
+  render, since its keys could be those of another object.
 
-Escaping rules: none exist, by construction.  Kubernetes constrains every
-segment — group is a DNS subdomain, version and kind are alphanumeric
-identifiers, and namespace and name are path-segment names that reject `/`
-— so the only legal slash inside a key component is the one separating
-group from version in a non-core `apiVersion`.  The loader validates each
-field against exactly that grammar, per field rather than per character:
-`apiVersion` MUST contain at most one `/` (a non-empty group before it when
-present); `kind`, `metadata.namespace`, and `metadata.name` MUST contain
-none.  A violation is an error naming the file path and document index.
-The resulting GVK key therefore contains exactly one slash (core group) or
-two (named group) and parses unambiguously from the right: the last
-segment is the kind, the segment before it is the version, and any
-remainder is the group — `apps/v1/Deployment` and `v1/Secret` both parse;
-a document with `apiVersion: a/b/c` is rejected at load.  Rather than
-define an escape syntax for documents that violate the grammar, the loader
-rejects them: an escaping scheme would make keys unpredictable to the
-policy author (is it `vault%2Fbad` or `vault\/bad`?) to support only
-resources a cluster would refuse anyway.
+These are the two keys that `constraints` and `patches` of a package have.
+The path of the file is not part of them, since the policy belongs to one
+component ([V3](#v3-the-policy-of-a-taskset)).
+
+**Data files.**  Holos also writes files that are not Kubernetes objects,
+such as the settings of a tool.  `type` on the `Artifact` task says what a
+file is.  It is a name that the package or the site chooses.  Only `object`
+has a meaning for Holos, and it is the default:
+
+```cue
+package holos
+
+holos: spec: tasks: books: {
+	kind:     "Artifact"
+	inputs:   ["books.json"]
+	artifact: {path: "projects/books.json", type: "settings"}
+}
+```
+
+A rule selects such a file by its path:
+
+```cue
+package holos
+
+holos: spec: policy: settings: ["projects/books.json"]: data: owner: string
+```
+
+| Field | Meaning |
+| -- | -- |
+| `path` | the final path of the file below the write-to directory, always with `/` |
+| `format` | `json` or `yaml`: how Holos reads and writes the file |
+| `data` | the content, and the only part that is written |
+
+- **Holos fills in all three** for each file that exists.  So a policy can
+  check `path` and `format`, and cannot change them.
+- **`path` is the same as `artifact: path`.**  For an artifact that is a
+  directory, the path of the file below it is added, and the type holds for
+  each file in it.
+- **`format` comes from the file name**: `.json` is `json`, and `.yaml` and
+  `.yml` are `yaml`.  `artifact: format` says it for another name.
+- **A file of another format has no `data`,** such as a script.  A rule for
+  its `path` works.  A rule that names `data` stops the render.
+- **A YAML file with several documents stops the render** when a rule
+  selects it, since `data` is one value.
+
+`data` is a field of its own, so that a rule can also speak about the file,
+and so that Holos can add more facts about it later.
+
+A pattern selects several files:
+
+```cue
+package holos
+
+holos: spec: policy: settings: [=~"^projects/"]: data: owner: string
+```
+
+A rule that uses the path gives it an alias.  CUE changed the syntax.  Up to
+language version v0.17 the alias stands in the brackets:
+
+```cue
+package holos
+
+holos: spec: policy: settings: [PATH=string]: {
+	path: PATH
+	data: source: PATH
+}
+```
+
+From language version v0.18 it stands after them, and the old form is an
+error:
+
+```cue
+package holos
+
+holos: spec: policy: settings: [string]~(PATH,_): {
+	path: PATH
+	data: source: PATH
+}
+```
+
+The version is the `language: version` in `cue.mod/module.cue`.  A site with
+v0.17 can use the new form in a file that starts with
+`@experiment(aliasv2)`.
+
+**A file whose content does not match its type.**  In a component with a
+policy, a file of type `object` that is not a Kubernetes object stops the
+render.  The error names the file and the task, and says to set
+`artifact: type:` or to ask the author of the package.  An empty document is
+skipped.  The other way round is allowed: a file of another type may hold a
+Kubernetes object, and it gets no `object` rule.
+
+The `Artifact` struct of [schema.md](schema.md) gets two fields:
+
+```go
+type Artifact struct {
+	// ... Path, as today.
+
+	// Type names what the file is, and is the first key of the policy that
+	// selects it.  "object", a Kubernetes object, when empty.
+	Type string `json:"type,omitempty" yaml:"type,omitempty"`
+	// Format is "json" or "yaml": how holos reads and writes a file whose
+	// type is not "object".  Taken from the file extension when empty.
+	Format string `json:"format,omitempty" yaml:"format,omitempty"`
+}
+```
 
 ### V2: Duplicate detection
 
-**Decision: two documents producing the same (FilePath, GVK, NamespacedName)
-key is an error, detected structurally by the loader at insertion time —
-including byte-identical duplicates that CUE unification would silently
-merge.**
+**Decision: two objects with the same kind and name in one file stop the
+render, also when they are equal.**
 
-Duplicate keys arise within one file: a multi-document YAML artifact
-carrying the same resource twice, typically when two generators' outputs
-are joined without deduplication.  Duplicates *across* files cannot reach
-the loader: final artifact paths are platform-global and write-once, so two
-sinks declaring the same path already fail at graph-build time
-([rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)).
-This chapter extends that rule to prefix-freedom: no sink's final path may
-equal *or nest under* another sink's directory path — a file sink at
-`components/vault/rbac.yaml` conflicts with a directory sink at
-`components/vault` — validated at graph build with an error naming both
-canonical IDs.
-Prefix-freedom guarantees every FilePath key has exactly one producing
-sink and protects the atomic directory promotion of
-[rendering.md R8](rendering.md#r8-failure-semantics), which could not
-swap a directory another sink writes into.
-The same resource appearing in two *different* files is not a duplicate —
-the file-path level exists precisely so both load — though a policy may
-forbid it by unifying a constraint over the structure.
-
-The error message contract names the file path, the GVK, the
-namespace/name, and both document positions:
+It happens when two outputs with the same object are joined.  Unification
+alone would find two different copies and merge two equal ones without a
+word.  An object that a task wrote twice is a mistake in either case.  The
+error names the file, the two keys and both documents:
 
 ```
-error: duplicate resource: deploy/components/vault/vault.gen.yaml:
-apps/v1/Deployment vault/vault: document 4 duplicates document 1
+deploy/components/vault/vault.gen.yaml: apps/v1/Deployment vault/vault: document 4 duplicates document 1
 ```
 
-Why a structural check rather than bare unification: unification catches
-*conflicting* duplicates for free — two different bodies at one key are a
-CUE conflict naming both values — but it silently merges identical bodies,
-and a resource emitted twice is a pipeline bug worth surfacing even when
-the copies agree.  The loader builds the nested structure in Go maps before
-encoding into CUE ([V4](#v4-loader-mechanics)), so the insertion check is
-where duplicate keys surface with document indexes still in hand.  CUE
-conflict detection remains in force above the loader: when a *policy*
-constrains a key, the conflict error is the verification mechanism working
-as intended ([V3](#v3-verification-policy)).
+Holos does not do this today.  It is part of the step that loads the
+objects, so it holds for a component with a policy.
 
-### V3: Verification policy
+Two other checks exist today, and stay as they are:
 
-**Decision: a platform declares policy packages in `spec.policies`,
-struct-keyed by name.  Holos verifies resources at a synthetic barrier node
-between producers and sinks, so a failing policy fails the render with a
-non-zero exit after all artifacts are built but before anything is written
-to the deploy tree.**
+- Two sinks cannot have the same final path, and no sink can write below the
+  directory of another
+  ([rendering.md step 2](rendering.md#step-2-collect-tasksets-and-merge-into-one-dag)).
+- In a site with `cue.mod/holos.sum`, two components with the same output
+  base directory cannot have the same object
+  ([modules.md M8](modules.md#m8-signed-modules)).  This check will run after
+  the policy, so that it sees the final content.
 
-A policy is an ordinary CUE package within the platform's module.  The
-platform declares each one by path, keyed by name (structs, not lists —
-design-inputs item 2 — so mixins may add policies by unification):
+### V3: The policy of a TaskSet
 
-```cue
-// Platform spec (v1beta1).
-spec: policies: "no-secrets": path: "./policy/no-secrets"
-```
+<a id="v3-verification-policy"></a>
 
-The field is normative for the v1beta1 `PlatformSpec`; Phase 4 (HOL-1497)
-transcribes it into `api/core/v1beta1/types.go` alongside the fields the
-spec carries over from `api/core/v1alpha6/types.go`:
+**Decision: the policy is `spec.policy` of the `TaskSet`.  Holos unifies it
+with each final file after every task of every component has passed, and
+before it writes the first artifact.  A platform says with `policyMode` which
+components need a policy.**
+
+Each component is its own CUE evaluation and gets only string tags from the
+platform.  So the policy has to be part of the component's own value.  A site
+gives it once, where it makes its components, and each package passes it on
+([V6](#v6-unification-by-downstream-modules)).
 
 ```go
-// PlatformSpec gains one field in v1beta1.
-type PlatformSpec struct {
-	// ... existing fields carry over from v1alpha6.
+type TaskSetSpec struct {
+	// ... Tasks and Disabled, as today.
 
-	// Policies represents verification policy packages keyed by policy
-	// name, unified over the rendered resources before artifacts are
-	// written (resources.md V3).
-	Policies map[string]Policy `json:"policies,omitempty" yaml:"policies,omitempty"`
-}
-
-// Policy represents one verification policy CUE package.
-type Policy struct {
-	// Path represents the policy package directory relative to the
-	// platform root, e.g. "./policy/no-secrets".
-	Path string `json:"path" yaml:"path"`
+	// Policy is unified with the final files of the component, by type.
+	// It is open below the type.  Holos never decodes it, since a rule
+	// such as >=3 is not a concrete value.
+	Policy map[string]any `json:"policy,omitempty" yaml:"policy,omitempty"`
 }
 ```
 
-Policy names MUST match the same RFC 1123 label constraint task names
-follow ([schema.md D3](schema.md#d3-task-naming-and-namespacing)), so a
-failing policy's name composes into error messages and log labels
-unambiguously.  A policy path MUST be relative, forward-slash separated,
-and resolve inside the platform's CUE module: absolute paths and paths
-whose normalized form escapes the platform root (`..`) are rejected when
-the platform loads — the same containment rule component paths follow.
-Each package is built with `BuildInstance(root, path)` exactly as a
-component is, so a policy package may import any module the platform's
-`cue.mod` resolves ([V6](#v6-unification-by-downstream-modules)).
+**No policy is skipped without a word.**
 
-The package declares a `resources` field.  After the loader builds the
-populated structure, holos unifies each policy package's `resources` value
-with it and validates the result; any conflict fails the render.  The
-worked example [below](#worked-example-forbid-v1secret-platform-wide) shows
-the mechanism end to end.
+- **The shape is checked when the policy loads:** a type, then a kind, then
+  a name, then a struct.  For another type it is the type, the path and a
+  struct.  A rule one level too shallow, such as
+  `object: ["v1/Secret"]: "Forbidden"`, stops the render.
+- **An exact kind has to be `<apiVersion>/<kind>`.**  Otherwise the render
+  stops with
+  `Deployment is not <apiVersion>/<kind>, such as apps/v1/Deployment`.
+- **An error or an incomplete value above the object stops the render,**
+  such as a policy inside an `if` that CUE cannot decide.
+- **An error in the body of a rule stops the render when the rule selects an
+  object.**  CUE does not evaluate the body of a pattern before that.  So a
+  misspelled reference in a rule that selects nothing is not reported as such.
+- **An older API version is refused.**  A `v1alpha5` or `v1alpha6` component
+  that sets a policy stops the render, since its loader ignores the field.
 
-**Timing.**  Written-then-failed is rejected.  Verification runs at a
-synthetic barrier node, `holos.internal:verify-resources` (under the
-reserved virtual component key of
-[rendering.md R6](rendering.md#r6-shared-vendor-task-identity)), with an
-incoming edge from every producer of every `Artifact` sink's input and an
-outgoing edge to every `Artifact` sink.  This is
-[D2](schema.md#d2-artifact-writing)'s validators-gate-writes rule promoted
-platform-wide: when a policy fails, the failure cancels the render per
-[R8](rendering.md#r8-failure-semantics), no sink has run, the deploy tree
-is untouched, and the previous complete render is preserved.  The cost is a
-global synchronization point — no sink writes until the slowest producer
-platform-wide completes.  Sinks are cheap atomic writes, so the delay is
-negligible, and the benefit is categorical: a policy-violating resource
-never reaches the deploy tree, so a git checkout of a rendered platform
-that passed CI never contains a violation.
+**When the policy runs.**
 
-**Mechanism.**  A policy forbids a value by constraining a field to a
-conflicting string literal, following the repository's prior art
-(`cmd/holos/tests/cli/cue-vet.txt`,
-`secret: kind: "Forbidden. Use an ExternalSecret instead."`).  An explicit
-`_|_` also fails, but was rejected because its error —
-`explicit error (_|_ literal) in source` — names only the policy's source
-line and drops the resource path entirely, while a literal conflict names
-the full CUE path (file, GVK, namespace/name), both values, and both
-positions.  Optional-field constraints (`"v1/Secret"?:`) scope a policy to
-resources that are present without requiring any to exist.
+1. Every task of every selected component runs.  A failed task fails the
+   render as in [rendering.md R8](rendering.md#r8-failure-semantics).
+2. Holos holds each artifact in memory instead of writing it.
+3. Holos unifies each held file with the policy of its component.  It
+   collects the errors of all components and reports them together, sorted by
+   component.
+4. In a site with `cue.mod/holos.sum`, Holos compares the objects of the
+   components ([V2](#v2-duplicate-detection)).
+5. Holos writes the artifacts, prunes, and writes the manifest
+   ([manifest.md F8](manifest.md#f8-the-order-of-writes)).  The digests in
+   the manifest are those of the written bytes.  An entry names the task that
+   made the file, also when the policy changed it after that.
 
-Verification is a `holos render platform` concern.  `holos render
-component` renders one TaskSet without platform context and applies no
-platform policies; component-scoped validation remains the province of
-validator `Command` tasks
-([schema.md Task kinds](schema.md#task-kinds)).
+So the policy is not a node of the DAG, and no task can depend on it.  Holos
+holds the writes of every site with a v1beta1 platform, also of one without a
+policy.  Today it does so only for a site with `cue.mod/holos.sum`, and writes
+each artifact of another site when its sink runs.  When this is built, it replaces what R8 and
+F8 say about a sink that finished before the failure.
+
+Three things follow:
+
+- **A `Command` task that validates runs before the policy,** and does not
+  see what the policy adds.
+- **A task that depends on an `Artifact` task runs before the file is on
+  disk.**  It has to read the artifact's input and not the write-to
+  directory.
+- **"Writes no artifact" is about the write-to directory.**  The first pull
+  of a Helm chart fills the component's `vendor/` directory earlier, and what
+  a broken render left behind is cleaned up earlier.  If the disk fails
+  during step 5, some files are new and some are old, as today.
+
+The policy is not part of the identity of a task, so tasks with `dedupe`
+still share a run ([identity.md](identity.md)).
+
+**`holos render component` applies the policy of a v1beta1 component too,**
+and holds its writes in the same way, so both commands write the same
+artifacts.  For a `v1alpha5` or `v1alpha6` component it stays as it is.
+
+**A required policy.**  Each component of the platform has a `policyMode`:
+
+```cue
+package holos
+
+holos: spec: components: [string]: policyMode:     *"Required" | "Optional"
+holos: spec: components: "legacy-app": policyMode: "Optional"
+```
+
+The example starts with `holos:`.  Without it CUE makes a new field beside
+the platform, and nothing is required.
+
+- It is `"Required"` or `"Optional"`, and `"Optional"` when it is not set.
+  Holos refuses any other string.  There is no setting for the whole
+  platform, since a pattern sets all components as above.
+- **A required component without a rule stops the render** before any task
+  runs, and the error names every such component.  A policy without a rule,
+  such as `{}` or `{...}`, does not count.
+- **`"Optional"` allows a component to have no policy.**  It does not turn a
+  policy off.
+- **Holos refuses an unknown field in a component of the platform.**  Today
+  it ignores one, so a misspelled `policyMode` would require nothing.
+- A `v1alpha5` or `v1alpha6` component has no policy, so a required one stops
+  the render.  A disabled component is not checked.
+- With `--selector` only the selected components are checked, and old files
+  of the others stay as they are.  So CI renders the whole platform.
+- `holos render component` does not read the platform, so it cannot say that
+  a policy is missing.
+
+```go
+type Component struct {
+	// ... the fields of today.
+
+	// PolicyMode is "Required" or "Optional".  "Optional" when empty.
+	PolicyMode string `json:"policyMode,omitempty" yaml:"policyMode,omitempty"`
+}
+```
+
+The published CUE schema is made from the Go types, so it gets the fields of
+this chapter too.
+
+**A rule that selects nothing.**  In one component that is normal.  In the
+whole platform the name may be misspelled, so `holos render platform` says
+so.  It is not an error, since a rule such as "no `v1/Secret`" is right when
+it selects nothing:
+
+| In the policy | When nothing in the platform fits |
+| -- | -- |
+| a type other than `object` that no file has, such as `setings` or `objects` | warning |
+| an exact object or path, plain or in brackets | warning |
+| exact kinds with only `[_]` or regular expressions below | one line at the info level that lists them |
+| a regular expression or `[_]` | nothing |
+
+A file of another type that holds a Kubernetes object, in a component with
+`object` rules, gives a line at the info level too.  With `--selector` there
+is no warning.
 
 ### V4: Loader mechanics
 
-**Decision: the parent process loads every sink input from the artifact
-store once, after all producers complete; documents are split with a
-`yaml.v3` decode loop; the structure is built in Go maps, encoded into CUE,
-and unified with each policy package built by the existing `internal/cue`
-loader.**
+**Decision: Holos loads each object and each data file by itself, unifies it
+with what the policy has for its keys, and looks only at that value.  A file
+to which the policy adds nothing keeps its bytes.**
 
-- **Source** — the loader reads each `Artifact` sink's declared input from
-  the artifact store, not from files on disk: at the barrier node the deploy
-  tree has deliberately not been written ([V3](#v3-verification-policy)),
-  and the store bytes are exactly what the sinks will write.
-- **Directory artifacts** — a sink whose artifact is a directory
-  (`FileOrDirectoryPath`) is walked in the store: each file whose name ends
-  in `.yaml` or `.yml` loads under its own FilePath key, the sink's logical
-  path joined with the file's directory-relative path
-  ([V1](#v1-key-formats)); files with any other extension are ancillary
-  outputs, skipped and logged at debug level, never resources.  The
-  prefix-freedom rule ([V2](#v2-duplicate-detection)) guarantees the walk
-  of one sink cannot produce a key another sink also produces.
-- **Splitting** — each manifest file is split into documents with a
-  `gopkg.in/yaml.v3` `Decoder` loop, the multi-document behavior the
-  repository already depends on.  Empty and null documents are skipped.  A
-  document that is not a map, or that lacks `apiVersion`, `kind`, or
-  `metadata.name`, is an error naming the file path and document index.
-- **List flattening** — a document with `apiVersion: v1` and `kind: List`
-  is a wrapper `kubectl apply -f` accepts, not a resource: the loader
-  flattens it, treating each element of `items` exactly like a top-level
-  document — same required fields, same key derivation, same duplicate
-  detection ([V2](#v2-duplicate-detection)) — attributed as `document N
-  item M` in errors.  The wrapper itself never appears in the structure,
-  so a List cannot smuggle a resource past a policy.  Flattening is one
-  level: a `v1/List` nested inside another is an error.  Typed collections
-  (`kind: DeploymentList` and friends) are not flattened; they fail the
-  `metadata.name` requirement, and the error message for a kind ending in
-  `List` that carries `items` says to emit the items as separate documents
-  or a `v1/List`.  Rendered manifests SHOULD NOT emit wrappers at all —
-  multi-document YAML is the pattern's native shape — but a chart that
-  does must not break the round-trip, and must not bypass it either.
-- **CUE loading** — policy packages are built with `BuildInstance`
-  (`internal/cue/cue.go`), the same loader every other holos evaluation
-  uses.  `BuildInstance` serializes on `cueMutex` (`cue.go` lines 26–27),
-  which holos added when CUE evaluation was not safe for concurrent use;
-  CUE v0.18 lifts that limit, and the platform DAG compiles in goroutines
-  ([rendering.md R9](rendering.md#r9-parallel-compile)).  The load still
-  happens once, in the parent process, after the producer subgraph
-  completes: one evaluation, no contention, no extra process.
-- **Memory** — the artifact store already holds every rendered artifact in
-  memory (`MapStore`, `internal/artifact/artifact.go`); the decoded Go maps
-  and the CUE value roughly triple resident manifest bytes during
-  verification.  A large platform — say 5,000 resources averaging 4 KiB,
-  20 MiB of YAML — costs on the order of 100 MiB transiently, well inside
-  the memory envelope CUE evaluation already sets
-  (`internal/platform/platform.go` limits concurrency "due to CUE memory
-  usage concerns").  Partitioning the load per file would cap the footprint
-  but forecloses cross-file policies, which are the point of the round-trip,
-  so the whole structure loads in one evaluation.
+**Loading the policy.**
+
+- The policy stays out of the check for concrete values and out of the decode
+  of the `TaskSet`, since a rule such as `replicas: >=3` fails both.
+- Holos keeps no evaluated component in memory for it.  A CUE value that is
+  kept keeps the whole evaluated site: 910 MiB for 11 components in a trial,
+  against 17 without.  So the policy is copied into a small context of its
+  own.  An error still has to name the line of the site's file.  If a copy
+  cannot do that, the implementation unifies while the component is loaded, or
+  loads it again.
+
+**For each file of type `object`:**
+
+1. Read the file as a YAML stream or as JSON.
+2. Split each object with `items` whose kind ends in `List`, such as `v1/List`
+   or `v1/SecretList`, into its elements.  So no list hides an object from a
+   rule.  A list in a list stops the render.
+3. Make the two keys ([V1](#v1-key-formats)), and stop at a duplicate
+   ([V2](#v2-duplicate-detection)).  An object without `metadata.name`, such
+   as one with `generateName`, stops the render.
+4. Unify the object with what the policy has for its keys.  Holos does not
+   look at the rest of the policy, so a rule in brackets for an object
+   elsewhere does nothing.
+5. Stop on a conflict, on a value that is not concrete, and when a part of
+   the identity changed: the `apiVersion`, the kind, the namespace or the
+   name.
+
+`annotations: null` and `labels: null` in an object count as absent when the
+policy adds one.  Otherwise a rule that adds a label would conflict with
+them.
+
+**For each data file** Holos fills in `path`, `format` and `data`, unifies
+them with what the policy has for the type and the path, and stops in the
+same cases.
+
+**Writing.**
+
+- A file to which the policy adds nothing keeps its exact bytes.  Holos
+  decides that by the data, and not by CUE's `Equals`, which also sees hidden
+  fields and definitions.
+- **Holos changes no value that the policy does not name.**  A changed file is
+  read and written with `sigs.k8s.io/yaml`, the library of `kubectl`.  The
+  encoder of the `Resources` task damaged some strings in a trial.
+- A changed file loses its comments, the order of its fields and its
+  indentation.
+- A JSON file stays JSON, and a changed one is indented.
+
+**Errors.**  Each one has the component, the file, the object, the field, a
+text, and the line of the policy.
+
+- A missing value is named as such:
+  `spec.replicas is missing, and the policy needs >=3`.
+- CUE's line `errors in empty disjunction` is left out.  When two rules give
+  one field two defaults, the error names the lines of both.
+- **For a Secret, Holos prints the path, the line and the text of an
+  `error()`,** and never a message of CUE, which can hold the value.  Holos
+  knows only that a `v1/Secret` is secret.  A rule on another kind can print a
+  value of the file.
 
 ### V5: CLI surface
 
-**Decision: `holos show resources` renders the producer subgraph and prints
-the populated structure in yaml or json, taking the same selector flags as
-`holos show buildplans`.**
+**Decision: `holos show resources` prints what a policy is unified with.  It
+can come later than the policy.**
 
-The command joins `platform` and `buildplans` under `holos show`
-(`internal/cli/show.go`), with the flag conventions of `showBuildPlans`:
-`--format yaml|json` (default yaml), the component label selector flags
-from the shared platform flag set, and `--concurrency`.  It executes the
-producer subgraph — charts render, commands run — but stops at the barrier:
-no policies are applied and nothing is written.  The output is exactly the
-structure policies unify over, which makes the command the policy author's
-development loop:
+The command runs the tasks, stops before the policy, and prints each
+component: `object` by its two keys, and every other type by path with
+`path`, `format` and `data`.  It writes no file.  It has `--format` and the
+selectors of `holos show buildplans`.  With it an author can try a rule with
+`cue vet` and does not have to render each time.  Until then
+`holos render component` shows the same errors.
 
-```console
-$ holos show resources --format yaml > resources.yaml
-$ cue vet ./policy/no-secrets resources.yaml
-```
+The command prints every value, those of a Secret too, and its help says so.
 
-iterates on a policy against a captured render without re-rendering, and
-`holos show resources --selector app.holos.run/name=vault` scopes the view
-to one component's files while debugging a violation.
+`holos show buildplans` says that a component has a policy, and does not
+print the rules.
 
 ### V6: Unification by downstream modules
 
-**Decision: policies compose as ordinary CUE values.  A downstream module
-publishes constraint sets as mixin definitions over `#Resources`; a
-site-owned policy package imports and unifies them, and the platform
-declares only the site-owned package.**
+**Decision: a policy is an ordinary CUE value.  A module exports rules as a
+regular field, and never as a definition.  The site unifies the rules that
+it wants, and each package passes the policy on.**
 
-A security team's module exports a constraint set — the mixin-definition
-export of the [README layer model](README.md#design-inputs):
+A security team publishes a rule:
+
+```cue
+// example.com/security, policy.cue
+package security
+
+NoSecretData: object: ["v1/Secret"]: [_]: {
+	data?: [string]:       error("no data in Git, use an ExternalSecret")
+	stringData?: [string]: error("no data in Git, use an ExternalSecret")
+}
+```
+
+The site unifies it with a rule of its own:
+
+```cue
+// policy.cue of the site
+package holos
+
+import "example.com/security"
+
+_policy: security.NoSecretData & {
+	object: ["apps/v1/Deployment"]: [_]: spec: replicas: *2 | >=2
+}
+```
+
+**Why not a definition.**  A definition closes every struct that it names.
+With `#NoSecretData` instead, CUE refuses each field of the object that the
+rule does not name, such as `apiVersion`, and it refuses a second type beside
+`object`:
 
 ```cue
 package security
 
-import core "github.com/holos-run/holos/api/core/v1beta1"
-
-// #NoSecrets forbids v1/Secret in every rendered file.
-#NoSecrets: core.#Resources
-#NoSecrets: [_]: "v1/Secret"?: [_]: kind: "Forbidden: use ExternalSecret instead"
-```
-
-The platform's policy package adopts it, and may unify several such
-mixins into one `resources` value:
-
-```cue
-package policy
-
-import "example.com/security@v1"
-
-resources: security.#NoSecrets
-```
-
-Verified with `cue vet`: the three sources — the mixin definition, the
-site adoption, and the loaded data — unify into the same conflict error a
-locally-authored policy produces, with all three positions cited.  This
-composition is the hook the later phases build on: Phase 5 role-layer
-transformations receive the same structure through the same unification
-seam, and the three-module composition (platform, distribution, security)
-demonstrated in [use-case.md](use-case.md) is this decision exercised
-across module boundaries.  The distribution of such modules is
-[modules.md](modules.md)'s subject.
-
-## Worked example: forbid v1/Secret platform-wide
-
-The policy package, declared as `spec: policies: "no-secrets": path:
-"./policy/no-secrets"`:
-
-```cue
-// policy/no-secrets/policy.cue
-package policy
-
-// Unifies over every rendered file.  Any v1/Secret's kind field conflicts
-// with the literal below, failing the render with an error that names the
-// file, GVK, and namespace/name.
-resources: [_]: "v1/Secret"?: [_]: kind: "Forbidden: use ExternalSecret instead"
-```
-
-A component renders a chart that emits a Secret.  After the producer
-subgraph completes, the loader populates the structure (shown as CUE for
-illustration; holos builds it in memory):
-
-```cue
-resources: "deploy/components/vault/vault.gen.yaml": {
-	"apps/v1/Deployment": "vault/vault": {
-		apiVersion: "apps/v1"
-		kind:       "Deployment"
-		metadata: {name: "vault", namespace: "vault"}
-		spec: replicas: 1
-	}
-	"v1/Secret": "vault/vault-unseal": {
-		apiVersion: "v1"
-		kind:       "Secret"
-		metadata: {name: "vault-unseal", namespace: "vault"}
-	}
+#NoSecretData: object: ["v1/Secret"]: [_]: {
+	data?: [string]: error("no data in Git, use an ExternalSecret")
 }
 ```
 
-Unifying the policy over the structure — reproducible today with
-`cue vet ./policy/no-secrets resources.cue` against the data above — yields
-the conflict, and the render fails before any sink runs:
-
-```console
-$ holos render platform
-error: policy no-secrets: resources."deploy/components/vault/vault.gen.yaml"."v1/Secret"."vault/vault-unseal".kind: conflicting values "Forbidden: use ExternalSecret instead" and "Secret":
-    ./policy/no-secrets/policy.cue:7:42
-exit status 1
+```
+object."v1/Secret"."vault/vault".apiVersion: field not allowed
 ```
 
-Every element of the error contract is present: the file path
-(`deploy/components/vault/vault.gen.yaml`), the GVK (`v1/Secret`), the
-namespace/name (`vault/vault-unseal`), both conflicting values, and the
-policy source position — all carried by the CUE conflict error itself,
-because the key formats of [V1](#v1-key-formats) put the address *in the
-path*.  The policy's source position is cited; the resource side carries no
-file position because the structure is built from memory, which is why the
-error message is prefixed with the policy name.  The compliant remainder of
-the platform renders unchanged once the Secret is replaced: the same
-policy, vetted against the structure with the Secret removed, evaluates
-cleanly (verified with `cue vet`, exit 0).
+**How a site gives the policy.**  The shape of a package gets the field
+`policy` and always sets `spec.policy` from it, also when it is empty:
 
-## A public API with compatibility expectations
+```cue
+package shape
 
-The `#Resources` structure is a public API for platform engineers, on the
-same tier as the TaskSet schema: policies, mixin modules, and downstream
-tooling are written against it, and they must keep evaluating for the life
-of v1beta1.  Concretely:
+#Component: {
+	policy: {...}
 
-- The three-level shape and the key formats of [V1](#v1-key-formats) are
-  frozen for v1beta1.  No level is inserted, removed, or reordered; key
-  formats do not change.
-- Resource bodies remain verbatim and open.  Holos never rewrites, defaults,
-  or prunes fields of a loaded resource; a policy written against any body
-  field keeps seeing what the manifest says.
-- Extensions are additive and arrive only in new key spaces (for example, a
-  future metadata level under a reserved key) with a design revision to
-  this chapter; a policy that matches with `[_]` patterns and optional
-  fields is forward-compatible by construction.
-- The duplicate-detection ([V2](#v2-duplicate-detection)) and
-  fail-before-write ([V3](#v3-verification-policy)) guarantees are part of
-  the contract: tooling may assume a deploy tree produced by a successful
-  `holos render platform` satisfied every declared policy.
+	taskSet: spec: "policy": policy
+}
+```
 
-A breaking change to any of these requires a new API version, exactly as it
-would for the core schema.
+A package that set it only inside `if policy != _|_` would drop a policy that
+CUE cannot decide, such as one with a misspelled reference, and the render
+would pass.
+
+- A site sets the policy where it makes its components, such as
+  `_foundation: config: components: [string]: policy: _policy`.
+- A component without a package, or a site that wants no help from one, sets
+  `holos: spec: policy: _policy`.
+- A package that does not pass the policy on is trusted to have a reason.  A
+  site that wants to hear of it sets `policyMode: "Required"`
+  ([V3](#v3-the-policy-of-a-taskset)).
+- A package adds no rule of its own at first, since a site could not take it
+  away.
+
+## The fields of a package, by stage
+
+`constraints` and `policy` have the same keys and different jobs:
+
+| Stage | Field | Intent | Can it change a value that the package set? |
+| -- | -- | -- | -- |
+| 1 | `config` | set what the package offers as a parameter | yes, through the parameter |
+| 2 | `constraints` | add to or check chosen objects before anything else changes them | no, a conflict stops the render |
+| 3 | `annotations` | fill in a default for the component where neither the object nor its constraint has one | no |
+| 4 | `patches` | override what the package made, with Kustomize | yes |
+| 5 | the caller's steps, with `artifactProducer: "Caller"` | any other step on the sliced files | yes |
+| 6 | `policy` | have the last word on every final file, whatever made it | no, a conflict stops the render |
+
+A `Command` task that validates runs before stage 6, and does not see what
+the policy adds.
+
+Use `policy` for what must be true of the committed file.  Use `constraints`
+to give one object its own value before `annotations` and the patches.  A
+sync wave is one: the package puts the wave of the component on each object
+that has none, so a policy with another wave would conflict.
+
+## How to write a policy
+
+**Always use brackets,** also for an exact name.  A key in brackets is a CUE
+pattern, which makes no field of its own.  A plain key makes one in every
+component.  CUE evaluates it there, and with a rule such as `>=3`, which has
+no concrete value, `cue export` of the component fails:
+
+```cue
+package holos
+
+// Good.  cue export passes.
+_good: ["apps/v1/Deployment"]: ["kube-system/coredns"]: spec: replicas: >=3
+
+// Works in Holos, but cue export of the component fails.
+_plain: "apps/v1/Deployment": "kube-system/coredns": spec: replicas: >=3
+```
+
+**Use `error()` to forbid something.**  It is the one form for it.  The error
+has the field, the text and the line of the policy:
+
+```cue
+package holos
+
+_policy: object: ["v1/Secret"]: [_]: kind: error("use an ExternalSecret")
+```
+
+A string that conflicts, such as `data?: [string]: "Forbidden"`, stops the
+render too.  But CUE's message has both values then, the one from the file
+too.  Holos leaves that message out only for a Secret
+([V4](#v4-loader-mechanics)), and `cue vet` for none.
+
+**Use `field?:` to check a field that may be absent, and `field:` to add
+it.**
+
+```cue
+package holos
+
+_policy: object: ["apps/v1/Deployment"]: [_]: {
+	// Checked only where the object has it.
+	spec: paused?: false
+	// Added where the object has none.
+	metadata: labels: team: *"platform" | string
+}
+```
+
+**Give a field one default.**  Two rules with two defaults for the same field
+leave it without a value, and the render stops.  A narrower rule sets a fixed
+value instead:
+
+```cue
+package holos
+
+_policy: object: ["apps/v1/Deployment"]: {
+	[_]: spec: replicas:                     *2 | >=2
+	["kube-system/coredns"]: spec: replicas: 3
+}
+```
+
+**Use `...` in a rule for a list.**  `containers: [{...}]` fits only a list
+with one container.  This rule is for every container:
+
+```cue
+package holos
+
+_pinned: [...{image: =~"@sha256:[0-9a-f]{64}$" | error("pin the image by digest"), ...}]
+
+_policy: object: [=~"^apps/v1/(Deployment|DaemonSet|StatefulSet)$"]: [_]: spec: template: spec: {
+	containers:      _pinned
+	initContainers?: _pinned
+}
+```
+
+**Leave out a component or an object with `!=`.**
+
+```cue
+package holos
+
+// Every component but one gets the policy.
+components: [!="legacy-app"]: policy: _policy
+
+_policy: {
+	// Every Deployment but one.
+	object: ["apps/v1/Deployment"]: [!="kube-system/coredns"]: spec: replicas: >=2
+}
+```
+
+**The order for a site that starts:**
+
+1. Raise Holos to a version that has the policy.
+2. Raise the shared module and the packages.
+3. Render, and see no difference.
+4. Add one rule, render, and read the difference.
+5. Set `policyMode: "Required"` last.
+
+## Worked example: no Secret in Git
+
+A site forbids every Secret:
+
+```cue
+package holos
+
+_policy: object: {
+	["v1/Secret"]: [_]: kind: error("use an ExternalSecret")
+	["apps/v1/Deployment"]: [_]: spec: replicas: *2 | >=2
+}
+
+holos: spec: policy: _policy
+```
+
+The component `vault` renders a chart.  Its final file has two objects:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault
+  namespace: vault
+spec:
+  paused: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vault-unseal
+  namespace: vault
+data:
+  key: ZXhhbXBsZQ==
+```
+
+The Deployment has no replicas, so the policy adds `replicas: 2`.  The Secret
+conflicts with the policy.  So the render fails and writes no artifact, and
+the file on disk keeps its old content.  The error has these parts, and the
+code decides their exact form:
+
+```
+component vault: components/vault/vault.gen.yaml: v1/Secret vault/vault-unseal: kind: use an ExternalSecret:
+    ./policy.cue:4:28
+```
+
+The value of the Secret is not in it.  After the chart is changed to write no
+Secret, the render passes, and the file has the Deployment with
+`replicas: 2`.
+
+## What a site can rely on
+
+- **Holos changes a file only by unification with the policy.**  A value that
+  the policy does not name stays as it is.
+- **Each artifact that a successful `holos render platform` wrote satisfies
+  the policy of its component.**  A render that fails writes no artifact.
+- **The first keys stay.**  `object` with the two keys of
+  [V1](#v1-key-formats), and `path`, `format` and `data` for any other type.
+  Later versions may add a field beside `data`.
+- **An older Holos refuses a `TaskSet` with `spec.policy`,** so it never
+  renders without the policy.  It ignores `policyMode`.  A package that has
+  the field always sets `spec.policy`, so a site raises Holos before it takes
+  such a package, also when it wants no policy.
