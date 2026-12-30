@@ -527,14 +527,28 @@ nonzero naming the failed task's canonical ID.**
 
 Compile errors ([R4](#r4-error-propagation)) and task failures get the
 same treatment: the errgroup's context cancellation stops the world,
-exactly as `Compile()` and `Build` already fail today.  Final artifacts
-written by sinks that completed before the failure remain on disk;
-artifacts whose sinks never ran are absent; and no sink is ever partially
-written, because `Artifact` sinks write atomically.  The write algorithm
-is normative — today's store writes in place (`(*MapStore).Save` in
-[`internal/artifact/artifact.go`](../../../internal/artifact/artifact.go),
-lines 73–113, calls `os.WriteFile` on the destination), so Phase 2 must
-change it, not inherit it.  A sink materializes the artifact at a
+exactly as `Compile()` and `Build` already fail today.
+
+**A render that fails writes no artifact.**  An `Artifact` sink holds its
+artifact in memory: the final path, whether it is a directory, and the files
+with their bytes.  Holos writes the held bytes only after every task of every
+selected component succeeded.  This holds for each site with a v1beta1
+platform, its v1alpha5 and v1alpha6 components included, and for a v1beta1
+component in `holos render component`.  Three things follow:
+
+- **A task that depends on an `Artifact` task runs before the file is on
+  disk.**  It has to read the artifact's input, not the write-to directory.
+- **The rule is about the write-to directory.**  Two things still happen
+  before the last task succeeded: the first pull of a Helm chart fills the
+  component's `vendor/` directory, and the recovery below cleans up what a
+  broken render left behind.
+- **A write that fails, such as on a full disk, stops the render half way.**
+  Some artifacts are then new and some are old, but none is partly written.
+
+`holos render component` of a v1alpha5 or v1alpha6 component by itself
+writes as it did before v1beta1.
+
+The write algorithm is normative.  Holos materializes the artifact at a
 temporary path under the write-to directory (same filesystem, so rename
 cannot degrade to a copy), then promotes it with `rename(2)`; for a file
 artifact the rename atomically replaces any existing file.  POSIX offers
@@ -549,8 +563,10 @@ so the last complete render is never destroyed: a render that finds
 `<dest>` missing with `<dest>.holos-old` present MUST restore the old tree
 by renaming it back before executing; leftover `.holos-new` paths are
 always deleted, and a `.holos-old` path is deleted only while `<dest>`
-exists.  Pruning and the manifest come last: only after every task
-succeeds does holos prune, then write `holos.manifest.json`, then its
+exists.  The files of a v1alpha5 or v1alpha6 component are written in place
+instead, since such components share directories
+([rendering-migration.md](rendering-migration.md)).  Pruning and the manifest
+come last: only after every artifact is written does holos prune, then write `holos.manifest.json`, then its
 sidecar, so a failed render leaves the previous manifest
 ([manifest.md F8](manifest.md#f8-the-order-of-writes)).
 Continue-on-error scheduling of independent subgraphs is
@@ -561,8 +577,8 @@ as an explicit opt-in; fail-fast stays the default.
 
 ### Step 6: the result
 
-When the graph completes, every component's resources are rendered and
-written under the write-to directory.  The parent assembles the complete
+When the graph completes, every component's resources are rendered, and holos
+writes them under the write-to directory.  The parent assembles the complete
 listing of rendered resources organized by **Profile, Role, and Component**:
 the component labels injected at compile time (`ComponentLabelsTag`, carried
 on each TaskSet's `metadata.labels` per
@@ -572,9 +588,8 @@ fold over TaskSet metadata — the Go tooling still knows nothing of profiles
 and roles structurally, honoring the
 [layer-model normative rule](README.md#normative-the-go-tooling-knows-only-platform--component).
 The policy of [resources.md](resources.md) is designed and not built yet.
-With it, holos holds every artifact until all tasks have passed, unifies each
-file with the policy of its component, and only then writes
-([V3](resources.md#v3-the-policy-of-a-taskset)).  The files written are listed
+With it, holos unifies each held file with the policy of its component before
+it writes ([V3](resources.md#v3-the-policy-of-a-taskset)).  The files written are listed
 in `holos.manifest.json` ([manifest.md](manifest.md)), with the identity of
 the task that produced each.  Tasks with the same identity already share
 one run within a render ([identity.md](identity.md)); a cache across
@@ -694,9 +709,11 @@ left open or which the implementation forced:
   the size of the platform, not only with `--concurrency`.
 - **Output.**  Each component's command stderr goes to the parent's stderr
   one whole line at a time, prefixed with its component key.  A disabled
-  component, or one with no tasks, is not reported rendered.  The time in
+  component, or one with no tasks, is not reported rendered.  Holos logs
+  "rendered `<component>`" after it wrote the component's artifacts, so a
+  render that fails in a task logs none.  The time in
   "rendered `<component>` in `<duration>`" starts when the component's
-  first node runs, so it is
+  first node runs and ends when its last node completes, so it is
   the component's own work, not the compile phase every component shares.
   The render ends with one line, `rendered platform: <n> tasks, <m> ran,
   <k> reused a run, in <duration>`, where `<n>` counts every node of the

@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
-	"slices"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +12,7 @@ import (
 	"github.com/holos-run/holos/internal/component/v1alpha6"
 	v1beta1 "github.com/holos-run/holos/internal/component/v1beta1"
 	"github.com/holos-run/holos/internal/dag"
+	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/logger"
 )
@@ -30,6 +31,8 @@ type unit struct {
 	// the wait for a worker.
 	startOnce sync.Once
 	start     time.Time
+	// duration is the time from start until the last node completed.
+	duration time.Duration
 
 	// taskSet is set for a v1beta1 component.
 	taskSet *v1beta1.TaskSet
@@ -49,8 +52,6 @@ type unit struct {
 
 	// sinks holds the absolute final paths of the component's Artifact sinks.
 	sinks []string
-	// artifacts describes each Artifact sink by its absolute final path.
-	artifacts map[string]sinkInfo
 	// outputs maps each store output path to the name of the task producing
 	// it, so a manifest entry names the producer of the file a sink wrote
 	// (manifest.md F4).
@@ -61,11 +62,10 @@ type unit struct {
 	remaining atomic.Int64
 
 	mu sync.Mutex
-	// written records the absolute final path of every artifact the
-	// component wrote: the path of each v1beta1 Artifact sink, and each
-	// file an opaque node wrote.  It is the seam for holos.manifest.json and
-	// pruning (manifest.md F4, F7).
-	written []string
+	// held holds the final artifact files of an opaque node, by path relative
+	// to the write-to directory, until every task of the render succeeded.
+	// The taskSet holds those of a v1beta1 component.
+	held map[string][]byte
 }
 
 // name returns the metadata.name of the TaskSet or BuildPlan, which names the
@@ -83,25 +83,40 @@ func (u *unit) name() string {
 	return ""
 }
 
-// Written returns the absolute final paths the component wrote, sorted, each
-// once.
-func (u *unit) Written() []string {
+// hold holds final artifact files of an opaque node until [unit.write].  An
+// opaque node may save a file twice, with the same bytes.
+func (u *unit) hold(files map[string][]byte) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return slices.Compact(slices.Sorted(slices.Values(u.written)))
+	if u.held == nil {
+		u.held = make(map[string][]byte)
+	}
+	maps.Copy(u.held, files)
 }
 
-// recordWrite records a final artifact path written by a sink or a file
-// written by an opaque node.  An opaque node that saves a file twice records
-// it twice; [unit.Written] removes the duplicates.
-func (u *unit) recordWrite(path string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.written = append(u.written, path)
+// write writes the artifacts the component holds, then logs that it rendered,
+// unless it is disabled or has no nodes: a component that ran nothing is not
+// reported rendered.  Call it only after every task of the render succeeded.
+func (u *unit) write(ctx context.Context) error {
+	var err error
+	if u.taskSet != nil {
+		err = u.taskSet.WriteHeld(ctx)
+	} else {
+		err = writeLegacy(u.opts.AbsWriteTo(), u.held)
+	}
+	if err != nil {
+		return errors.Format("component %s: %w", u.key, err)
+	}
+	if u.disabled || u.nodes == 0 {
+		return nil
+	}
+	msg := fmt.Sprintf("rendered %s in %s", u.describe, u.duration)
+	logger.FromContext(ctx).InfoContext(ctx, msg, "key", u.key, "duration", u.duration)
+	return nil
 }
 
-// node wraps the run of one of the unit's graph nodes, so the unit reports
-// itself rendered when its last node completes.
+// node wraps the run of one of the unit's graph nodes, so the unit flushes its
+// stderr and takes its duration when its last node completes.
 func (u *unit) node(run dag.RunFunc) dag.RunFunc {
 	u.nodes++
 	u.remaining.Add(1)
@@ -111,21 +126,9 @@ func (u *unit) node(run dag.RunFunc) dag.RunFunc {
 			return err
 		}
 		if u.remaining.Add(-1) == 0 {
-			u.finish(ctx)
+			u.stderr.Flush()
+			u.duration = time.Since(u.start)
 		}
 		return nil
 	}
-}
-
-// finish flushes the unit's stderr and logs that the component rendered,
-// unless it is disabled or has no nodes: a component that ran nothing is not
-// reported rendered.
-func (u *unit) finish(ctx context.Context) {
-	u.stderr.Flush()
-	if u.disabled || u.start.IsZero() {
-		return
-	}
-	duration := time.Since(u.start)
-	msg := fmt.Sprintf("rendered %s in %s", u.describe, duration)
-	logger.FromContext(ctx).InfoContext(ctx, msg, "key", u.key, "duration", duration)
 }

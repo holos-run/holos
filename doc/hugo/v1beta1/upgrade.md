@@ -747,9 +747,9 @@ deploy/holos.manifest.json.sha256 linguist-generated
 
 ## Pruning
 
-After all tasks succeed, holos deletes each file that the previous manifest
+After all tasks succeed, holos writes the rendered files, then deletes each file that the previous manifest
 lists for a selected component and that this render does not write.  Then it
-removes the directories that are empty.  A failed render prunes nothing.  The
+removes the directories that are empty.  A render in which a task fails writes and prunes nothing.  The
 last line counts the pruned files:
 
 ```text

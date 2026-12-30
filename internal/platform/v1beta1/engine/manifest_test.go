@@ -85,15 +85,11 @@ func TestProducer(t *testing.T) {
 // TestEntriesRejectBadPath checks that a file the manifest cannot list
 // fails the render (manifest.md F3).
 func TestEntriesRejectBadPath(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "art")
-	require.NoError(t, os.MkdirAll(dest, 0o777))
-	require.NoError(t, os.WriteFile(filepath.Join(dest, "back\\slash.yaml"), nil, 0o666))
-	u := &unit{key: "c", artifacts: map[string]sinkInfo{dest: {id: "c:deploy", input: "art"}}, outputs: map[string]string{}}
-	u.taskSet = &v1beta1.TaskSet{}
-	u.recordWrite(dest)
+	u := directoryUnit(t, t.TempDir(), "c", "art", "")
+	require.NoError(t, u.opts.Store.Set("out/back\\slash.yaml", nil))
+	require.NoError(t, u.taskSet.Runner("deploy", v1beta1.TaskEnv{})(t.Context()))
 	e := &engine{}
-	_, _, err := e.entries(dir, []*unit{u})
+	_, _, err := e.entries([]*unit{u})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "task c:deploy")
 	assert.Contains(t, err.Error(), "backslash")

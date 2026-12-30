@@ -121,7 +121,8 @@ description: "holos renders Kubernetes manifests from CUE. A v1beta1 platform re
 <span class="c-tool">-&gt; manifest.Lock</span>      flock on the write-to dir     <span class="c-dim">manifest/lock.go:54</span>
 <span class="c-tool">-&gt; readPrevious</span>       previous holos.manifest.json  <span class="c-dim">engine/manifest.go:69</span>
 <span class="c-tool">-&gt; merge</span>              one graph, canonical IDs      <span class="c-dim">engine/merge.go:53</span>
-<span class="c-tool">-&gt; run</span>                dag.Graph.Run                 <span class="c-ok">rendered &lt;component&gt; in ...</span>
+<span class="c-tool">-&gt; run</span>                dag.Graph.Run, sinks hold     <span class="c-dim">engine/engine.go</span>
+<span class="c-tool">-&gt; unit.write</span>         write the held artifacts      <span class="c-ok">rendered &lt;component&gt; in ...</span>
 <span class="c-tool">-&gt; writeManifest</span>      prune, manifest, sidecar      <span class="c-dim">engine/manifest.go:95</span>
 <span class="c-ok">rendered platform: N tasks, M ran, K reused a run, in 1.2s</span></div>
   </div>

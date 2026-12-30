@@ -390,7 +390,7 @@ func TestLegacyStoreSharedDirectory(t *testing.T) {
 	})
 	writeTo := filepath.Join(root, "deploy")
 
-	// A save into a build temp directory passes through, unrecorded.
+	// A save into a build temp directory passes through, and is not held.
 	temp := t.TempDir()
 	require.NoError(t, project.opts.Store.Save(temp, "resources.yaml"))
 	assert.FileExists(t, filepath.Join(temp, "resources.yaml"))
@@ -400,18 +400,33 @@ func TestLegacyStoreSharedDirectory(t *testing.T) {
 	// A component may write its own file again.
 	require.NoError(t, project.opts.Store.Save(writeTo, "projects/x/sa.yaml"))
 
+	// Save holds the files, and the write leaves those of the other component.
+	assert.NoDirExists(t, writeTo)
+	assert.Equal(t, map[string][]byte{
+		"projects/x/namespace.yaml": []byte("ns\n"),
+		"projects/x/sa.yaml":        []byte("sa\n"),
+	}, project.held)
+	assert.Equal(t, map[string][]byte{"projects/x/authz.yaml": []byte("authz\n")}, planboard.held)
+	require.NoError(t, project.write(t.Context()))
+	require.NoError(t, planboard.write(t.Context()))
+
 	for file, want := range map[string]string{"namespace.yaml": "ns\n", "sa.yaml": "sa\n", "authz.yaml": "authz\n"} {
 		data, err := os.ReadFile(filepath.Join(writeTo, "projects/x", file))
 		require.NoError(t, err)
 		assert.Equal(t, want, string(data))
 	}
 	assert.NoFileExists(t, filepath.Join(writeTo, "projects/y/other.yaml"))
-	assert.Equal(t, []string{
-		filepath.Join(writeTo, "projects/x/namespace.yaml"),
-		filepath.Join(writeTo, "projects/x/sa.yaml"),
-	}, project.Written())
-	assert.Equal(t, []string{filepath.Join(writeTo, "projects/x/authz.yaml")}, planboard.Written())
-	assert.NotContains(t, project.Written(), filepath.Join(temp, "resources.yaml"))
+}
+
+// TestLegacyStoreUncleanPath checks that a file keeps its bytes when its store
+// path is not clean.
+func TestLegacyStoreUncleanPath(t *testing.T) {
+	root := t.TempDir()
+	u := legacyUnit(t, &engine{}, root, "c", map[string]string{"./a.yaml": "a\n", "dir//b.yaml": "b\n"})
+	writeTo := filepath.Join(root, "deploy")
+	require.NoError(t, u.opts.Store.Save(writeTo, "./a.yaml"))
+	require.NoError(t, u.opts.Store.Save(writeTo, "dir"))
+	assert.Equal(t, map[string][]byte{"a.yaml": []byte("a\n"), "dir/b.yaml": []byte("b\n")}, u.held)
 }
 
 func TestLegacyStoreCollision(t *testing.T) {
@@ -424,11 +439,7 @@ func TestLegacyStoreCollision(t *testing.T) {
 	require.NoError(t, b.opts.Store.Save(writeTo, "shared"))
 	err := a.opts.Store.Save(writeTo, "shared/same.yaml")
 	assert.ErrorContains(t, err, "artifact file shared/same.yaml: written by render component a and render component b")
-	// The second writer overwrote nothing and recorded nothing.
-	data, err := os.ReadFile(filepath.Join(writeTo, "shared/same.yaml"))
-	require.NoError(t, err)
-	assert.Equal(t, "b\n", string(data))
-	assert.Empty(t, a.Written())
+	assert.Empty(t, a.held)
 }
 
 // TestWrittenFilesFileDirectoryClash checks that a file one component writes

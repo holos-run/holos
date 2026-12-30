@@ -121,7 +121,7 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
       <tr><td><code>Kustomize</code></td><td>1 or more</td><td>required</td><td><code>kustomize()</code> runs <code>kubectl kustomize</code> in a private temp dir (<code>task.go:177</code>).</td></tr>
       <tr><td><code>Join</code></td><td>1 or more</td><td>required</td><td><code>join()</code> concatenates inputs with <code>join.separator</code> (<code>task.go:231</code>).</td></tr>
       <tr><td><code>Command</code></td><td>0 or more</td><td>required when <code>isStdoutOutput</code></td><td><code>command()</code> executes <code>args</code> with the platform root as working directory (<code>task.go:266</code>).</td></tr>
-      <tr><td><code>Artifact</code></td><td>exactly 1</td><td>forbidden</td><td><code>artifact()</code> writes the input to the write-to directory atomically (<code>sink.go:35</code>).</td></tr>
+      <tr><td><code>Artifact</code></td><td>exactly 1</td><td>forbidden</td><td><code>artifact()</code> holds the input as a <code>HeldArtifact</code>. <code>TaskSet.WriteHeld</code> writes it atomically once every task succeeded (<code>sink.go</code>).</td></tr>
     </tbody>
   </table></div>
   <p>A <code>Command</code> with an output generates or transforms. A <code>Command</code> with only
@@ -209,8 +209,7 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
   <h2 id="runners">Task runners</h2>
   <p><code>TaskSet.Runner(name, env)</code> (<code>task.go:38</code>) returns a closure for the DAG
   scheduler. <code>TaskEnv</code> is the seam for the platform engine: <code>ID</code> names the task in
-  messages, <code>ChartDir</code> overrides the Helm chart path, and <code>OnWrite</code> records each
-  final path for the manifest. The zero value runs the task as <code>holos render component</code>
+  messages, and <code>ChartDir</code> overrides the Helm chart path. The zero value runs the task as <code>holos render component</code>
   does.</p>
   <dl class="kv">
     <dt>Resources</dt><dd>Iterates kinds with <code>slices.Sorted(maps.Keys(...))</code>, then labels within each kind the same way, and encodes each resource as one YAML document (<code>task.go:140</code>). The output bytes are identical on every run, whatever Go's map order. Byte-stable output matters for the computed identity of a downstream task.</dd>
@@ -240,8 +239,10 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
   pulls</a>.</p>
 
   <h2 id="sink">Atomic sinks</h2>
-  <p>The <code>Artifact</code> task writes its single input to <code>SinkPath</code>: the
-  <code>artifact.path</code>, or the input path when empty, under the write-to directory. A reader of
+  <p>The <code>Artifact</code> task holds its single input in memory as a <code>HeldArtifact</code>.
+  Once every task of the render succeeded, <code>TaskSet.WriteHeld</code> writes it to
+  <code>SinkPath</code>: the <code>artifact.path</code>, or the input path when empty, under the write-to
+  directory. A render in which a task fails writes no artifact. A reader of
   the write-to directory, such as Argo CD watching a Git checkout, never sees a half-written file.
   Rule R8 of <code>doc/design/v1beta1/rendering.md</code> defines the sequence.</p>
   <ul class="feature-list">
@@ -296,10 +297,10 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
   any task runs: <code>TaskSet.RecoverSinks</code> for a single component, <code>engine.recover</code>
   for a platform. It never deletes <code>dest.holos-old</code> while <code>dest</code> is missing, so
   the last complete render survives any crash. An empty directory input written in place removes
-  <code>dest</code>, as it did before writes were atomic (<code>sink.go:68</code>).</p>
+  <code>dest</code>, as it did before writes were atomic.</p>
   <div class="callout warn">
     <div class="co-title">△ Caveat</div>
-    <p><code>artifactDir</code> lists directory inputs through the store's <code>Keys</code> method. A
+    <p>The <code>Artifact</code> task lists directory inputs through the store's <code>Keys</code> method. A
     store that does not implement it fails with <code>store does not list its paths</code>. The default
     <code>artifact.MapStore</code> implements it.</p>
   </div>
@@ -312,7 +313,7 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
     <li><b>Resolve paths</b> <code>RelWriteTo</code> (<code>writeto.go:16</code>) makes an absolute <code>--write-to</code> relative to the platform root, so <code>AbsWriteTo</code> resolves it back to itself. The engine calls the same function, so both paths agree on the directory. A <code>holos.render</code> temp dir becomes the build context <code>tempDir</code>.</li>
     <li><b>Evaluate</b> <code>Component.BuildPlan</code> (<code>component.go:114</code>) adds the <code>--inject</code> tags, the component tags and the build context tag, and builds the CUE instance. It passes the <code>holos_component_key</code> tag variable only when <code>opts.ComponentKey</code> is set, which <code>renderBeta1</code> does not do. The scaffold's default <code>no-key</code> applies unless <code>--inject</code> sets the tag.</li>
     <li><b>Check and load</b> <code>CheckTypeMeta</code>, then <code>TaskSet.Load</code>.</li>
-    <li><b>Build</b> <code>TaskSet.Build</code> (<code>v1beta1.go:106</code>) calls <code>Graph(false)</code>, <code>LoadFiles</code> and <code>RecoverSinks</code>, schedules the tasks into a <code>dag.Graph</code>, and runs it with <code>Opts.Concurrency</code>. Each task ID is <code>&lt;leaf&gt;:&lt;name&gt;/&lt;task&gt;</code> for log and error messages.</li>
+    <li><b>Build</b> <code>TaskSet.Build</code> (<code>v1beta1.go:106</code>) calls <code>Graph(false)</code>, <code>LoadFiles</code> and <code>RecoverSinks</code>, schedules the tasks into a <code>dag.Graph</code>, and runs it with <code>Opts.Concurrency</code>. Then <code>WriteHeld</code> writes the artifacts. Each task ID is <code>&lt;leaf&gt;:&lt;name&gt;/&lt;task&gt;</code> for log and error messages.</li>
   </ol>
   <p>A canonical <code>dependsOn</code> key fails here with <code>canonical task ids are not supported by
   intra-component execution</code>. Only the platform engine can resolve a task of another

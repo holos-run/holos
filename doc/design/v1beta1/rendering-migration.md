@@ -69,13 +69,14 @@ declare the same or overlapping paths.  A real collision is caught per file
 instead.  The engine gives each opaque node an artifact store whose `Save`
 into the write-to directory, the only write a v1alpha5 or v1alpha6 build
 makes there, lists the files the artifact writes, claims each one for the
-component in a platform-wide record of the render, then delegates to the
-store's own `Save`, so the bytes, modes and errors are those of 0.106.0.  A
-claim fails the render, naming both components and a colliding file, when
-another component already wrote the file in the render, wrote a file at a
-path the artifact needs as a directory, or wrote a file under a path the
-artifact writes as a file; the second component then writes none of that
-artifact's files.  A component writing one file twice, from two artifacts
-of its own store, is not a collision.  The files claimed are the component's written list, the record
+component in a platform-wide record of the render, and holds them until every
+task of the render succeeded
+([rendering.md R8](rendering.md#r8-failure-semantics)).  Holos then writes
+the files in place, as the store's own `Save` does, so the bytes and modes are
+those of 0.106.0.  A claim fails the render, naming both components and a colliding file, when
+another component already claimed the file in the render, claimed a file at a
+path the artifact needs as a directory, or claimed a file under a path the
+artifact writes as a file; the render then writes nothing.  A component writing one file twice, from two artifacts
+of its own store, is not a collision.  The files claimed are the ones the component holds, the record
 its `holos.manifest.json` entries come from
 ([manifest.md F4](manifest.md#f4-entries)).

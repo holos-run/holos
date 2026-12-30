@@ -56,7 +56,8 @@ type ManifestEntry struct {
 	// Component is the key of the component instance that rendered the
 	// file, as the platform's spec.components names it (schema.md D3).
 	Component string `json:"component" yaml:"component"`
-	// Task is the canonical ID of the task that produced the file's bytes.
+	// Task is the canonical ID of the task that produced the file.  A policy
+	// may have changed the bytes after it (resources.md).
 	// Empty for an opaque node (F4).
 	Task string `json:"task,omitempty" yaml:"task,omitempty"`
 	// Identity is the identity of that task (identity.md I1), or its user
@@ -147,8 +148,10 @@ node carries the component only.**
 
 - **v1beta1.**  `task` is the canonical ID
   ([D3](schema.md#d3-task-naming-and-namespacing)) of the task whose
-  output the `Artifact` sink wrote: the producer of the sink's input, not
-  the sink, which copies bytes and runs alone.  Each file names its own
+  output the `Artifact` sink holds: the producer of the sink's input, not
+  the sink, which copies bytes and runs alone.  The policy of
+  [resources.md](resources.md) may change the bytes after that task, and the
+  entry still names the task.  Each file names its own
   producer, the task whose output is the file's store path or a directory
   above it, so the files of a directory input that several tasks built
   name different tasks.  A file no task produced, one the component loaded
@@ -161,8 +164,9 @@ node carries the component only.**
   and its entries carry `task` only.
 - **Opaque node.**  A v1alpha5 or v1alpha6 component has no tasks and no
   identity ([rendering-migration.md](rendering-migration.md)), so its
-  entries carry `path`, `digest` and `component`.  Holos hashes each file
-  the node wrote after the node finishes.
+  entries carry `path`, `digest` and `component`.
+- **Digest.**  The digest is of the bytes that holos holds and then writes
+  ([F8](#f8-the-order-of-writes)), not of what is on disk afterward.
 - **Directory artifact.**  A sink that writes a directory gives one entry
   for each regular file under it, each with the `task` and `identity` of
   its own producer.
@@ -272,16 +276,16 @@ warning says what happened.
 
 ### F8: The order of writes
 
-**Decision: only after every task succeeds does holos prune, then write the
-manifest, then the sidecar, each atomically.**
+**Decision: only after every task succeeds does holos write the artifacts,
+then prune, then write the manifest, then the sidecar.**
 
-Sinks write their artifacts atomically as each finishes
-([R8](rendering.md#r8-failure-semantics)).  When the last task succeeds,
+Holos holds each artifact in memory until the last task succeeded, then writes
+them ([R8](rendering.md#r8-failure-semantics)).  After the last artifact,
 holos prunes ([F7](#f7-pruning-rules)), then writes the manifest, then the
 sidecar.  Each write materializes a temporary file under the write-to
 directory and renames it into place through the `os.Root`.
 
-A failed render prunes nothing and leaves the previous manifest, which
+A failed task writes and prunes nothing and leaves the previous manifest, which
 still lists every path that holos owned, so the next render prunes what
 this one would have.  A crash between the manifest and the sidecar leaves a
 sidecar that does not match: `sha256sum -c` reports it, and the next render
@@ -398,23 +402,23 @@ the decisions leave open:
   manifest.  `holos render component` writes none, and neither does a
   v1alpha5 or v1alpha6 platform.  An empty platform, or a selector that
   matches nothing, still writes one.
-- **Entries.**  A v1beta1 sink records its final path when it writes it.
-  After the render, holos hashes the file, or walks a directory artifact and
-  hashes each regular file under it.  The task of an entry is the producer
+- **Entries.**  A v1beta1 sink holds its final path and the bytes of its file,
+  or of each file of a directory artifact.  Once every task succeeded, and
+  before the first write, holos hashes the held bytes.  The task of an entry is the producer
   of the file's store path: the task whose output is that path or a
   directory above it, so the files of a directory input built by several
   tasks name each its own producer.  A sink whose input no task produced, a
   file loaded from the component directory, names the sink, which runs
   alone, so the entry has no identity.  The engine records each task's
-  identity when it computes it at dispatch.  An opaque node records each
-  file its store saves.
+  identity when it computes it at dispatch.  An opaque node holds each file
+  its store saves.
 - **Paths.**  A v1beta1 sink whose final path breaks F3, or names the
   manifest or its sidecar or a path under them, fails at graph build,
   naming its canonical ID.  A v1alpha5 or v1alpha6 component that declares
   the manifest or its sidecar fails there too.  A file under a directory
-  artifact, or a file an opaque node wrote, is checked when the manifest is
-  built, after the tasks ran: a path that breaks F3 fails the render, and
-  writes no manifest.
+  artifact, or a file an opaque node saves, is checked after the tasks ran and
+  before the first write: a path that breaks F3 fails the render, and holos
+  writes nothing.
 - **Previous manifest.**  It is read under the lock, after the components
   compile and before any task runs.  Holos decodes it strictly: an unknown
   field, a key that differs from its field name in case, a key repeated in

@@ -286,9 +286,8 @@ type TaskSetSpec struct {
 
 So the policy is not a node of the DAG, and no task can depend on it.  Holos
 holds the writes of every site with a v1beta1 platform, also of one without a
-policy.  Today it does so only for a site with `cue.mod/holos.sum`, and writes
-each artifact of another site when its sink runs.  When this is built, it replaces what R8 and
-F8 say about a sink that finished before the failure.
+policy.  Steps 1, 2, 4 and 5 are built
+([rendering.md R8](rendering.md#r8-failure-semantics)); step 3 is not.
 
 Three things follow:
 
