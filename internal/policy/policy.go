@@ -145,7 +145,7 @@ func (r rule) dataOnly() bool {
 	if !r.open {
 		return !slices.Contains(r.exact, objectType)
 	}
-	return r.at.Unify(cuecontext.New().Encode(objectType)).Err() != nil
+	return !matches(r.at, objectType)
 }
 
 // checkShape returns the types that the policy v has rules for, and the path of
@@ -194,7 +194,7 @@ func checkShape(v cue.Value, root string) (types, paths []string, err error) {
 // hasRules reports whether the value of r has a field or a pattern.
 func hasRules(r rule) bool {
 	rules, err := level(r.value, "", "")
-	return err != nil || len(rules) > 0
+	return err != nil || len(rules) > 0 || r.value.IsClosed()
 }
 
 // checkObjects returns the path of each rule below kinds, the rules for objects
@@ -311,22 +311,40 @@ func decided(v cue.Value) (cue.Value, error) {
 	return v, v.Err()
 }
 
+// matches reports whether the pattern p selects key.
+func matches(p cue.Value, key string) bool {
+	return p.Unify(cuecontext.New().Encode(key)).Err() == nil
+}
+
 // exactKeys returns the keys that the pattern p names, which is a string or a
 // disjunction of strings.  open is true when p has another part too, such as a
 // regular expression.
 func exactKeys(p cue.Value) (keys []string, open bool) {
 	op, args := p.Expr()
-	if op != cue.OrOp {
-		if s, err := p.String(); err == nil {
-			return []string{s}, false
+	switch op {
+	case cue.OrOp:
+		for _, arg := range args {
+			k, o := exactKeys(arg)
+			keys, open = append(keys, k...), open || o
+		}
+		return keys, open
+	case cue.AndOp:
+		for _, arg := range args {
+			k, o := exactKeys(arg)
+			if o {
+				continue
+			}
+			return slices.DeleteFunc(k, func(s string) bool { return !matches(p, s) }), false
 		}
 		return nil, true
 	}
-	for _, arg := range args {
-		k, o := exactKeys(arg)
-		keys, open = append(keys, k...), open || o
+	if _, ok := p.Default(); ok {
+		return nil, true // String returns the default only
 	}
-	return keys, open
+	if s, err := p.String(); err == nil {
+		return []string{s}, false
+	}
+	return nil, true
 }
 
 // isKind reports whether s is <version>/<kind> or <group>/<version>/<kind>.

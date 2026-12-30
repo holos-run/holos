@@ -65,8 +65,9 @@ func (e *evaluator) data(f File) ([]byte, []Problem) {
 	}
 	var data []byte
 	if node != nil {
-		addToNode(node.Content[0], entry["data"], unified)
-		data, err = f.marshalNode(node, merged)
+		if err = addToNode(node.Content[0], entry["data"], unified); err == nil {
+			data, err = f.marshalNode(node, merged)
+		}
 	} else {
 		data, err = f.marshal([]any{merged})
 	}

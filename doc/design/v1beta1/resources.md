@@ -454,17 +454,20 @@ rule selects.  `null` is a value in a data file, also for `metadata.labels`.
   indentation.
 - **A YAML data file has readers that disagree,** such as about an unquoted `on`,
   `010` or `1.20`.  So Holos adds to the file, at the end of a mapping or list, and
-  keeps the text of every value, with its comment, tag and anchor.  Only the
-  indentation and a folded string look different.  Then it reads the result
-  again.  It stops the render when a value could read in another way, and when
-  the policy changes only one place of an anchor and its aliases.
+  keeps the text of every value, with its comment, tag and anchor.  The layout,
+  such as the indentation, a blank line or a folded string, can look different.
+  Then it reads the result again.  It stops the render when a value could read in
+  another way, when the file has a directive such as `%YAML`, when the policy
+  changes only one place of an anchor and its aliases, and when it adds to a
+  value from a merge key.
 - A policy sees a word such as `on` or `yes`, a date and each key of a YAML data
   file as the string that the file has.  A tagged value such as `!Ref x` is the
   value without the tag.
 - A JSON file stays JSON, and a changed one is indented, with its fields sorted.
 - A JSON data file with a field twice, or with a character that is not valid
-  Unicode, stops the render when a rule selects it, and so does a YAML one with a
-  key twice.
+  Unicode, stops the render when a rule selects it.  So does a YAML one with a key
+  twice, also as `1` and `0x1`, or with a merge key that is not the first key of
+  its mapping, since readers take different values.
 
 **Errors.**  Each one has the component, the file, the object, the field, a
 text, and the line of the policy.

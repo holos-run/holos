@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/holos-run/holos/internal/errors"
 	goyaml "go.yaml.in/yaml/v3"
@@ -93,24 +94,30 @@ func nodeValue(n *goyaml.Node) (any, error) {
 // mappingValue returns the value of the mapping n, with what its merge keys add.
 func mappingValue(n *goyaml.Node) (map[string]any, error) {
 	m := make(map[string]any)
+	seen := make(map[string]bool)
 	var merges []*goyaml.Node
 	for i := 0; i < len(n.Content); i += 2 {
 		key, value := deref(n.Content[i]), n.Content[i+1]
 		if key.ShortTag() == "!!merge" {
+			// Readers disagree about any other form.
+			if key.Value != "<<" || i > 0 {
+				return nil, fmt.Errorf("the merge key at line %d is not the first key of its mapping", key.Line)
+			}
 			merges = append(merges, value)
 			continue
 		}
 		if key.Kind != goyaml.ScalarNode {
 			return nil, fmt.Errorf("the key at line %d is not a string", n.Content[i].Line)
 		}
-		if _, ok := m[key.Value]; ok {
+		id := keyID(key)
+		if _, ok := m[key.Value]; ok || seen[id] {
 			return nil, fmt.Errorf("the key at line %d is there twice", n.Content[i].Line)
 		}
 		v, err := nodeValue(value)
 		if err != nil {
 			return nil, err
 		}
-		m[key.Value] = v
+		m[key.Value], seen[id] = v, true
 	}
 	for _, merge := range merges {
 		from := []*goyaml.Node{merge}
@@ -136,6 +143,29 @@ func mappingValue(n *goyaml.Node) (map[string]any, error) {
 	return m, nil
 }
 
+// keyID returns the same string for two keys that a reader can take for one, such
+// as 1 and 0x1, or on and true.
+func keyID(key *goyaml.Node) string {
+	if key.Style&quotedStyle == 0 {
+		switch strings.ToLower(key.Value) {
+		case "true", "yes", "on":
+			return "!!bool true"
+		case "false", "no", "off":
+			return "!!bool false"
+		}
+	}
+	switch tag := key.ShortTag(); tag {
+	case "!!null":
+		return tag
+	case "!!int", "!!float":
+		var f float64
+		if err := key.Decode(&f); err == nil {
+			return fmt.Sprintf("!!float %g", f)
+		}
+	}
+	return "!!str " + key.Value
+}
+
 // deref returns the node that n stands for.
 func deref(n *goyaml.Node) *goyaml.Node {
 	for n.Kind == goyaml.AliasNode {
@@ -145,25 +175,25 @@ func deref(n *goyaml.Node) *goyaml.Node {
 }
 
 // addToNode adds to n, which has the value have, what unified has besides.
-func addToNode(n *goyaml.Node, have, unified any) {
+func addToNode(n *goyaml.Node, have, unified any) error {
 	n = deref(n)
 	switch unified := unified.(type) {
 	case map[string]any:
 		have, _ := have.(map[string]any)
 		for _, key := range slices.Sorted(maps.Keys(unified)) {
 			if value := field(n, key); value != nil {
-				addToNode(value, have[key], unified[key])
+				if err := addToNode(value, have[key], unified[key]); err != nil {
+					return err
+				}
 				continue
 			}
-			value := unified[key]
 			if h, ok := have[key]; ok { // from a merge key
-				merged, added := add(h, value)
-				if !added {
-					continue
+				if _, added := add(h, unified[key]); added {
+					return fmt.Errorf("the policy adds to a value that the mapping at line %d has from a merge key: write the value out", n.Line)
 				}
-				value = merged
+				continue
 			}
-			n.Content = append(n.Content, stringNode(key), newNode(value))
+			n.Content = append(n.Content, stringNode(key), newNode(unified[key]))
 		}
 	case []any:
 		have, _ := have.([]any)
@@ -176,9 +206,12 @@ func addToNode(n *goyaml.Node, have, unified any) {
 			if i < len(have) {
 				h = have[i]
 			}
-			addToNode(n.Content[i], h, value)
+			if err := addToNode(n.Content[i], h, value); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
 // field returns the value of the key in the mapping n itself, or nil.
@@ -257,6 +290,9 @@ func yamlNumber(s string) string {
 // marshalNode returns the file with the root node root, which has the value
 // want.  It fails when the file would read in another way.
 func (f File) marshalNode(root *goyaml.Node, want any) ([]byte, error) {
+	if directiveRE.Match(f.Data) {
+		return nil, errors.New("the policy changes the file, and holos cannot keep its directive, such as %YAML")
+	}
 	literalStyle(root)
 	var buf bytes.Buffer
 	e := goyaml.NewEncoder(&buf)
@@ -295,6 +331,8 @@ func literalStyle(n *goyaml.Node) {
 		literalStyle(child)
 	}
 }
+
+var directiveRE = regexp.MustCompile(`(?m)^%(YAML|TAG)\b`)
 
 var errNodeNotKept = errors.New("holos cannot write the YAML of the file so that each value stays as it is, and the policy changes the file: write simpler YAML, or JSON")
 
