@@ -111,6 +111,8 @@ type TaskSetSpec struct {
 	Tasks map[string]Task `json:"tasks" yaml:"tasks"`
 	// Disabled causes the holos render platform command to skip the TaskSet.
 	Disabled bool `json:"disabled,omitempty" yaml:"disabled,omitempty"`
+	// Policy is unified with each final file of the component (resources.md V3).
+	Policy map[string]any `json:"policy,omitempty" yaml:"policy,omitempty"`
 }
 
 // Task unifies the v1alpha6 Generator, Transformer, and Validator concepts.
@@ -189,9 +191,9 @@ over from v1alpha6 with their existing fields; only their wrapper changes
 (from Generator/Transformer to Task).  `Metadata` and `FileOrDirectoryPath`
 carry over unchanged.
 
-[resources.md](resources.md) designs three more fields for these structs,
-which no code has yet: `policy` on `TaskSetSpec`
-([V3](resources.md#v3-the-policy-of-a-taskset)), and `type` and `format` on
+`policy` on `TaskSetSpec` is the policy of [resources.md](resources.md)
+([V3](resources.md#v3-the-policy-of-a-taskset)).  Holos never decodes it.  That
+chapter designs two more fields, which no code has yet: `type` and `format` on
 `Artifact` ([V1](resources.md#v1-key-formats)).
 
 ### Task kinds

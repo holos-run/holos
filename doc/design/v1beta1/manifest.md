@@ -279,7 +279,9 @@ warning says what happened.
 **Decision: only after every task succeeds does holos write the artifacts,
 then prune, then write the manifest, then the sidecar.**
 
-Holos holds each artifact in memory until the last task succeeded, then writes
+Holos holds each artifact in memory until the last task succeeded, unifies it
+with the policy of its component
+([resources.md V3](resources.md#v3-the-policy-of-a-taskset)), then writes
 them ([R8](rendering.md#r8-failure-semantics)).  After the last artifact,
 holos prunes ([F7](#f7-pruning-rules)), then writes the manifest, then the
 sidecar.  Each write materializes a temporary file under the write-to

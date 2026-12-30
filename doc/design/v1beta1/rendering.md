@@ -532,7 +532,8 @@ exactly as `Compile()` and `Build` already fail today.
 **A render that fails writes no artifact.**  An `Artifact` sink holds its
 artifact in memory: the final path, whether it is a directory, and the files
 with their bytes.  Holos writes the held bytes only after every task of every
-selected component succeeded.  This holds for each site with a v1beta1
+selected component succeeded, and after no policy refused a file
+([resources.md V3](resources.md#v3-the-policy-of-a-taskset)).  This holds for each site with a v1beta1
 platform, its v1alpha5 and v1alpha6 components included, and for a v1beta1
 component in `holos render component`.  Three things follow:
 
@@ -588,9 +589,8 @@ profile and role names the author layers assigned, so the grouping is a
 fold over TaskSet metadata — the Go tooling still knows nothing of profiles
 and roles structurally, honoring the
 [layer-model normative rule](README.md#normative-the-go-tooling-knows-only-platform--component).
-The policy of [resources.md](resources.md) is designed and not built yet.
-With it, holos unifies each held file with the policy of its component before
-it writes ([V3](resources.md#v3-the-policy-of-a-taskset)).  The files written are listed
+Before it writes, holos unifies each held file with the policy of its component
+([resources.md V3](resources.md#v3-the-policy-of-a-taskset)).  The files written are listed
 in `holos.manifest.json` ([manifest.md](manifest.md)), with the identity of
 the task that produced each.  Tasks with the same identity already share
 one run within a render ([identity.md](identity.md)); a cache across
