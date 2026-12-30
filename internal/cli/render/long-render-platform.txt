@@ -27,6 +27,17 @@ policy refuses an object or a file, the render writes nothing and lists the
 problems of all components, each with the file, the object, the field and the
 line of the policy.
 
+A component of the platform with policyMode: "Required" needs a policy with a
+rule.  Without one the render fails before any task runs, and names every such
+component.  "Optional", the default, allows a component to have no policy.  A
+disabled component needs none.  Holos also refuses an unknown field in a
+component of a v1beta1 platform, such as a misspelled policyMode.
+
+An exact type, path or object in the policies that selects nothing in the whole
+platform gives a warning, since it may be misspelled.  Kinds that select
+nothing give one line.  With --selector only the selected components are
+checked, and there is no such warning, so render the whole platform in CI.
+
 A v1beta1 render writes holos.manifest.json, the list of the files it
 manages, and its sidecar holos.manifest.json.sha256 at the root of the
 write-to directory.  Holos then deletes each file the previous manifest lists

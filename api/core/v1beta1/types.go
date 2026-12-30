@@ -475,6 +475,12 @@ type Component struct {
 	// Annotations represents arbitrary non-identifying metadata.  Use the
 	// `app.holos.run/description` to customize the log message of each TaskSet.
 	Annotations map[string]string `json:"annotations,omitempty" yaml:"annotations,omitempty"`
+	// PolicyMode is "Required" or "Optional".  "Optional" when empty.  holos
+	// render platform fails when a component with "Required" has no rule in the
+	// policy of its [TaskSet], see [TaskSetSpec].  "Optional" allows a component
+	// to have no policy, and does not turn one off.  holos render component does
+	// not read it.
+	PolicyMode string `json:"policyMode,omitempty" yaml:"policyMode,omitempty"`
 }
 
 // Manifest lists every file that holos manages under the write-to

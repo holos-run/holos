@@ -6,7 +6,8 @@
 //  1. Compile.  Each selected component compiles in a goroutine with its own
 //     cue.Context, at most Config.Concurrency at a time (R9).  A v1beta1
 //     component yields a TaskSet; a v1alpha5 or v1alpha6 component yields a
-//     BuildPlan (rendering-migration.md).
+//     BuildPlan (rendering-migration.md).  A component whose policyMode is
+//     "Required" has to have a policy (resources.md V3).
 //  2. Merge.  Every TaskSet task joins one [dag.Graph] under its canonical ID
 //     <component-key>:<task-name>, each component keeps its own artifact
 //     store, so store keys are the pair of component key and store path, and
@@ -35,7 +36,8 @@
 //     task succeeded, then writes them (R8); see
 //     [v1beta1.TaskSet.WriteHeld] and [v1beta1.RecoverArtifact].  Before that
 //     it unifies them with the policy of their component (resources.md); see
-//     [v1beta1.TaskSet.ApplyPolicy].  With Config.UniqueObjects it then
+//     [v1beta1.TaskSet.ApplyPolicy].  It reports the names in the policies
+//     that select nothing, see [policy.Unused].  With Config.UniqueObjects it then
 //     checks that no two components have the same Kubernetes object.  The previous manifest is read and checked
 //     after the components compile and before any task runs.  Once the
 //     artifacts are written, holos deletes the files the previous manifest
@@ -124,6 +126,9 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 
 	units, err := e.compile(ctx, components)
 	if err != nil {
+		return err
+	}
+	if err := checkRequired(units); err != nil {
 		return err
 	}
 	// Compiling writes nothing to the write-to directory, so components of

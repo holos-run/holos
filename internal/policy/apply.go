@@ -16,23 +16,38 @@ import (
 const objectFile = "holos:object"
 
 // Apply unifies each Kubernetes object and each data file of files with the
-// policy.  It returns
-// the content of each file that the policy adds something to, by path, and
-// modifies no file.  It returns no content when there is a problem.
+// policy.  It returns the content of each file that the policy adds something
+// to, by path, and modifies no file.  It returns no content when there is a
+// problem.  When there is none, it also finds what [Unused] and
+// [Policy.ObjectFiles] report.
 func (p *Policy) Apply(files []File) (map[string][]byte, []Problem, error) {
+	e, changed, problems, err := p.apply(files)
+	if err != nil || len(problems) > 0 {
+		return nil, problems, err
+	}
+	if err := p.findUsed(e); err != nil {
+		return nil, nil, err
+	}
+	p.findObjectFiles(files)
+	return changed, nil, nil
+}
+
+// apply returns what Apply does, and the evaluator that decided it.
+func (p *Policy) apply(files []File) (*evaluator, map[string][]byte, []Problem, error) {
 	if p.copied.Exists() {
 		e := &evaluator{policy: p.copied, root: p.root}
 		changed, problems, err := e.apply(files)
 		if err != nil || !e.refused {
-			return changed, problems, err
+			return e, changed, problems, err
 		}
 	}
 	src, err := p.reload()
 	if err != nil {
-		return nil, nil, errors.Format("could not evaluate the component again for its policy: %w", err)
+		return nil, nil, nil, errors.Format("could not evaluate the component again for its policy: %w", err)
 	}
 	e := &evaluator{policy: src.Policy, files: src.Files, root: p.root}
-	return e.apply(files)
+	changed, problems, err := e.apply(files)
+	return e, changed, problems, err
 }
 
 // evaluator unifies files with one value of a policy.
@@ -45,9 +60,13 @@ type evaluator struct {
 	above map[string]cue.Value
 	// refused is set once the policy refuses a subject.
 	refused bool
+	// seenObjects holds the name of each object by its kind, and seenFiles the path
+	// of each data file by its type.
+	seenObjects, seenFiles map[string]map[string]bool
 }
 
 func (e *evaluator) apply(files []File) (map[string][]byte, []Problem, error) {
+	e.seenObjects, e.seenFiles = make(map[string]map[string]bool), make(map[string]map[string]bool)
 	changed := make(map[string][]byte)
 	var problems []Problem
 	for _, f := range files {
@@ -112,6 +131,7 @@ func (e *evaluator) objects(f File) ([]byte, []Problem) {
 // object returns the object with what the policy adds, and whether it adds
 // anything.
 func (e *evaluator) object(o object) (map[string]any, bool, []Problem) {
+	note(e.seenObjects, o.kind, o.name)
 	s := o.subject()
 	rule, err := e.rule(s)
 	if err != nil {

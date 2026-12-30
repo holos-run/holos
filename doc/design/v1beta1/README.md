@@ -22,7 +22,7 @@ must be split into additional sibling files and added to the document map.
 | [rendering-migration.md](rendering-migration.md) | v1alpha5/v1alpha6 components in the platform DAG | complete | HOL-1503 |
 | [identity.md](identity.md) | Task identity and dedupe | complete | — |
 | [manifest.md](manifest.md) | The manifest of managed files, and pruning | complete | — |
-| [resources.md](resources.md) | The policy on the final files | built, but for `policyMode`, warnings and `holos show resources` | HOL-1504 |
+| [resources.md](resources.md) | The policy on the final files | built, but for `holos show resources` | HOL-1504 |
 | [modules.md](modules.md) | CUE module packaging and distribution | complete | HOL-1505 |
 | [use-case.md](use-case.md) | Canonical management-cluster use case | complete | HOL-1506 |
 

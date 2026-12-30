@@ -25,7 +25,9 @@ the TaskSets into one graph keyed by canonical ID `<component-key>:<task>`,
 adds one opaque node per v1alpha5 or v1alpha6 component and the chart pull
 tasks (one per chart with `helm.pull.dedupe`, else one per Helm task), runs
 the graph, and holds each Artifact sink in memory.  It then unifies the held
-files with `spec.policy` of their component (resources.md, `internal/policy`).
+files with `spec.policy` of their component (resources.md, `internal/policy`),
+and logs the names in the policies that select nothing.  A component with
+`policyMode: "Required"` in the platform fails the render when it has no policy.
 Tasks with `dedupe: true` and the same identity (identity.md, `internal/identity`) share one run within
 a render; each gets its own copy of the output.  Only after every task
 succeeded, and no policy refused a file, does the engine write the held artifacts, so a

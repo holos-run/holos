@@ -18,6 +18,7 @@ var entryFields = []string{"path", "format", "data"}
 // It returns the content of the file when the policy adds something.  A file
 // that no rule selects is not read.
 func (e *evaluator) data(f File) ([]byte, []Problem) {
+	note(e.seenFiles, f.Type, f.Path)
 	s := subject{keys: []string{f.Type, f.Path}}
 	rule, err := e.rule(s)
 	if err != nil {

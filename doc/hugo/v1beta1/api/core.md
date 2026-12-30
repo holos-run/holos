@@ -239,7 +239,7 @@ type Command struct {
 ```
 
 <a name="Component"></a>
-## type [Component](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L459-L478>)
+## type [Component](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L459-L484>)
 
 Component represents the complete context necessary to produce a [TaskSet](<#TaskSet>) from a path containing parameterized CUE configuration.
 
@@ -263,6 +263,12 @@ type Component struct {
     // Annotations represents arbitrary non-identifying metadata.  Use the
     // `app.holos.run/description` to customize the log message of each TaskSet.
     Annotations map[string]string `json:"annotations,omitempty" yaml:"annotations,omitempty"`
+    // PolicyMode is "Required" or "Optional".  "Optional" when empty.  holos
+    // render platform fails when a component with "Required" has no rule in the
+    // policy of its [TaskSet], see [TaskSetSpec].  "Optional" allows a component
+    // to have no policy, and does not turn one off.  holos render component does
+    // not read it.
+    PolicyMode string `json:"policyMode,omitempty" yaml:"policyMode,omitempty"`
 }
 ```
 
@@ -276,7 +282,7 @@ type Dependency struct{}
 ```
 
 <a name="Digest"></a>
-## type [Digest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L521-L524>)
+## type [Digest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L527-L530>)
 
 Digest represents an in\-toto DigestSet.
 
@@ -420,7 +426,7 @@ type Kustomize struct {
 ```
 
 <a name="Manifest"></a>
-## type [Manifest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L487-L498>)
+## type [Manifest](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L493-L504>)
 
 Manifest lists every file that holos manages under the write\-to directory. holos render platform writes it as holos.manifest.json at the root of the write\-to directory after each successful render of a v1beta1 platform, with the sha256 of its exact bytes in holos.manifest.json.sha256. A failed render leaves the previous manifest. A v1alpha5 or v1alpha6 platform, and holos render component, write no manifest. See doc/design/v1beta1/manifest.md.
 
@@ -440,7 +446,7 @@ type Manifest struct {
 ```
 
 <a name="ManifestEntry"></a>
-## type [ManifestEntry](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L501-L518>)
+## type [ManifestEntry](<https://github.com/holos-run/holos/blob/main/api/core/v1beta1/types.go#L507-L524>)
 
 ManifestEntry represents one managed file.
 
