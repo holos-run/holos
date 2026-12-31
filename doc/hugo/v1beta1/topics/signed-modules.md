@@ -69,8 +69,8 @@ modules of its policy as they are in CUE's cache, so keep a policy in the
 platform's own repository.
 
 A platform has one major version of each module.  The exception is
-`packages.holos.run/package`, the shared module with the shape of every Holos
-package, which writes no object by itself.  With Holos v0.109.1 or later, a
+`packages.holos.run/shape`, the shared module with the shape of every Holos
+package, which writes no object by itself.  With a Holos later than v0.111.0, a
 platform can have two major versions of it while its packages move from one to
 the other.
 

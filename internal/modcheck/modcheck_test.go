@@ -196,8 +196,8 @@ const (
 	tree  = "packages.example.com/..."
 
 	// The shared module, with two major versions.
-	shared0    = "packages.holos.run/package@v0"
-	shared1    = "packages.holos.run/package@v1"
+	shared0    = "packages.holos.run/shape@v0"
+	shared1    = "packages.holos.run/shape@v1"
 	sharedTree = "packages.holos.run/..."
 )
 
@@ -336,7 +336,7 @@ func TestCheck(t *testing.T) {
 				r.push(shared1, "v1.0.0", "", nil)
 				return newSite(t, deps(shared0, "v0.1.0", shared1, "v1.0.0"), keyLine(t, sharedTree, k))
 			},
-			problem: "packages.holos.run/package@v1.0.0: no signature",
+			problem: "packages.holos.run/shape@v1.0.0: no signature",
 		},
 		{
 			name: "two major versions of the shared module, one below a stated minimum",
@@ -346,16 +346,16 @@ func TestCheck(t *testing.T) {
 				r.release(k, beta, "v0.1.0", deps(shared1, "v1.1.0"), nil)
 				return newSite(t, deps(shared0, "v0.1.0", shared1, "v1.0.0", beta, "v0.1.0"), keyLine(t, tree, k)+keyLine(t, sharedTree, k))
 			},
-			problem: "packages.holos.run/package@v1.0.0: " + beta + " asks for v1.1.0 or later",
+			problem: "packages.holos.run/shape@v1.0.0: " + beta + " asks for v1.1.0 or later",
 		},
 		{
 			name: "two major versions of a module below the path of the shared module",
 			setup: func(t *testing.T, r *registry, k *ecdsa.PrivateKey) string {
-				r.release(k, "packages.holos.run/package/sub@v0", "v0.1.0", "", nil)
-				r.release(k, "packages.holos.run/package/sub@v1", "v1.0.0", "", nil)
-				return newSite(t, deps("packages.holos.run/package/sub@v0", "v0.1.0", "packages.holos.run/package/sub@v1", "v1.0.0"), keyLine(t, sharedTree, k))
+				r.release(k, "packages.holos.run/shape/sub@v0", "v0.1.0", "", nil)
+				r.release(k, "packages.holos.run/shape/sub@v1", "v1.0.0", "", nil)
+				return newSite(t, deps("packages.holos.run/shape/sub@v0", "v0.1.0", "packages.holos.run/shape/sub@v1", "v1.0.0"), keyLine(t, sharedTree, k))
 			},
-			problem: "packages.holos.run/package/sub: two major versions, v0.1.0 and v1.0.0",
+			problem: "packages.holos.run/shape/sub: two major versions, v0.1.0 and v1.0.0",
 		},
 		{
 			name: "tested version with another digest",
@@ -738,7 +738,7 @@ configMap: {
 			t.Fatalf("got no line for %s in %s", path, sum)
 		}
 		must(t, os.WriteFile(modcheck.SumFile, line.ReplaceAll(sum, nil), 0o666))
-		wantError(t, renderPlatform(t), "packages.holos.run/package@"+version+" is not in cue.mod/holos.sum")
+		wantError(t, renderPlatform(t), "packages.holos.run/shape@"+version+" is not in cue.mod/holos.sum")
 	}
 }
 
