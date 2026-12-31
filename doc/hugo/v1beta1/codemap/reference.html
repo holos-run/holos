@@ -120,8 +120,10 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
         <code>inputs</code>/<code>output</code>, <code>dependsOn</code> edges, <code>Schedule</code>
         onto a <code>dag.Graph</code>, task validation.</td></tr>
       <tr><td><code>task.go</code></td><td><code>TaskEnv</code>, <code>Runner</code>,
-        <code>taskRunner</code> with one method per kind: <code>resources</code>, <code>file</code>,
+        <code>taskRunner</code> with one method per kind: <code>resources</code>, <code>data</code>, <code>file</code>,
         <code>kustomize</code>, <code>join</code>, <code>command</code>.</td></tr>
+      <tr><td><code>data.go</code></td><td>The <code>Data</code> task: <code>marshalData</code> writes
+        a CUE value as JSON or YAML.</td></tr>
       <tr><td><code>helm.go</code></td><td>The <code>Helm</code> task: <code>PullChart</code>,
         <code>ComponentChartDir</code>, <code>helm template</code>.</td></tr>
       <tr><td><code>sink.go</code></td><td>The <code>Artifact</code> sink: <code>HeldArtifact</code>, <code>WriteHeld</code>, atomic file and directory

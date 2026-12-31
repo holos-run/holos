@@ -97,13 +97,13 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
 
   <h3 id="task-fields">Task fields</h3>
   <dl class="kv">
-    <dt>kind</dt><dd>The discriminator: <code>Resources</code>, <code>Helm</code>, <code>File</code>, <code>Kustomize</code>, <code>Join</code>, <code>Command</code> or <code>Artifact</code>.</dd>
+    <dt>kind</dt><dd>The discriminator: <code>Resources</code>, <code>Data</code>, <code>Helm</code>, <code>File</code>, <code>Kustomize</code>, <code>Join</code>, <code>Command</code> or <code>Artifact</code>.</dd>
     <dt>inputs</dt><dd>Store paths the task consumes. An input no task produces must exist in the component directory.</dd>
     <dt>output</dt><dd>The one store path the task produces. Outputs are write-once within a TaskSet.</dd>
     <dt>dependsOn</dt><dd>Ordering edges keyed by task name, or by canonical ID <code>&lt;component-key&gt;:&lt;task&gt;</code> for a task of another component. The value is the empty struct <code>Dependency</code>, kept empty so fields can be added later.</dd>
     <dt>dedupe</dt><dd>Opt-in. <code>true</code> shares one run with every task of the same identity in the render. <code>false</code> by default (<code>types.go:162</code>).</dd>
     <dt>identity</dt><dd>A user string that replaces the computed identity. It has no effect unless <code>dedupe</code> is <code>true</code> (<code>types.go:169</code>).</dd>
-    <dt>resources, helm, file, kustomize, join, command, artifact</dt><dd>The kind-specific config. Exactly one is set, matching <code>kind</code>.</dd>
+    <dt>resources, data, helm, file, kustomize, join, command, artifact</dt><dd>The kind-specific config. Exactly one is set, matching <code>kind</code>.</dd>
   </dl>
   <p>The Go struct does not enforce the one-of rule. The hand-written
   <code>task_constraints.cue</code> under <code>internal/generate/platforms/cue.mod/gen/.../core/v1beta1/</code>
@@ -116,6 +116,7 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
     <thead><tr><th>Kind</th><th>Inputs</th><th>Output</th><th>What runs</th></tr></thead>
     <tbody>
       <tr><td><code>Resources</code></td><td>none</td><td>required</td><td><code>resources()</code> marshals the CUE resources to multi-document YAML (<code>task.go:133</code>).</td></tr>
+      <tr><td><code>Data</code></td><td>none</td><td>required</td><td><code>data()</code> marshals one CUE value to JSON or YAML (<code>data.go</code>).</td></tr>
       <tr><td><code>Helm</code></td><td>none</td><td>required</td><td><code>helm()</code> runs <code>helm template</code> on the chart directory (<code>helm.go:74</code>).</td></tr>
       <tr><td><code>File</code></td><td>none</td><td>required</td><td><code>file()</code> reads <code>file.source</code> from the component directory (<code>task.go:164</code>).</td></tr>
       <tr><td><code>Kustomize</code></td><td>1 or more</td><td>required</td><td><code>kustomize()</code> runs <code>kubectl kustomize</code> in a private temp dir (<code>task.go:177</code>).</td></tr>
@@ -213,6 +214,7 @@ description: "A v1beta1 component exports one TaskSet: a struct of named tasks. 
   does.</p>
   <dl class="kv">
     <dt>Resources</dt><dd>Iterates kinds with <code>slices.Sorted(maps.Keys(...))</code>, then labels within each kind the same way, and encodes each resource as one YAML document (<code>task.go:140</code>). The output bytes are identical on every run, whatever Go's map order. Byte-stable output matters for the computed identity of a downstream task.</dd>
+    <dt>Data</dt><dd>Writes <code>data.value</code> in the form <code>data.format</code>, with the fields sorted by name (<code>marshalData</code>, <code>data.go</code>). JSON has the form that <code>internal/policy</code> writes, so a policy that adds a field changes no other line.</dd>
     <dt>Helm</dt><dd>Writes each <code>valueFiles</code> entry and then <code>values.yaml</code> into a <code>holos.helm</code> temp dir. Runs <code>helm template</code> with <code>--no-hooks</code> unless <code>enableHooks</code>, <code>--include-crds</code>, each <code>--values</code> in order, <code>--namespace</code>, <code>--kubeconfig /dev/null</code> and <code>--version</code>. Lines of helm's stderr that start with <code>Error:</code> join the returned error.</dd>
     <dt>File</dt><dd>Reads the source from the component directory into the output.</dd>
     <dt>Kustomize</dt><dd>Makes a private <code>holos.kustomize</code> temp dir, writes <code>kustomization.yaml</code> and <code>kustomize.files</code>, saves each input there, and runs <code>kubectl kustomize</code> with stderr routed to <code>Opts.Stderr</code>. Stdout becomes the output.</dd>

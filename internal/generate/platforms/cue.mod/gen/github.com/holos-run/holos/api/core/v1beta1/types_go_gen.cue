@@ -146,12 +146,13 @@ package core
 // Exactly one of the kind-specific config fields must be set, matching Kind:
 //
 //  1. [Resources] - Export Kubernetes resources defined in CUE.
-//  2. [Helm] - Render a Helm chart.
-//  3. [File] - Read a file from the component directory.
-//  4. [Kustomize] - Patch and transform prior outputs.
-//  5. [Join] - Concatenate prior outputs.
-//  6. [Command] - Execute a user-defined command.
-//  7. [Artifact] - Write the final artifact (sink).
+//  2. [Data] - Write one value defined in CUE as JSON or YAML.
+//  3. [Helm] - Render a Helm chart.
+//  4. [File] - Read a file from the component directory.
+//  5. [Kustomize] - Patch and transform prior outputs.
+//  6. [Join] - Concatenate prior outputs.
+//  7. [Command] - Execute a user-defined command.
+//  8. [Artifact] - Write the final artifact (sink).
 //
 // The Go type does not enforce the constraint; holos enforces it with
 // per-kind guards in the published CUE schema and revalidates it at execution
@@ -159,7 +160,7 @@ package core
 #Task: {
 
 	// Kind discriminates the task behavior.
-	kind: string & ("Resources" | "Helm" | "File" | "Kustomize" | "Join" | "Command" | "Artifact") @go(Kind)
+	kind: string & ("Resources" | "Data" | "Helm" | "File" | "Kustomize" | "Join" | "Command" | "Artifact") @go(Kind)
 
 	// DependsOn declares tasks that must complete before this task runs, keyed
 	// by task name or canonical ID — a struct, not a list, so mixins compose
@@ -193,6 +194,9 @@ package core
 
 	// Resources task config.  Ignored unless kind is Resources.
 	resources?: #Resources @go(Resources)
+
+	// Data task config.  Ignored unless kind is Data.
+	data?: #Data @go(Data)
 
 	// Helm task config.  Ignored unless kind is Helm.
 	helm?: #Helm @go(Helm)
@@ -276,6 +280,35 @@ package core
 // is an arbitrary [InternalLabel].  The third level is a map[string]any
 // representing the [Resource].
 #Resources: {[string]: [string]: #Resource}
+
+// Data represents a [Task] that writes one value defined in CUE to a file, such
+// as the settings of a tool.  Use [Resources] for Kubernetes objects.  Give the
+// [Artifact] that takes the output a type other than object, so that a policy
+// selects the file by its path ([TaskSetSpec.Policy]):
+//
+//	tasks: {
+//	  "books-json": {
+//	    kind:   "Data"
+//	    output: "books.json"
+//	    data: {format: "json", value: {name: "books", replicas: 3}}
+//	  }
+//	  books: {
+//	    kind: "Artifact"
+//	    inputs: ["books.json"]
+//	    artifact: {path: "projects/books.json", type: "settings"}
+//	  }
+//	}
+#Data: {
+
+	// Format is json or yaml, how holos writes the value when the task runs.
+	// Required.  Holos does not take it from the name of the output.
+	format: string & ("json" | "yaml") @go(Format)
+
+	// Value is the content of the file: a struct, a list or a scalar, and not
+	// null.  Required, and concrete like the rest of the TaskSet.  Holos writes
+	// the fields of a struct sorted by name, and bytes as a base64 string.
+	value: _ @go(Value,any)
+}
 
 // File represents a simple single file copy [Task].  Useful with a
 // [Kustomize] task to process plain manifest files stored in the component

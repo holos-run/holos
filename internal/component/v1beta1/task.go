@@ -99,6 +99,10 @@ func (t *taskRunner) run(ctx context.Context) error {
 		if err := t.resources(); err != nil {
 			return errors.Format("%scould not generate resources: %w", msg, err)
 		}
+	case "Data":
+		if err := t.data(); err != nil {
+			return errors.Format("%scould not generate data: %w", msg, err)
+		}
 	case "Helm":
 		if err := t.helm(ctx); err != nil {
 			return errors.Format("%scould not generate helm: %w", msg, err)
@@ -158,6 +162,18 @@ func (t *taskRunner) resources() error {
 		return errors.Format("%s: %w", msg, err)
 	}
 
+	return nil
+}
+
+// data marshals the value defined in CUE into the output.
+func (t *taskRunner) data() error {
+	data, err := marshalData(t.task.Data)
+	if err != nil {
+		return errors.Wrap(err)
+	}
+	if err := t.opts.Store.Set(string(t.task.Output), data); err != nil {
+		return errors.Wrap(err)
+	}
 	return nil
 }
 

@@ -114,7 +114,8 @@ holos: spec: tasks: books: {
 }
 ```
 
-A rule selects such a file by its path:
+Any task can make the file.  A `Data` task writes it from a value in CUE
+([schema.md](schema.md#data-files-from-cue)).  A rule selects such a file by its path:
 
 ```cue
 package holos
