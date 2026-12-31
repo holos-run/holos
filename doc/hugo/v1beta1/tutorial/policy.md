@@ -284,7 +284,7 @@ Remove the rule, and keep the Secret for the next step.
 
 `holos show resources` prints what the policy is unified with, for each
 component.  So you can look up the keys, and try a rule without a render each time.
-It needs a Holos version after v0.110.0.  It runs the tasks, stops before the
+It needs Holos v0.111.0 or later.  It runs the tasks, stops before the
 policy, and writes nothing in the site.
 
 It prints every value, those of a Secret too, so take care where you save the

@@ -10,8 +10,8 @@ platform DAG of [rendering.md](rendering.md).
 
 **Status: the policy is built,** in `internal/policy` and
 `internal/platform/v1beta1/engine`.  Holos v0.110.0 is the first release that has it.
-`holos show resources` ([V5](#v5-cli-surface)) is built too, and the first release
-after v0.110.0 has it.  Each CUE example was run with `cue` v0.17.1, the version that
+`holos show resources` ([V5](#v5-cli-surface)) is built too, and v0.111.0 is the
+first release that has it.  Each CUE example was run with `cue` v0.17.1, the version that
 the sites declare, and with v0.19.0-0.dev.0.20261204105454-efccc26b4e45, the
 version in the `go.mod` of holos.  An example that needs another version
 says which.
