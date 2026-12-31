@@ -247,8 +247,8 @@ components need a policy.**
 
 Each component is its own CUE evaluation and gets only string tags from the
 platform.  So the policy has to be part of the component's own value.  A site
-gives it once, where it makes its components, and each package passes it on
-([V6](#v6-unification-by-downstream-modules)).
+sets it once, on the final `TaskSet` in the directory that renders its
+components ([V6](#v6-unification-by-downstream-modules)).
 
 ```go
 type TaskSetSpec struct {
@@ -423,11 +423,11 @@ to which the policy adds nothing keeps its bytes.**
   again, and unifies with the policy as the site has it.
 - **Holos uses a copy only when it decides as the original does.**  Otherwise
   it evaluates the component again in every render, which about doubles the
-  time to evaluate that component.  That happens when a definition closes the
-  policy from above or passes it on, as the shape of a package does
-  ([V6](#v6-unification-by-downstream-modules)), and when the CUE files of
-  the component and its packages have different language versions, such as
-  v0.17 and v0.18, or use `@experiment`.
+  time to evaluate that component.  That happens when the policy goes through
+  a definition, such as the `#Component` of a package, since CUE then marks it
+  as closed ([V6](#v6-unification-by-downstream-modules)).  It also happens
+  when the CUE files of the component and its packages have different language
+  versions, such as v0.17 and v0.18, or use `@experiment`.
 
 **For each file of type `object`:**
 
@@ -526,7 +526,8 @@ print the rules.
 
 **Decision: a policy is an ordinary CUE value.  A module exports rules as a
 regular field, and never as a definition.  The site unifies the rules that
-it wants, and each package passes the policy on.**
+it wants, and sets the policy once, on the final `TaskSet`.  A package has no
+field for it.**
 
 A security team publishes a rule:
 
@@ -570,32 +571,31 @@ package security
 object."v1/Secret"."vault/vault".apiVersion: field not allowed
 ```
 
-**How a site gives the policy.**  The shape of a package gets the field
-`policy` and always sets `spec.policy` from it, also when it is empty:
+**How a site sets the policy.**  Once, in the directory that renders every
+component:
 
 ```cue
-package shape
+// component/component.cue of the site
+package holos
 
-#Component: {
-	policy: {...}
-
-	taskSet: spec: "policy": policy
-}
+holos: _components[_name]
+holos: spec: policy: _policy
 ```
 
-A package that set it only inside `if policy != _|_` would drop a policy that
-CUE cannot decide, such as one with a misspelled reference, and the render
-would pass.
+`_components` has the `TaskSet` of each component by its name, and `_name` is
+the tag `holos_component_name`.  This works for a component of a package, for
+each component of a meta-package and for a `TaskSet` of the site's own.
 
-- A site sets the policy where it makes its components, such as
-  `_foundation: config: components: [string]: policy: _policy`.
-- A component without a package, or a site that wants no help from one, sets
-  `holos: spec: policy: _policy`.
-- A package that does not pass the policy on is trusted to have a reason.  A
-  site that wants to hear of it sets `policyMode: "Required"`
+- **A package has no field `policy`.**  Such a field comes from a definition,
+  so CUE marks the policy as closed, and Holos evaluates each component a
+  second time ([V4](#v4-loader-mechanics)).
+- **A package leaves `spec` of its `TaskSet` open,** with `spec: {...}`.
+  Otherwise CUE refuses the policy with `field not allowed`.  Holos still
+  refuses a misspelled field of `spec`.
+- **`policyMode: "Required"` stops the render when the line is missing**
   ([V3](#v3-the-policy-of-a-taskset)).
-- A package adds no rule of its own at first, since a site could not take it
-  away.
+- **A package adds no rule of its own at first,** since a site could not take
+  it away.
 
 ## The fields of a package, by stage
 
@@ -608,7 +608,7 @@ would pass.
 | 3 | `annotations` | fill in a default for the component where neither the object nor its constraint has one | no |
 | 4 | `patches` | override what the package made, with Kustomize | yes |
 | 5 | the caller's steps, with `artifactProducer: "Caller"` | any other step on the sliced files | yes |
-| 6 | `policy` | have the last word on every final file, whatever made it | no, a conflict stops the render |
+| 6 | `holos: spec: policy`, on the final `TaskSet` | have the last word on every final file, whatever made it | no, a conflict stops the render |
 
 A `Command` task that validates runs before stage 6, and does not see what
 the policy adds.
@@ -695,13 +695,15 @@ _policy: object: [=~"^apps/v1/(Deployment|DaemonSet|StatefulSet)$"]: [_]: spec: 
 }
 ```
 
-**Leave out a component or an object with `!=`.**
+**Leave out a component with `if`, and an object with `!=`.**
 
 ```cue
 package holos
 
 // Every component but one gets the policy.
-components: [!="legacy-app"]: policy: _policy
+if _name != "legacy-app" {
+	holos: spec: policy: _policy
+}
 
 _policy: {
 	// Every Deployment but one.
@@ -776,6 +778,5 @@ Secret, the render passes, and the file has the Deployment with
   [V1](#v1-key-formats), and `path`, `format` and `data` for any other type.
   Later versions may add a field beside `data`.
 - **An older Holos refuses a `TaskSet` with `spec.policy`,** so it never
-  renders without the policy.  It ignores `policyMode`.  A package that has
-  the field always sets `spec.policy`, so a site raises Holos before it takes
-  such a package, also when it wants no policy.
+  renders without the policy.  It ignores `policyMode`.  A site without a
+  policy needs no newer Holos, since a package sets no `spec.policy`.
