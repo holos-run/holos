@@ -1,0 +1,33 @@
+Show what the policy of each component is unified with.
+
+THE OUTPUT HAS EVERY VALUE OF EVERY FILE, THOSE OF A SECRET TOO.  Take care where
+you save it and who can read your terminal or your CI log.
+
+Holos runs the tasks of the selected components of a v1beta1 platform and stops
+before the policy, so a policy that refuses a file does not stop it.  A component
+needs no policy.  It prints one struct with a field for each component.  Below
+that is what spec.policy selects from:
+
+  object: <apiVersion>/<kind>: <namespace>/<name>: the Kubernetes object
+  <any other type>: <path of the file>: {path, format, data}
+
+An object without a namespace has its bare name.  A disabled component is {}.
+
+Holos writes nothing under --write-to and no chart to a component's vendor
+directory.  A Command task that writes elsewhere still does so.
+
+Try a rule on the saved output, without a render each time.  This checks a file
+policy.cue that has the policy in the field _policy:
+
+  holos show resources >resources.yaml
+  holos cue vet -c -d '{[string]: _policy}' policy.cue resources.yaml
+
+cue vet prints the values that conflict, those of a Secret too.
+
+A file of the type object that is no Kubernetes object, or that has an object
+twice, is an error, since it stops a render with any policy.  So is an object that
+two files of a component have with other content, since the output has one place
+for it.  Leave the component out with --selector to see the others.  A data file
+that Holos cannot read has no data in the output, and Holos warns of it.
+
+A v1alpha5 or v1alpha6 component has no policy, so it is left out with a warning.

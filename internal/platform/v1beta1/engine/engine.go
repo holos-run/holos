@@ -116,12 +116,10 @@ type Config struct {
 // by component key, as one platform-wide DAG.
 func Render(ctx context.Context, cfg Config, components []holos.Component) error {
 	start := time.Now()
-	writeTo, err := v1beta1.RelWriteTo(cfg.Root, cfg.WriteTo)
+	e, err := newEngine(cfg)
 	if err != nil {
 		return err
 	}
-	cfg.WriteTo = writeTo
-	e := &engine{cfg: cfg, stderrMu: &sync.Mutex{}, memo: newMemo()}
 	defer e.cleanup(ctx)
 
 	units, err := e.compile(ctx, components)
@@ -205,6 +203,9 @@ func Render(ctx context.Context, cfg Config, components []holos.Component) error
 // engine holds the state of one render.
 type engine struct {
 	cfg Config
+	// tempCharts puts each chart that a component has not committed in the
+	// component's temp directory, and not in its vendor directory.
+	tempCharts bool
 	// stderrMu serializes whole lines written to cfg.Stderr by components.
 	stderrMu *sync.Mutex
 
@@ -228,6 +229,15 @@ type engine struct {
 	// identities holds the identity of each v1beta1 task that has one, by
 	// canonical ID, for its manifest entries (manifest.md F4).
 	identities map[string]string
+}
+
+func newEngine(cfg Config) (*engine, error) {
+	writeTo, err := v1beta1.RelWriteTo(cfg.Root, cfg.WriteTo)
+	if err != nil {
+		return nil, err
+	}
+	cfg.WriteTo = writeTo
+	return &engine{cfg: cfg, stderrMu: &sync.Mutex{}, memo: newMemo()}, nil
 }
 
 // trackTempDir registers a build temp directory for removal after the render.

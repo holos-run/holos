@@ -1,0 +1,58 @@
+books:
+  settings:
+    projects/books.json:
+      data:
+        name: books
+        owner: library-team
+      format: json
+      path: projects/books.json
+web:
+  object:
+    apps/v1/Deployment:
+      default/web:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: web
+          namespace: default
+        spec:
+          minReadySeconds: 10
+          selector:
+            matchLabels:
+              app: web
+          template:
+            metadata:
+              labels:
+                app: web
+            spec:
+              containers:
+                - image: ghcr.io/stefanprodan/podinfo:6.6.2
+                  name: podinfo
+      default/worker:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: worker
+          namespace: default
+        spec:
+          replicas: 5
+          selector:
+            matchLabels:
+              app: worker
+          template:
+            metadata:
+              labels:
+                app: worker
+            spec:
+              containers:
+                - image: ghcr.io/stefanprodan/podinfo:6.6.2
+                  name: podinfo
+    v1/Secret:
+      default/login:
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: login
+          namespace: default
+        stringData:
+          password: swordfish

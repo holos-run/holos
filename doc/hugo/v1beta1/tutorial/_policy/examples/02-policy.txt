@@ -53,7 +53,13 @@ exec bash $RUN pass secret-shape
 exec bash $RUN fail render-secret-shape
 exec bash $RUN pass grep-secret
 exec bash $RUN fail component-secret-shape
+exec bash $RUN pass undo-rule
+exec bash $RUN pass show-resources
+exec bash $RUN pass try-rule
+exec bash $RUN fail vet-rule
 exec bash $RUN pass undo-secret
+exec git status --short
+! stdout .
 
 # 5. A data file has to have an owner.
 exec bash $RUN pass owner
@@ -304,8 +310,21 @@ EOF
 holos render platform
 -- component-secret-shape.sh --
 holos render component components/web
+-- undo-rule.sh --
+rm secrets.cue
+-- show-resources.sh --
+holos show resources > ../resources.yaml
+cat ../resources.yaml
+-- try-rule.sh --
+cat <<'EOF' > secrets.cue
+package holos
+
+_policy: object: ["v1/Secret"]: [_]: stringData?: error("use an ExternalSecret")
+EOF
+-- vet-rule.sh --
+holos cue vet -c -d '{[string]: _policy}' secrets.cue ../resources.yaml
 -- undo-secret.sh --
-rm components/web/secret.cue secrets.cue
+rm components/web/secret.cue secrets.cue ../resources.yaml
 -- owner.sh --
 cat <<'EOF' > components/books/books.json
 {

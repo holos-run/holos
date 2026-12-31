@@ -1,1 +1,1 @@
-rm components/web/secret.cue secrets.cue
+rm components/web/secret.cue secrets.cue ../resources.yaml
