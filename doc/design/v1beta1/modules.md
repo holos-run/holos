@@ -544,7 +544,7 @@ is `internal/modcheck`.
   a `tested` field.
 - **Major versions.**  A site has one major version of each module, since two
   versions of a package would write the same objects.  The one exception is
-  `packages.holos.run/package`, the shared module with the shape of a package.
+  `packages.holos.run/shape`, the shared module with the shape of a package.
   It writes nothing by itself, so a site can have two major versions of it while
   its packages move from one to the other.  Each version still needs its
   signature, its line in `holos.sum` and the lowest version that a package asks

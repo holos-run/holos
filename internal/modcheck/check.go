@@ -23,7 +23,7 @@ import (
 // It writes no object by itself, so a site can have two major versions of it
 // while its packages move from one to the other.  The path is here and not a
 // field of the module file, since any package could set such a field.
-const sharedModule = "packages.holos.run/package"
+const sharedModule = "packages.holos.run/shape"
 
 // Result is what [Check] found.
 type Result struct {
