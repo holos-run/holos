@@ -27,21 +27,11 @@ func (e *evaluator) data(f File) ([]byte, []Problem) {
 	if !rule.Exists() || isTop(rule) {
 		return nil, nil
 	}
-	entry := map[string]any{"path": f.Path}
-	var node *goyaml.Node // of a YAML file
-	if format := f.format(); format != "" {
-		var value any
-		if format == formatJSON {
-			value, err = f.jsonValue()
-		} else if node, err = f.dataNode(); err == nil && node != nil {
-			value, err = nodeValue(node)
-		}
-		if err != nil {
-			return nil, []Problem{{Text: err.Error()}}
-		}
-		entry["format"], entry["data"] = format, value
-		s.secret = hasSecret(value)
+	entry, node, err := f.entry()
+	if err != nil {
+		return nil, []Problem{{Text: err.Error()}}
 	}
+	s.secret = hasSecret(entry["data"])
 	result, err := unify(rule, entry)
 	if err != nil {
 		return nil, e.problems(s, rule, err)
@@ -76,6 +66,29 @@ func (e *evaluator) data(f File) ([]byte, []Problem) {
 		return nil, []Problem{{Text: err.Error()}}
 	}
 	return data, nil
+}
+
+// entry returns what a rule for the data file f is unified with, and the node of a
+// YAML file.  A file of another format has no format and no data.  With an error
+// the entry has no data.
+func (f File) entry() (entry map[string]any, node *goyaml.Node, err error) {
+	entry = map[string]any{"path": f.Path}
+	format := f.format()
+	if format == "" {
+		return entry, nil, nil
+	}
+	entry["format"] = format
+	var value any
+	if format == formatJSON {
+		value, err = f.jsonValue()
+	} else if node, err = f.dataNode(); err == nil && node != nil {
+		value, err = nodeValue(node)
+	}
+	if err != nil {
+		return entry, nil, err
+	}
+	entry["data"] = value
+	return entry, node, nil
 }
 
 // checkEntry returns a problem for each field that the policy names and the

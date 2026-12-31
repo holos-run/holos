@@ -42,6 +42,8 @@ type merger struct {
 	// opaque holds the IDs of opaque nodes, which have no task ID.
 	opaque map[string]bool
 	vendor *vendors
+	// tempCharts is that of the engine.
+	tempCharts bool
 	// dedupe wraps the run of a v1beta1 task, so it shares one run with the
 	// tasks of the same identity.
 	dedupe func(*task, dag.RunFunc) dag.RunFunc
@@ -59,6 +61,8 @@ func (e *engine) merge(ctx context.Context, units []*unit) (*dag.Graph, error) {
 		opaque:   make(map[string]bool),
 		vendor:   newVendors(),
 		dedupe:   e.dedupe,
+
+		tempCharts: e.tempCharts,
 	}
 	for _, u := range units {
 		var err error
@@ -191,10 +195,14 @@ func (m *merger) claim(id, key string, opaque bool) error {
 // component's vendor/<version>/<chart>.  A chart committed there needs no
 // pull and gets no pull task.  Any other chart is pulled by the pull task
 // h.Pull selects, shared or the Helm task's own, which copies it there
-// (rendering.md step 3, identity.md I10).
+// (rendering.md step 3, identity.md I10).  With tempCharts it copies the chart to
+// the temp directory of the component instead.
 func (m *merger) chartDir(u *unit, id string, h core.Helm) string {
 	dir := v1beta1.ComponentChartDir(u.opts, h)
 	if !exists(dir) {
+		if m.tempCharts {
+			dir = filepath.Join(u.opts.TempDir(), "vendor", h.Chart.Version, filepath.Base(h.Chart.Name))
+		}
 		m.vendor.add(id, h.Chart, h.Pull, dir)
 	}
 	return dir

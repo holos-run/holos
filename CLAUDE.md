@@ -77,6 +77,8 @@ a v1alpha5 or v1alpha6 path to make room for it.
   v1beta1 platform to the engine; other platforms keep the subprocess loop.
 - Show: `(*showBuildPlans).Run` in `internal/cli/show.go` checks the kind in each
   version's own case; v1beta1 decodes a `v1beta1.TaskSet`.
+  `(*showResources).Run` takes a v1beta1 platform only, and runs the engine up to
+  the policy (`engine.Resources`).
 - `(*Compiler).Run` in `internal/compile/compile.go`, the JSON compiler
   subprocess, accepts only v1alpha6 `BuildPlanRequest`s and rejects v1beta1 in
   its own case.
@@ -117,6 +119,7 @@ make update-docs   # Update generated docs
 holos render platform    # Render entire platform
 holos render component   # Render single component
 holos show buildplans    # Show build plans
+holos show resources     # Show what each policy is unified with, Secrets too
 holos init platform v1beta1   # Initialize a new v1beta1 platform
 ```
 

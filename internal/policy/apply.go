@@ -140,7 +140,7 @@ func (e *evaluator) object(o object) (map[string]any, bool, []Problem) {
 	if !rule.Exists() {
 		return nil, false, nil
 	}
-	result, err := unify(rule, withoutNull(o.data))
+	result, err := unify(rule, o.value())
 	if err != nil {
 		return nil, false, e.problems(s, rule, err)
 	}
@@ -212,6 +212,9 @@ func absent(v cue.Value, err error) (cue.Value, error) {
 	}
 	return v, err
 }
+
+// value returns what a rule for the object is unified with.
+func (o object) value() map[string]any { return withoutNull(o.data) }
 
 // withoutNull returns the object data without labels and annotations that are
 // null, which count as absent.

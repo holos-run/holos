@@ -45,6 +45,16 @@ func (p Problem) String() string {
 
 // Error returns an error with all problems, or nil when there are none.
 func Error(problems []Problem) error {
+	return problemsError("the policy stops the render, so no artifact was written:", problems)
+}
+
+// ResourcesError returns an error with all problems of [NewResources], or nil when
+// there are none.
+func ResourcesError(problems []Problem) error {
+	return problemsError("a policy cannot select these, so nothing was printed:", problems)
+}
+
+func problemsError(title string, problems []Problem) error {
 	if len(problems) == 0 {
 		return nil
 	}
@@ -52,7 +62,7 @@ func Error(problems []Problem) error {
 	for i, p := range problems {
 		lines[i] = p.String()
 	}
-	return errors.New("the policy stops the render, so no artifact was written:\n" + strings.Join(lines, "\n"))
+	return errors.New(title + "\n" + strings.Join(lines, "\n"))
 }
 
 // problems returns the errors of err, which CUE found in s unified with rule.

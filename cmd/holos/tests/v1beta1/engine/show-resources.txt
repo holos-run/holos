@@ -1,0 +1,404 @@
+# holos show resources runs the tasks, stops before the policy, prints what the
+# policy is unified with, and writes no file (resources.md V5).
+
+env XDG_CACHE_HOME=$WORK/cache
+mkdir $WORK/site
+cd $WORK/site
+exec holos init platform v1beta1 --force
+exec cue mod edit --language-version v0.17.1
+cp $WORK/fixtures/platform.cue platform/components.cue
+mkdir components/web components/books components/old components/off alpha6
+cp $WORK/fixtures/typemeta.cue components/web/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/web/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/books/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/books/typemeta.yaml
+cp $WORK/fixtures/typemeta.cue components/off/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/off/typemeta.yaml
+cp $WORK/fixtures/alpha6.yaml components/old/typemeta.yaml
+cp $WORK/fixtures/alpha6.cue components/old/old.cue
+cp $WORK/fixtures/web.cue components/web/web.cue
+cp $WORK/fixtures/off.cue components/off/off.cue
+cp $WORK/fixtures/books.cue components/books/books.cue
+cp $WORK/fixtures/books.json components/books/books.json
+cp $WORK/fixtures/run.sh components/books/run.sh
+
+# The chart cache has the chart, under the SHA-256 of the chart key
+# "http://127.0.0.1:1\nvalkey\n1.4.0", and the component web does not.
+mkdir $WORK/cache/holos/charts/ef674895d840b9bdceefe7f00f7bc170be1ef96f90fc058640c0a17103079f00/valkey/templates
+cp $WORK/fixtures/chart/Chart.yaml $WORK/cache/holos/charts/ef674895d840b9bdceefe7f00f7bc170be1ef96f90fc058640c0a17103079f00/valkey/Chart.yaml
+cp $WORK/fixtures/chart/web.yaml $WORK/cache/holos/charts/ef674895d840b9bdceefe7f00f7bc170be1ef96f90fc058640c0a17103079f00/valkey/templates/web.yaml
+exec find . -type f
+cp stdout $WORK/files
+
+# No component has a policy.  The output has every value, that of the Secret too.
+# The v1alpha6 component is left out, and the disabled one is empty.
+exec holos show resources
+cmp stdout $WORK/want/all.yaml
+stderr 'component old: left out: only a v1beta1 TaskSet can have a policy'
+cp stdout $WORK/resources.yaml
+exec holos show resources --format json
+cp stdout $WORK/resources.json
+cmp stdout $WORK/want/all.json
+! exec holos show resources --format toml
+stderr 'invalid format: toml, must be yaml or json'
+
+# It wrote no file: no artifact, no manifest and no chart.
+exec find . -type f
+cmp stdout $WORK/files
+! exists deploy
+! exists components/web/vendor
+exec find $TMPDIR -maxdepth 1 -name holos.render*
+! stdout .
+
+# The selectors are those of holos show buildplans.
+exec holos show resources --selector tier=data
+cmp stdout $WORK/want/books.yaml
+! stderr 'component old'
+exec holos show resources --selector tier!=data
+stdout '^web:'
+! stdout '^books:'
+
+# A policy that refuses everything changes nothing in the output.
+cp $WORK/fixtures/refuse.cue components/web/policy.cue
+cp $WORK/fixtures/refuse.cue components/books/policy.cue
+! exec holos render platform
+stderr 'the policy stops the render, so no artifact was written:'
+stderr 'component web: web.yaml: v1/Secret prod/login: kind: use an ExternalSecret'
+rm components/web/vendor
+exec holos show resources
+cmp stdout $WORK/want/all.yaml
+# A policy with a rule one level too shallow does, since the component does not load.
+cp $WORK/fixtures/shallow.cue components/web/policy.cue
+! exec holos show resources
+stderr 'could not compile component web: .*spec.policy.object\["v1/Secret"\] is of type string'
+! stdout .
+# A policy that the platform requires may be missing.
+rm components/web/policy.cue components/books/policy.cue
+cp $WORK/fixtures/required.cue platform/required.cue
+! exec holos render platform
+stderr 'the platform requires a policy, so no task ran:'
+exec holos show resources
+cmp stdout $WORK/want/all.yaml
+rm platform/required.cue
+
+# cue vet tries the rules of the policy on the output, in YAML and in JSON, and
+# names the component.
+cp $WORK/fixtures/try/refuse.cue $WORK/try.cue
+! exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/resources.yaml
+stderr 'web.object."v1/Secret"."prod/login".kind: use an ExternalSecret'
+stderr 'web.object."apps/v1/Deployment"."prod/web".spec.replicas: '
+! exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/resources.json
+stderr 'web.object."v1/Secret"."prod/login".kind: use an ExternalSecret'
+# A value that is missing.
+cp $WORK/fixtures/try/owner.cue $WORK/try.cue
+! exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/resources.yaml
+stderr 'books.settings."projects/books.json".data.owner: incomplete value string'
+cp $WORK/fixtures/try/pass.cue $WORK/try.cue
+exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/resources.yaml
+exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/resources.json
+
+# Holos warns of a data file that it cannot read, and stops at a file of the type
+# object that is no object.
+cp $WORK/fixtures/twice.json components/books/books.json
+exec holos show resources --selector tier=data
+stderr 'component books: projects/books.json: the JSON has a field twice, .*: shown without its data, and a rule that selects it stops the render'
+! stdout 'owner'
+cp $WORK/fixtures/books.json components/books/books.json
+cp $WORK/fixtures/untyped.cue components/books/untyped.cue
+! exec holos show resources
+! stdout .
+stderr 'a policy cannot select these, so nothing was printed:\ncomponent books: other.json: document 1 is not a Kubernetes object: set artifact: type: on the task other'
+rm components/books/untyped.cue
+
+# A failed task fails the command.
+rm components/books/run.sh
+! exec holos show resources
+! stdout .
+stderr 'run.sh'
+
+# Only a v1beta1 platform has policies.
+cp $WORK/fixtures/platform-alpha6.yaml alpha6/typemeta.yaml
+cp $WORK/fixtures/platform-alpha6.cue alpha6/platform.cue
+! exec holos show resources alpha6
+stderr 'a v1alpha6 platform has no policy: holos show resources needs a v1beta1 platform'
+
+-- fixtures/platform.cue --
+package holos
+
+platform: components: {
+	books: {name: "books", path: "components/books", labels: tier: "data"}
+	off: {name: "off", path: "components/off"}
+	old: {name: "old", path: "components/old"}
+	web: {name: "web", path: "components/web"}
+}
+-- fixtures/platform-alpha6.yaml --
+apiVersion: v1alpha6
+kind: Platform
+-- fixtures/platform-alpha6.cue --
+package holos
+
+holos: {
+	apiVersion: "v1alpha6"
+	kind:       "Platform"
+	metadata: name: "default"
+	spec: components: []
+}
+-- fixtures/required.cue --
+package holos
+
+holos: spec: components: [!="old"]: policyMode: "Required"
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/alpha6.yaml --
+apiVersion: v1alpha6
+kind: BuildPlan
+-- fixtures/alpha6.cue --
+package holos
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	metadata: name: "old"
+	spec: artifacts: []
+	...
+}
+-- fixtures/off.cue --
+package holos
+
+holos: {
+	metadata: name: "off"
+	spec: disabled: true
+}
+-- fixtures/web.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "web"
+	spec: tasks: {
+		chart: {
+			kind:   "Helm"
+			output: "chart.yaml"
+			helm: {
+				chart: {
+					name:    "valkey"
+					version: "1.4.0"
+					release: "web"
+					repository: {name: "none", url: "http://127.0.0.1:1"}
+				}
+				namespace: "prod"
+				pull: dedupe: true
+			}
+		}
+		deploy: {
+			kind: "Artifact"
+			inputs: ["chart.yaml"]
+			artifact: path: "web.yaml"
+		}
+	}
+}
+-- fixtures/books.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+holos: core.#TaskSet & {
+	metadata: name: "books"
+	spec: tasks: {
+		"read-books": {kind: "File", output: "books.json", file: source: "books.json"}
+		"read-run": {kind: "File", output: "tools/run.sh", file: source: "run.sh"}
+		books: {
+			kind: "Artifact"
+			inputs: ["books.json"]
+			artifact: {path: "projects/books.json", type: "settings"}
+		}
+		tools: {
+			kind: "Artifact"
+			inputs: ["tools"]
+			artifact: {path: "tools", type: "scripts"}
+		}
+	}
+}
+-- fixtures/untyped.cue --
+package holos
+
+holos: spec: tasks: other: {
+	kind: "Artifact"
+	inputs: ["books.json"]
+	artifact: path: "other.json"
+}
+-- fixtures/books.json --
+{"name": "books", "price": 1.5}
+-- fixtures/twice.json --
+{"owner": "a", "owner": "b"}
+-- fixtures/run.sh --
+#! /bin/sh
+echo not YAML: [
+-- fixtures/chart/Chart.yaml --
+apiVersion: v2
+name: valkey
+version: 1.4.0
+-- fixtures/chart/web.yaml --
+apiVersion: v1
+kind: Secret
+metadata:
+  name: login
+  namespace: {{ .Release.Namespace }}
+data:
+  key: c2VjcmV0dmFsdWU=
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: {{ .Release.Namespace }}
+  annotations: null
+spec:
+  replicas: 2
+-- fixtures/refuse.cue --
+package holos
+
+_policy: {
+	object: {
+		["v1/Secret"]: [_]: kind: error("use an ExternalSecret")
+		["apps/v1/Deployment"]: [_]: spec: replicas: >=3
+	}
+	settings: [_]: data: owner: string
+}
+
+holos: spec: policy: _policy
+-- fixtures/shallow.cue --
+package holos
+
+holos: spec: policy: object: ["v1/Secret"]: "Forbidden"
+-- fixtures/try/refuse.cue --
+package holos
+
+_policy: object: {
+	["v1/Secret"]: [_]: kind: error("use an ExternalSecret")
+	["apps/v1/Deployment"]: [_]: spec: replicas: >=3
+}
+-- fixtures/try/owner.cue --
+package holos
+
+_policy: settings: [_]: data: owner: string
+-- fixtures/try/pass.cue --
+package holos
+
+_policy: {
+	object: ["apps/v1/Deployment"]: [_]: {
+		metadata: labels: team: *"platform" | string
+		spec: replicas: >=2
+	}
+	settings: [PATH="projects/books.json"]: {path: PATH, format: "json", data: name: string}
+	scripts: [=~"^tools/"]: path: =~"[.]sh$"
+}
+-- want/books.yaml --
+books:
+  scripts:
+    tools/run.sh:
+      path: tools/run.sh
+  settings:
+    projects/books.json:
+      data:
+        name: books
+        price: 1.5
+      format: json
+      path: projects/books.json
+-- want/all.yaml --
+books:
+  scripts:
+    tools/run.sh:
+      path: tools/run.sh
+  settings:
+    projects/books.json:
+      data:
+        name: books
+        price: 1.5
+      format: json
+      path: projects/books.json
+"off": {}
+web:
+  object:
+    apps/v1/Deployment:
+      prod/web:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: web
+          namespace: prod
+        spec:
+          replicas: 2
+    v1/Secret:
+      prod/login:
+        apiVersion: v1
+        data:
+          key: c2VjcmV0dmFsdWU=
+        kind: Secret
+        metadata:
+          name: login
+          namespace: prod
+-- want/all.json --
+{
+  "books": {
+    "scripts": {
+      "tools/run.sh": {
+        "path": "tools/run.sh"
+      }
+    },
+    "settings": {
+      "projects/books.json": {
+        "data": {
+          "name": "books",
+          "price": 1.5
+        },
+        "format": "json",
+        "path": "projects/books.json"
+      }
+    }
+  },
+  "off": {},
+  "web": {
+    "object": {
+      "apps/v1/Deployment": {
+        "prod/web": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "metadata": {
+            "name": "web",
+            "namespace": "prod"
+          },
+          "spec": {
+            "replicas": 2
+          }
+        }
+      },
+      "v1/Secret": {
+        "prod/login": {
+          "apiVersion": "v1",
+          "data": {
+            "key": "c2VjcmV0dmFsdWU="
+          },
+          "kind": "Secret",
+          "metadata": {
+            "name": "login",
+            "namespace": "prod"
+          }
+        }
+      }
+    }
+  }
+}

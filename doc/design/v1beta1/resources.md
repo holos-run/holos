@@ -10,8 +10,8 @@ platform DAG of [rendering.md](rendering.md).
 
 **Status: the policy is built,** in `internal/policy` and
 `internal/platform/v1beta1/engine`.  Holos v0.110.0 is the first release that has it.
-`holos show resources` ([V5](#v5-cli-surface)) is designed and not built yet, and
-the present tense also says what it will do.  Each CUE example was run with `cue` v0.17.1, the version that
+`holos show resources` ([V5](#v5-cli-surface)) is built too, and the first release
+after v0.110.0 has it.  Each CUE example was run with `cue` v0.17.1, the version that
 the sites declare, and with v0.19.0-0.dev.0.20261204105454-efccc26b4e45, the
 version in the `go.mod` of holos.  An example that needs another version
 says which.
@@ -507,17 +507,45 @@ text, and the line of the policy.
 
 ### V5: CLI surface
 
-**Decision: `holos show resources` prints what a policy is unified with.  It
-can come later than the policy.**
+**Decision: `holos show resources` prints what a policy is unified with.**
 
 The command runs the tasks, stops before the policy, and prints each
 component: `object` by its two keys, and every other type by path with
-`path`, `format` and `data`.  It writes no file.  It has `--format` and the
-selectors of `holos show buildplans`.  With it an author can try a rule with
-`cue vet` and does not have to render each time.  Until then
-`holos render component` shows the same errors.
+`path`, `format` and `data`.  It has `--format` and the selectors of
+`holos show buildplans`.  With it an author can try a rule with `cue vet` and
+does not have to render each time:
 
-The command prints every value, those of a Secret too, and its help says so.
+```console
+$ holos show resources >resources.yaml
+$ holos cue vet -c -d '{[string]: _policy}' policy.cue resources.yaml
+web.object."v1/Secret"."default/login".kind: use an ExternalSecret:
+    ./policy.cue:4:28
+```
+
+- **The output is one struct with a field for each component,** by its key in the
+  platform.  So `cue vet` names the component in each error, and one pattern
+  gives the policy to all of them.  A disabled component is `{}`.
+- **The command prints every value, those of a Secret too,** and its help says
+  so.  `cue vet` prints them too when a rule conflicts with them.
+- **It needs no policy,** and does not check `policyMode`.  A policy that refuses
+  a file does not stop it.  A policy whose shape is wrong does, since the
+  component does not load ([V3](#v3-the-policy-of-a-taskset)).
+- **It writes nothing** to the write-to directory, and takes no lock there.  A
+  chart that a component has not committed goes to a temporary directory and not to
+  the component's `vendor/`.  The chart cache of the user is filled as in a render.
+  A `Command` task can still write what it likes.
+- **What stops a render with any policy stops this command,** such as a file of
+  type `object` that is no Kubernetes object, or an object twice in one file.  It
+  then prints the errors of all components and no resources.
+- **An object in two files of one component** is allowed in a render, and has one
+  place in the output.  So the command stops when the two differ.
+- **A data file that Holos cannot read has no `data` in the output,** and Holos
+  warns of it, since it stops a render only when a rule selects it.
+- A `v1alpha5` or `v1alpha6` component has no policy, so it is left out with a
+  warning.
+
+`cue vet` says whether the rules pass.  It does not show what they add to a file,
+which `holos render component` does.
 
 `holos show buildplans` says that a component has a policy, and does not
 print the rules.

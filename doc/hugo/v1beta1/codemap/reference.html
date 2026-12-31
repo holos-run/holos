@@ -58,6 +58,10 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
         legacy one, in component key order. It compiles through the <code>holos compile</code>
         subprocess with v1alpha6 <code>BuildPlanRequest</code>s that carry the component key
         (<code>internal/cli/show.go:86</code>).</td></tr>
+      <tr><td><code>holos show resources</code></td><td>platform flags, <code>--format yaml|json</code></td><td>Prints
+        what the policy of each v1beta1 component is unified with, by component key. It runs the
+        tasks with <code>engine.Resources</code>, stops before the policy and writes no artifact. It
+        prints every value, those of a Secret too (<code>internal/cli/show.go</code>).</td></tr>
       <tr><td><code>holos show platform</code></td><td><code>--inject</code>, <code>--format</code></td><td>Prints
         the loaded platform resource with <code>(*v1beta1.Platform).Export</code>.</td></tr>
       <tr><td><code>holos init platform v1beta1</code></td><td><code>--force</code></td><td>Writes
@@ -123,7 +127,7 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       <tr><td><code>sink.go</code></td><td>The <code>Artifact</code> sink: <code>HeldArtifact</code>, <code>WriteHeld</code>, atomic file and directory
         writes with <code>.holos-new</code> and <code>.holos-old</code>, <code>RecoverArtifact</code>.</td></tr>
       <tr><td><code>policy.go</code></td><td><code>ApplyPolicy</code>: unifies the held files with
-        <code>spec.policy</code> through <code>internal/policy</code>. <code>Policy</code>, <code>RejectPolicy</code>.</td></tr>
+        <code>spec.policy</code> through <code>internal/policy</code>. <code>Resources</code>, <code>Policy</code>, <code>RejectPolicy</code>.</td></tr>
       <tr><td><code>typemeta.go</code></td><td><code>CheckTypeMeta</code> and <code>RejectTaskSet</code>:
         the exported type meta must agree with <code>typemeta.yaml</code>.</td></tr>
       <tr><td><code>load.go</code></td><td><code>BuildValue</code>, the lock-free loader with its own
@@ -172,6 +176,8 @@ description: "A lookup page for the v1beta1 render path: the CLI surface, one li
       <tr><td><code>policy.go</code></td><td><code>applyPolicies</code>: the policies of all components,
         with their problems in one error. <code>checkRequired</code>: <code>policyMode</code>.
         <code>reportPolicies</code>: the names that select nothing.</td></tr>
+      <tr><td><code>resources.go</code></td><td><code>Resources</code>: runs the tasks and stops before
+        the policy, for <code>holos show resources</code>.</td></tr>
       <tr><td><code>legacy.go</code></td><td><code>writtenFiles</code> and <code>legacyStore</code>:
         claims and holds the files an opaque node saves.</td></tr>
       <tr><td><code>stderr.go</code></td><td><code>lineWriter</code>: whole stderr lines, prefixed with

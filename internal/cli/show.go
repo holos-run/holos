@@ -17,6 +17,7 @@ import (
 	"github.com/holos-run/holos/internal/errors"
 	"github.com/holos-run/holos/internal/holos"
 	"github.com/holos-run/holos/internal/platform"
+	"github.com/holos-run/holos/internal/platform/v1beta1/engine"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -24,9 +25,12 @@ import (
 //go:embed long-show-buildplans.txt
 var longShowBuildPlansHelp string
 
+//go:embed long-show-resources.txt
+var longShowResourcesHelp string
+
 func NewShowCmd(cfg *platform.Config) (cmd *cobra.Command) {
 	cmd = command.New("show")
-	cmd.Short = "show a platform or build plans"
+	cmd.Short = "show a platform, build plans or resources"
 
 	spf := &showPlatform{
 		Format: "yaml",
@@ -49,6 +53,19 @@ func NewShowCmd(cfg *platform.Config) (cmd *cobra.Command) {
 	sbCmd.Flags().AddFlagSet(cfg.FlagSet())
 	sbCmd.Flags().AddFlagSet(sbp.flagSet())
 	cmd.AddCommand(sbCmd)
+
+	sr := &showResources{
+		format: "yaml",
+		cfg:    cfg,
+	}
+	srCmd := platform.NewCommand(cfg, sr.Run)
+	srCmd.Use = "resources"
+	srCmd.Short = "show what a policy is unified with"
+	srCmd.Long = longShowResourcesHelp
+	srCmd.Args = cobra.MaximumNArgs(1) // the output is one document
+	srCmd.Flags().AddFlagSet(cfg.FlagSet())
+	srCmd.Flags().AddFlagSet(sr.flagSet())
+	cmd.AddCommand(srCmd)
 	return cmd
 }
 
@@ -158,6 +175,42 @@ func (s *showBuildPlans) Run(ctx context.Context, p *platform.Platform) error {
 	}
 
 	return nil
+}
+
+type showResources struct {
+	format string
+	cfg    *platform.Config
+}
+
+func (s *showResources) flagSet() *pflag.FlagSet {
+	fs := pflag.NewFlagSet("", pflag.ContinueOnError)
+	fs.StringVar(&s.format, "format", "yaml", "yaml or json format")
+	return fs
+}
+
+// Run prints one struct with the resources of each selected component by its key.
+func (s *showResources) Run(ctx context.Context, p *platform.Platform) error {
+	if p.APIVersion() != "v1beta1" {
+		return errors.Format("a %s platform has no policy: holos show resources needs a v1beta1 platform", p.APIVersion())
+	}
+	encoder, err := holos.NewEncoder(s.format, s.cfg.Stdout)
+	if err != nil {
+		return errors.Wrap(err)
+	}
+	resources, err := engine.Resources(ctx, engine.Config{
+		Root:        p.Root(),
+		WriteTo:     s.cfg.WriteTo,
+		Concurrency: s.cfg.Concurrency,
+		TagMap:      s.cfg.TagMap,
+		Stderr:      s.cfg.Stderr,
+	}, p.Select(s.cfg.ComponentSelectors...))
+	if err != nil {
+		return err
+	}
+	if err := encoder.Encode(resources); err != nil {
+		return errors.Wrap(err)
+	}
+	return errors.Wrap(encoder.Close())
 }
 
 // checkKind returns an error when tm is not of kind want.

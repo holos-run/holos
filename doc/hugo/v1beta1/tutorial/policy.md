@@ -276,7 +276,56 @@ in the output either.
 {{% /tab %}}
 {{< /tabpane >}}
 
-Remove the Secret and the rule.
+Remove the rule, and keep the Secret for the next step.
+
+{{< readfile file="_policy/script-02-policy/undo-rule.sh" code="true" lang="bash" >}}
+
+### Trying a Rule
+
+`holos show resources` prints what the policy is unified with, for each
+component.  So you can look up the keys, and try a rule without a render each time.
+It needs a Holos version after v0.110.0.  It runs the tasks, stops before the
+policy, and writes nothing in the site.
+
+It prints every value, those of a Secret too, so take care where you save the
+output.  Save it outside the site.
+
+{{< tabpane text=true persist="disabled" >}}
+{{% tab header="Command" %}}
+
+{{< readfile file="_policy/script-02-policy/show-resources.sh" code="true" lang="bash" >}}
+
+{{% /tab %}}
+{{% tab header="Output" %}}
+
+{{< readfile file="_policy/script-02-policy/show-resources.txt" code="true" lang="yaml" >}}
+
+{{% /tab %}}
+{{< /tabpane >}}
+
+Write a rule, and check the saved output with `holos cue vet`.  The pattern `[string]`
+gives the policy to every component.
+
+{{< readfile file="_policy/script-02-policy/try-rule.sh" code="true" lang="bash" >}}
+
+{{< tabpane text=true persist="disabled" >}}
+{{% tab header="Command" %}}
+
+{{< readfile file="_policy/script-02-policy/vet-rule.sh" code="true" lang="bash" >}}
+
+{{% /tab %}}
+{{% tab header="Output" %}}
+
+{{< readfile file="_policy/script-02-policy/vet-rule.txt" code="true" lang="text" >}}
+
+{{% /tab %}}
+{{< /tabpane >}}
+
+The error names the component, the object and the line of the rule.  Change the
+rule and run the command again until it says what you want.  It prints the values
+that conflict, those of a Secret too, where `holos render` leaves them out.
+
+Remove the Secret, the rule and the saved output.
 
 {{< readfile file="_policy/script-02-policy/undo-secret.sh" code="true" lang="bash" >}}
 
@@ -443,7 +492,8 @@ Git shows only that the manifest and its checksum are gone.  Put them back.
 
 ## Next Steps
 
-- `holos render platform --help` has a summary of the policy.
+- `holos render platform --help` has a summary of the policy, and
+  `holos show resources --help` says what it prints.
 - The [core API]({{< relref "../api/core.md#type-tasksetspec" >}}) has the fields
   `policy` and `policyMode`, and the `type` and `format` of an artifact.
 - [Resources: The Policy on the Final Files](https://github.com/holos-run/holos/blob/main/doc/design/v1beta1/resources.md)

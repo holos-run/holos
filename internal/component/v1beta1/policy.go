@@ -150,13 +150,7 @@ func (b *TaskSet) ApplyPolicy() ([]policy.Problem, error) {
 		return nil, nil
 	}
 	held := b.Held()
-	var files []policy.File
-	for _, a := range held {
-		for _, rel := range slices.Sorted(maps.Keys(a.Files)) {
-			files = append(files, policy.File{Task: a.Task, Path: path.Join(a.Path, rel), Type: a.Type, Format: a.Format, Data: a.Files[rel]})
-		}
-	}
-	changed, problems, err := b.policy.Apply(files)
+	changed, problems, err := b.policy.Apply(policyFiles(held))
 	if err != nil {
 		return nil, errors.Wrap(err)
 	}
@@ -172,6 +166,23 @@ func (b *TaskSet) ApplyPolicy() ([]policy.Problem, error) {
 		}
 	}
 	return problems, nil
+}
+
+// policyFiles returns each file of the held artifacts as the policy takes it.
+func policyFiles(held []*HeldArtifact) []policy.File {
+	var files []policy.File
+	for _, a := range held {
+		for _, rel := range slices.Sorted(maps.Keys(a.Files)) {
+			files = append(files, policy.File{Task: a.Task, Path: path.Join(a.Path, rel), Type: a.Type, Format: a.Format, Data: a.Files[rel]})
+		}
+	}
+	return files
+}
+
+// Resources returns what [TaskSet.ApplyPolicy] unifies with a policy, also when the
+// component has none.  See [policy.NewResources] for the problems.
+func (b *TaskSet) Resources() (r policy.Resources, problems, unread []policy.Problem) {
+	return policy.NewResources(policyFiles(b.Held()))
 }
 
 // Policy returns the policy of the component, or nil when it has no rule.
