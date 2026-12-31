@@ -1,4 +1,4 @@
-[main aab8a7f] add podinfo
+[main b37d0d0] add podinfo
  7 files changed, 169 insertions(+)
  create mode 100644 components/podinfo/podinfo.cue
  create mode 100644 components/podinfo/typemeta.cue

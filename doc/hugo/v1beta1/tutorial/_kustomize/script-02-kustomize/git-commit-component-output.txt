@@ -1,4 +1,4 @@
-[main 0fb4f67] add httpbin
+[main d716cfa] add httpbin
  8 files changed, 142 insertions(+)
  create mode 100644 components/httpbin/httpbin.cue
  create mode 100644 components/httpbin/httpbin.yaml

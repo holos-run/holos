@@ -272,7 +272,7 @@ holos: spec: tasks: {
 - **An integer of any size is exact, and a float has 64 bits.**  A float
   keeps its fraction, such as `1.0`, so a policy sees the type that it has in
   CUE.  A float that is too large or too small stops the render.
-- **The first release after v0.110.0 has it.**  A platform that unifies its
+- **Holos v0.111.0 is the first release that has it.**  A platform that unifies its
   tasks with `core.#TaskSet` needs the schema of that release in `cue.mod/gen`
   too.
 - The task is hermetic, so `dedupe: true` needs no `identity`
