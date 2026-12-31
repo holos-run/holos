@@ -110,6 +110,19 @@ cp $WORK/fixtures/untyped.cue components/books/untyped.cue
 stderr 'a policy cannot select these, so nothing was printed:\ncomponent books: other.json: document 1 is not a Kubernetes object: set artifact: type: on the task other'
 rm components/books/untyped.cue
 
+# The file of a Data task is there as a file from any other task is, with the
+# type that each value has in CUE.  cue vet accepts it, and refuses it.
+cp $WORK/fixtures/data.cue components/books/data.cue
+exec holos show resources --selector tier=data
+cmp stdout $WORK/want/data.yaml
+cp stdout $WORK/data.yaml
+cp $WORK/fixtures/try/data-pass.cue $WORK/try.cue
+exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/data.yaml
+cp $WORK/fixtures/try/data-refuse.cue $WORK/try.cue
+! exec cue vet -c -d '{[string]: _policy}' $WORK/try.cue $WORK/data.yaml
+stderr 'books.tool."tool.json".data.replicas: '
+rm components/books/data.cue
+
 # A failed task fails the command.
 rm components/books/run.sh
 ! exec holos show resources
@@ -240,6 +253,17 @@ holos: spec: tasks: other: {
 	inputs: ["books.json"]
 	artifact: path: "other.json"
 }
+-- fixtures/data.cue --
+package holos
+
+holos: spec: tasks: {
+	"tool-json": {kind: "Data", output: "tool.json", data: {format: "json", value: {name: "tool", replicas: 3, ratio: 1.0}}}
+	tool: {
+		kind: "Artifact"
+		inputs: ["tool.json"]
+		artifact: type: "tool"
+	}
+}
 -- fixtures/books.json --
 {"name": "books", "price": 1.5}
 -- fixtures/twice.json --
@@ -306,6 +330,34 @@ _policy: {
 	settings: [PATH="projects/books.json"]: {path: PATH, format: "json", data: name: string}
 	scripts: [=~"^tools/"]: path: =~"[.]sh$"
 }
+-- fixtures/try/data-pass.cue --
+package holos
+
+_policy: tool: ["tool.json"]: data: {replicas: int & >=2, ratio: float}
+-- fixtures/try/data-refuse.cue --
+package holos
+
+_policy: tool: ["tool.json"]: data: replicas: >=5
+-- want/data.yaml --
+books:
+  scripts:
+    tools/run.sh:
+      path: tools/run.sh
+  settings:
+    projects/books.json:
+      data:
+        name: books
+        price: 1.5
+      format: json
+      path: projects/books.json
+  tool:
+    tool.json:
+      data:
+        name: tool
+        ratio: 1.0
+        replicas: 3
+      format: json
+      path: tool.json
 -- want/books.yaml --
 books:
   scripts:
