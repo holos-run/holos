@@ -90,6 +90,70 @@ func TestV1Beta1TaskConstraints(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name: "data with format, value and output",
+			task: `{
+				kind: "Data"
+				data: {format: "json", value: {name: "books"}}
+				output: "books.json"
+			}`,
+			wantErr: false,
+		},
+		{
+			name: "data without value",
+			task: `{
+				kind: "Data"
+				data: format: "json"
+				output: "books.json"
+			}`,
+			wantErr: true,
+		},
+		{
+			name: "data without format",
+			task: `{
+				kind: "Data"
+				data: value: {name: "books"}
+				output: "books.json"
+			}`,
+			wantErr: true,
+		},
+		{
+			name: "data with unknown format",
+			task: `{
+				kind: "Data"
+				data: {format: "toml", value: {name: "books"}}
+				output: "books.toml"
+			}`,
+			wantErr: true,
+		},
+		{
+			name: "data with inputs",
+			task: `{
+				kind: "Data"
+				data: {format: "json", value: {name: "books"}}
+				inputs: ["a.json"]
+				output: "books.json"
+			}`,
+			wantErr: true,
+		},
+		{
+			name: "data without output",
+			task: `{
+				kind: "Data"
+				data: {format: "json", value: {name: "books"}}
+			}`,
+			wantErr: true,
+		},
+		{
+			name: "resources with data config",
+			task: `{
+				kind: "Resources"
+				resources: {}
+				data: {format: "json", value: {name: "books"}}
+				output: "x.gen.yaml"
+			}`,
+			wantErr: true,
+		},
+		{
 			name: "kustomize with inputs and output",
 			task: `{
 				kind: "Kustomize"

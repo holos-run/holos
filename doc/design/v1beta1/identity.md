@@ -45,8 +45,8 @@ RFC 8785 JSON Canonicalization Scheme (JCS) form of the object
 ```
 
 - `kind` is the task's `kind`.
-- `options` is the task's kind-specific config object (`resources`, `helm`,
-  `file`, `kustomize` or `join`), after the rules of
+- `options` is the task's kind-specific config object (`resources`, `data`,
+  `helm`, `file`, `kustomize` or `join`), after the rules of
   [I4](#i4-options).
 - `inputs` is the list of name and digest pairs of [I2](#i2-inputs).  Each
   digest is lowercase hex sha256.
@@ -73,6 +73,7 @@ can give different output.
 | Kind | Inputs | Name | Digest |
 | -- | -- | -- | -- |
 | `Resources` | none | | |
+| `Data` | none | | |
 | `Helm` | the chart | `chart` | the chart digest of [I3](#i3-the-chart-digest) |
 | `File` | its `source` | the `source` path as written | sha256 of the file's bytes |
 | `Kustomize` | each declared input | the store path as declared | sha256 of the bytes, or the tree digest of a directory |

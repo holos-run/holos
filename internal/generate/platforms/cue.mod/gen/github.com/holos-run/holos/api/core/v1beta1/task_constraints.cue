@@ -13,6 +13,20 @@ package core
 
 	if kind == "Resources" {
 		resources!: #Resources
+		data?:      _|_
+		helm?:      _|_
+		file?:      _|_
+		kustomize?: _|_
+		join?:      _|_
+		command?:   _|_
+		artifact?:  _|_
+		inputs?:    _|_
+		output!:    #FileOrDirectoryPath
+	}
+
+	if kind == "Data" {
+		data!:      #Data
+		resources?: _|_
 		helm?:      _|_
 		file?:      _|_
 		kustomize?: _|_
@@ -26,6 +40,7 @@ package core
 	if kind == "Helm" {
 		helm!:      #Helm
 		resources?: _|_
+		data?:      _|_
 		file?:      _|_
 		kustomize?: _|_
 		join?:      _|_
@@ -38,6 +53,7 @@ package core
 	if kind == "File" {
 		file!:      #File
 		resources?: _|_
+		data?:      _|_
 		helm?:      _|_
 		kustomize?: _|_
 		join?:      _|_
@@ -50,6 +66,7 @@ package core
 	if kind == "Kustomize" {
 		kustomize!: #Kustomize
 		resources?: _|_
+		data?:      _|_
 		helm?:      _|_
 		file?:      _|_
 		join?:      _|_
@@ -62,6 +79,7 @@ package core
 	if kind == "Join" {
 		join!:      #Join
 		resources?: _|_
+		data?:      _|_
 		helm?:      _|_
 		file?:      _|_
 		kustomize?: _|_
@@ -78,6 +96,7 @@ package core
 			isStdoutOutput: bool | *false
 		}
 		resources?: _|_
+		data?:      _|_
 		helm?:      _|_
 		file?:      _|_
 		kustomize?: _|_
@@ -107,6 +126,7 @@ package core
 	if kind == "Artifact" {
 		artifact!:  #Artifact
 		resources?: _|_
+		data?:      _|_
 		helm?:      _|_
 		file?:      _|_
 		kustomize?: _|_

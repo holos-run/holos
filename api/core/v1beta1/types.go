@@ -151,19 +151,20 @@ type TaskSetSpec struct {
 // Exactly one of the kind-specific config fields must be set, matching Kind:
 //
 //  1. [Resources] - Export Kubernetes resources defined in CUE.
-//  2. [Helm] - Render a Helm chart.
-//  3. [File] - Read a file from the component directory.
-//  4. [Kustomize] - Patch and transform prior outputs.
-//  5. [Join] - Concatenate prior outputs.
-//  6. [Command] - Execute a user-defined command.
-//  7. [Artifact] - Write the final artifact (sink).
+//  2. [Data] - Write one value defined in CUE as JSON or YAML.
+//  3. [Helm] - Render a Helm chart.
+//  4. [File] - Read a file from the component directory.
+//  5. [Kustomize] - Patch and transform prior outputs.
+//  6. [Join] - Concatenate prior outputs.
+//  7. [Command] - Execute a user-defined command.
+//  8. [Artifact] - Write the final artifact (sink).
 //
 // The Go type does not enforce the constraint; holos enforces it with
 // per-kind guards in the published CUE schema and revalidates it at execution
 // time, along with the per-kind Inputs and Output cardinality rules.
 type Task struct {
 	// Kind discriminates the task behavior.
-	Kind string `json:"kind" yaml:"kind" cue:"\"Resources\" | \"Helm\" | \"File\" | \"Kustomize\" | \"Join\" | \"Command\" | \"Artifact\""`
+	Kind string `json:"kind" yaml:"kind" cue:"\"Resources\" | \"Data\" | \"Helm\" | \"File\" | \"Kustomize\" | \"Join\" | \"Command\" | \"Artifact\""`
 	// DependsOn declares tasks that must complete before this task runs, keyed
 	// by task name or canonical ID — a struct, not a list, so mixins compose
 	// ordering edges by unification.  Use for ordering constraints with no data
@@ -191,6 +192,8 @@ type Task struct {
 	Identity string `json:"identity,omitempty" yaml:"identity,omitempty"`
 	// Resources task config.  Ignored unless kind is Resources.
 	Resources Resources `json:"resources,omitempty" yaml:"resources,omitempty"`
+	// Data task config.  Ignored unless kind is Data.
+	Data Data `json:"data,omitempty" yaml:"data,omitempty"`
 	// Helm task config.  Ignored unless kind is Helm.
 	Helm Helm `json:"helm,omitempty" yaml:"helm,omitempty"`
 	// File task config.  Ignored unless kind is File.
@@ -261,6 +264,33 @@ type Resource map[string]any
 // is an arbitrary [InternalLabel].  The third level is a map[string]any
 // representing the [Resource].
 type Resources map[Kind]map[InternalLabel]Resource
+
+// Data represents a [Task] that writes one value defined in CUE to a file, such
+// as the settings of a tool.  Use [Resources] for Kubernetes objects.  Give the
+// [Artifact] that takes the output a type other than object, so that a policy
+// selects the file by its path ([TaskSetSpec.Policy]):
+//
+//	tasks: {
+//	  "books-json": {
+//	    kind:   "Data"
+//	    output: "books.json"
+//	    data: {format: "json", value: {name: "books", replicas: 3}}
+//	  }
+//	  books: {
+//	    kind: "Artifact"
+//	    inputs: ["books.json"]
+//	    artifact: {path: "projects/books.json", type: "settings"}
+//	  }
+//	}
+type Data struct {
+	// Format is json or yaml, how holos writes the value when the task runs.
+	// Required.  Holos does not take it from the name of the output.
+	Format string `json:"format" yaml:"format" cue:"\"json\" | \"yaml\""`
+	// Value is the content of the file: a struct, a list or a scalar, and not
+	// null.  Required, and concrete like the rest of the TaskSet.  Holos writes
+	// the fields of a struct sorted by name, and bytes as a base64 string.
+	Value any `json:"value" yaml:"value"`
+}
 
 // File represents a simple single file copy [Task].  Useful with a
 // [Kustomize] task to process plain manifest files stored in the component

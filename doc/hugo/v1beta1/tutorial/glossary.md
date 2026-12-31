@@ -17,7 +17,8 @@ See [TaskSet]({{< relref "../api/core.md#type-taskset" >}}).
 ## Task
 
 A Task is the single unit of work in a TaskSet. Its kind says what it does:
-`Resources`, `Helm`, `File`, `Kustomize`, `Join`, `Command` or `Artifact`.
+`Resources`, `Data`, `Helm`, `File`, `Kustomize`, `Join`, `Command` or
+`Artifact`.
 A task names the tasks it needs in `dependsOn`, which makes the order explicit.
 A Task replaces the Generator, Transformer and Validator of v1alpha6, and a
 validator is a `Command` task that takes inputs and writes no output.

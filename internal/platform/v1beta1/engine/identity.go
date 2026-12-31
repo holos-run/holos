@@ -32,6 +32,7 @@ type task struct {
 // share a run.
 var optionsField = map[string]string{
 	"Resources": "resources",
+	"Data":      "data",
 	"Helm":      "helm",
 	"File":      "file",
 	"Kustomize": "kustomize",

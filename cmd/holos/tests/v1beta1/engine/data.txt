@@ -1,0 +1,191 @@
+# A Data task writes one value defined in CUE as JSON or YAML, and a policy
+# selects the file as it selects a file from any other task (resources.md V1).
+
+mkdir $WORK/data
+cd $WORK/data
+exec holos init platform v1beta1 --force
+cp $WORK/fixtures/platform.cue platform/components.cue
+mkdir components/one components/two
+cp $WORK/fixtures/typemeta.cue components/one/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/one/typemeta.yaml
+cp $WORK/fixtures/app.cue components/one/app.cue
+cp $WORK/fixtures/typemeta.cue components/two/typemeta.cue
+cp $WORK/fixtures/typemeta.yaml components/two/typemeta.yaml
+cp $WORK/fixtures/app.cue components/two/app.cue
+
+# Without a policy.  The two components share the runs of the tasks with dedupe.
+cp $WORK/fixtures/policy/none.cue components/policy.cue
+exec holos render platform --concurrency 1
+stderr '^rendered platform: 8 tasks, 6 ran, 2 reused a run, in '
+cmp deploy/one/books.json $WORK/want/books.json
+cmp deploy/two/books.json $WORK/want/books.json
+cmp deploy/one/books.yaml $WORK/want/books.yaml
+exec holos show buildplans
+stdout 'kind: Data'
+stdout 'format: json'
+
+# A policy that accepts the files changes no byte.
+cp $WORK/fixtures/policy/accept.cue components/policy.cue
+exec holos render platform
+cmp deploy/one/books.json $WORK/want/books.json
+cmp deploy/one/books.yaml $WORK/want/books.yaml
+
+# A policy adds a field.
+cp $WORK/fixtures/policy/add.cue components/policy.cue
+exec holos render platform
+cmp deploy/one/books.json $WORK/want/add.json
+cmp deploy/one/books.yaml $WORK/want/add.yaml
+mv deploy platform-deploy
+exec holos render component components/one
+cmp deploy/one/books.json $WORK/want/add.json
+cmp deploy/one/books.yaml $WORK/want/add.yaml
+rm deploy
+mv platform-deploy deploy
+
+# A policy refuses the files, and holos writes nothing.
+cp $WORK/fixtures/policy/refuse.cue components/policy.cue
+! exec holos render platform
+stderr 'the policy stops the render, so no artifact was written:'
+stderr 'component one: one/books.json: data.replicas: .*:\n    ./components/policy.cue:3:'
+stderr 'component one: one/books.yaml: data.replicas: '
+cmp deploy/one/books.json $WORK/want/add.json
+! exec holos render component components/one
+stderr 'component one: one/books.json: data.replicas: '
+
+# A mistake in the task stops the render, with the schema and without it.
+cp $WORK/fixtures/policy/none.cue components/policy.cue
+cp $WORK/fixtures/toml.cue components/one/bad.cue
+! exec holos render platform
+stderr 'format: .*"toml"'
+cp $WORK/fixtures/incomplete.cue components/one/bad.cue
+! exec holos render platform
+stderr 'data.value.owner: incomplete value string'
+cp $WORK/fixtures/null.cue components/one/bad.cue
+! exec holos render platform
+stderr 'task bad: kind Data requires a data value that is not null'
+rm components/one/bad.cue
+cp $WORK/fixtures/plain.cue components/one/app.cue
+! exec holos render platform
+stderr 'task bad: data format "": format must be json or yaml'
+
+-- fixtures/platform.cue --
+package holos
+
+platform: components: {
+	one: {name: "one", path: "components/one"}
+	two: {name: "two", path: "components/two"}
+}
+-- fixtures/typemeta.cue --
+@extern(embed)
+package holos
+
+import "encoding/json"
+
+holos: _ @embed(file=typemeta.yaml)
+
+holos: {
+	_buildContext: string | *"{}" @tag(holos_build_context, type=string)
+	buildContext: json.Unmarshal(_buildContext)
+}
+-- fixtures/typemeta.yaml --
+apiVersion: v1beta1
+kind: TaskSet
+-- fixtures/app.cue --
+package holos
+
+import "github.com/holos-run/holos/api/core/v1beta1:core"
+
+_name: *"one" | string @tag(holos_component_name)
+
+_books: {
+	replicas: 3
+	name:     "books"
+	ratio:    0.5
+	query:    "a<b & c"
+	enabled:  "on"
+}
+
+holos: core.#TaskSet & {
+	metadata: name: _name
+	spec: policy: _policy
+	spec: tasks: {
+		for FORMAT in ["json", "yaml"] {
+			"books-\(FORMAT)": {
+				kind:   "Data"
+				output: "books.\(FORMAT)"
+				dedupe: true
+				data: {format: FORMAT, value: _books}
+			}
+			"deploy-\(FORMAT)": {
+				kind: "Artifact"
+				inputs: ["books.\(FORMAT)"]
+				artifact: {path: "\(_name)/books.\(FORMAT)", type: "settings"}
+			}
+		}
+	}
+}
+-- fixtures/policy/none.cue --
+package holos
+
+_policy: {...}
+-- fixtures/policy/accept.cue --
+package holos
+
+_policy: settings: [=~"/books[.]"]: data: {name: string, replicas: >=2, enabled: string}
+-- fixtures/policy/add.cue --
+package holos
+
+_policy: settings: [=~"/books[.]"]: data: owner: *"web" | string
+-- fixtures/policy/refuse.cue --
+package holos
+
+_policy: settings: [=~"/books[.]"]: data: replicas: >=5
+-- fixtures/toml.cue --
+package holos
+
+holos: spec: tasks: bad: {kind: "Data", output: "bad", data: {format: "toml", value: {}}}
+-- fixtures/incomplete.cue --
+package holos
+
+holos: spec: tasks: bad: {kind: "Data", output: "bad", data: {format: "json", value: owner: string}}
+-- fixtures/null.cue --
+package holos
+
+holos: spec: tasks: bad: {kind: "Data", output: "bad", data: {format: "json", value: null}}
+-- fixtures/plain.cue --
+package holos
+
+holos: {
+	metadata: name: "one"
+	spec: tasks: bad: {kind: "Data", output: "bad", data: value: {}}
+}
+-- want/books.json --
+{
+  "enabled": "on",
+  "name": "books",
+  "query": "a<b & c",
+  "ratio": 0.5,
+  "replicas": 3
+}
+-- want/books.yaml --
+enabled: "on"
+name: books
+query: a<b & c
+ratio: 0.5
+replicas: 3
+-- want/add.json --
+{
+  "enabled": "on",
+  "name": "books",
+  "owner": "web",
+  "query": "a<b & c",
+  "ratio": 0.5,
+  "replicas": 3
+}
+-- want/add.yaml --
+enabled: "on"
+name: books
+query: a<b & c
+ratio: 0.5
+replicas: 3
+owner: web

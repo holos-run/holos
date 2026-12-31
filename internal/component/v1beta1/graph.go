@@ -332,12 +332,20 @@ func validateTask(name string, task core.Task) error {
 		}
 	}
 	switch task.Kind {
-	case "Resources", "Helm", "File":
+	case "Resources", "Data", "Helm", "File":
 		if len(task.Inputs) != 0 {
 			return errors.Format("task %s: kind %s must not declare inputs", name, task.Kind)
 		}
 		if task.Output == "" {
 			return errors.Format("task %s: kind %s requires an output", name, task.Kind)
+		}
+		if task.Kind == "Data" {
+			if f := task.Data.Format; f != "json" && f != "yaml" {
+				return errors.Format("task %s: data format %q: format must be json or yaml", name, f)
+			}
+			if task.Data.Value == nil {
+				return errors.Format("task %s: kind Data requires a data value that is not null", name)
+			}
 		}
 		if task.Kind == "File" && !validLocalPath(string(task.File.Source)) {
 			return errors.Format("task %s: file source %s: path must be relative, must not traverse outside the component directory, and must not resolve to the component directory", name, task.File.Source)

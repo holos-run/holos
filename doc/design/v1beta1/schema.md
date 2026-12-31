@@ -120,7 +120,7 @@ type TaskSetSpec struct {
 // executor derives DAG edges from those declarations (see D1).
 type Task struct {
 	// Kind discriminates the task behavior.
-	Kind string `json:"kind" yaml:"kind" cue:"\"Resources\" | \"Helm\" | \"File\" | \"Kustomize\" | \"Join\" | \"Command\" | \"Artifact\""`
+	Kind string `json:"kind" yaml:"kind" cue:"\"Resources\" | \"Data\" | \"Helm\" | \"File\" | \"Kustomize\" | \"Join\" | \"Command\" | \"Artifact\""`
 	// DependsOn declares tasks that must complete before this task runs,
 	// keyed by task name or canonical ID (see D3) — a struct, not a list, so
 	// mixins compose ordering edges by unification.  Use for ordering
@@ -146,6 +146,7 @@ type Task struct {
 
 	// Exactly one of the following, matching Kind:
 	Resources Resources `json:"resources,omitempty" yaml:"resources,omitempty"`
+	Data      Data      `json:"data,omitempty" yaml:"data,omitempty"`
 	Helm      Helm      `json:"helm,omitempty" yaml:"helm,omitempty"`
 	File      File      `json:"file,omitempty" yaml:"file,omitempty"`
 	Kustomize Kustomize `json:"kustomize,omitempty" yaml:"kustomize,omitempty"`
@@ -173,6 +174,16 @@ type Command struct {
 	Stdin FileOrDirectoryPath `json:"stdin,omitempty" yaml:"stdin,omitempty"`
 	// IsStdoutOutput captures the command stdout as the task Output if true.
 	IsStdoutOutput bool `json:"isStdoutOutput,omitempty" yaml:"isStdoutOutput,omitempty"`
+}
+
+// Data writes one value defined in CUE to a file, such as the settings of a
+// tool.
+type Data struct {
+	// Format is json or yaml, how holos writes the value.  Required.
+	Format string `json:"format" yaml:"format" cue:"\"json\" | \"yaml\""`
+	// Value is the content of the file: a struct, a list or a scalar, and not
+	// null.  Required, and concrete like the rest of the TaskSet.
+	Value any `json:"value" yaml:"value"`
 }
 
 // Artifact is the sink Task kind.  It writes its single input from the
@@ -209,6 +220,7 @@ and the normative I/O cardinality of each kind:
 | Kind | Behavior | `inputs` | `output` | v1alpha6 ancestor |
 | -- | -- | -- | -- | -- |
 | `Resources` | export Kubernetes resources defined in CUE | none | required | Generator |
+| `Data` | write one value defined in CUE as JSON or YAML | none | required | none |
 | `Helm` | render a Helm chart | none | required | Generator |
 | `File` | read a file from the component directory | none | required | Generator |
 | `Kustomize` | patch and transform prior outputs | one or more | required | Transformer |
@@ -227,6 +239,48 @@ inputs all fail evaluation.
 There is no `Validator` kind: a validator is a `Command` task that declares
 `inputs` and no `output`, gating downstream tasks through `dependsOn` edges
 ([D1](#d1-edge-derivation), [D2](#d2-artifact-writing)).
+
+### Data files from CUE
+
+`Resources` holds a map of Kubernetes objects and writes a YAML stream.  A
+`Data` task writes a file that is not one, such as the settings of a tool:
+
+```cue
+package holos
+
+holos: spec: tasks: {
+	"books-json": {
+		kind:   "Data"
+		output: "books.json"
+		data: {format: "json", value: {name: "books", replicas: 3}}
+	}
+	books: {
+		kind:     "Artifact"
+		inputs:   ["books.json"]
+		artifact: {path: "projects/books.json", type: "settings"}
+	}
+}
+```
+
+- **One task writes one value**: a struct, a list or a scalar.  A `value` of
+  `null` stops the render, since it is what a forgotten value decodes to.
+- **`format` is `json` or `yaml`, and required.**  Holos does not take it from
+  `output`, which is a path in the store and not the name of the final file.
+- **The same value always gives the same bytes.**  The fields of a struct are
+  sorted by name, and JSON is indented by two spaces.
+- **Bytes become a base64 string,** as `cue export` writes them.
+- **An integer of any size is exact, and a float has 64 bits.**  A float
+  keeps its fraction, such as `1.0`, so a policy sees the type that it has in
+  CUE.  A float that is too large or too small stops the render.
+- **The first release after v0.110.0 has it.**  A platform that unifies its
+  tasks with `core.#TaskSet` needs the schema of that release in `cue.mod/gen`
+  too.
+- The task is hermetic, so `dedupe: true` needs no `identity`
+  ([identity.md](identity.md)).  A value with a number such as `1.0` runs
+  alone ([I4](identity.md#i4-options)).
+
+A policy selects the file by the `type` and the path of the `Artifact` task
+([resources.md V1](resources.md#v1-key-formats)).
 
 ### Command as a first-class task kind
 

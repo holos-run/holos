@@ -886,6 +886,31 @@ func TestValidateTask(t *testing.T) {
 			errText: "requires an output",
 		},
 		{
+			name:    "DataWithInputs",
+			task:    core.Task{Kind: "Data", Inputs: []core.FileOrDirectoryPath{"a.yaml"}, Output: "b.json", Data: core.Data{Format: "json", Value: "a"}},
+			errText: "must not declare inputs",
+		},
+		{
+			name:    "DataWithoutOutput",
+			task:    core.Task{Kind: "Data", Data: core.Data{Format: "json", Value: "a"}},
+			errText: "requires an output",
+		},
+		{
+			name:    "DataWithoutFormat",
+			task:    core.Task{Kind: "Data", Output: "a.json", Data: core.Data{Value: "a"}},
+			errText: `data format "": format must be json or yaml`,
+		},
+		{
+			name:    "DataWithUnknownFormat",
+			task:    core.Task{Kind: "Data", Output: "a.toml", Data: core.Data{Format: "toml", Value: "a"}},
+			errText: `data format "toml": format must be json or yaml`,
+		},
+		{
+			name:    "DataWithoutValue",
+			task:    core.Task{Kind: "Data", Output: "a.json", Data: core.Data{Format: "json"}},
+			errText: "requires a data value that is not null",
+		},
+		{
 			name:    "JoinWithoutInputs",
 			task:    core.Task{Kind: "Join", Output: "a.yaml"},
 			errText: "requires at least one input",
