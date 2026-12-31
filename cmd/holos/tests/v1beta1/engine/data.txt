@@ -30,7 +30,7 @@ exec holos render platform
 cmp deploy/one/books.json $WORK/want/books.json
 cmp deploy/one/books.yaml $WORK/want/books.yaml
 
-# A policy adds a field, and changes no other line.
+# A policy adds a field.
 cp $WORK/fixtures/policy/add.cue components/policy.cue
 exec holos render platform
 cmp deploy/one/books.json $WORK/want/add.json

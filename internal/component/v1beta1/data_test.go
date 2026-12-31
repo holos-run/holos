@@ -61,8 +61,8 @@ func TestMarshalData(t *testing.T) {
 		{
 			name: "Float",
 			cue:  `[0.1, 1.0, 1e6, 1e-7]`,
-			json: "[\n  0.1,\n  1,\n  1000000,\n  1e-7\n]\n",
-			yaml: "- 0.1\n- 1\n- 1000000\n- 0.0000001\n",
+			json: "[\n  0.1,\n  1.0,\n  1000000.0,\n  0.0000001\n]\n",
+			yaml: "- 0.1\n- 1.0\n- 1000000.0\n- 0.0000001\n",
 		},
 		{
 			name: "Bytes",
@@ -83,6 +83,12 @@ func TestMarshalData(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("FieldNameNotYAML", func(t *testing.T) {
+		d := core.Data{Format: "yaml", Value: map[string]any{"a": map[string]any{"\tb\nc": "d"}}}
+		_, err := marshalData(d)
+		assert.ErrorContains(t, err, "the value has a field name that holos cannot write to YAML")
+	})
 
 	t.Run("FloatOutOfRange", func(t *testing.T) {
 		for _, format := range []string{"json", "yaml"} {

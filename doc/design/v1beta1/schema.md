@@ -269,13 +269,15 @@ holos: spec: tasks: {
 - **The same value always gives the same bytes.**  The fields of a struct are
   sorted by name, and JSON is indented by two spaces.
 - **Bytes become a base64 string,** as `cue export` writes them.
-- **An integer of any size is exact, and a float has 64 bits.**  `1.0` is
-  written as `1`.  A float that is too large or too small stops the render.
+- **An integer of any size is exact, and a float has 64 bits.**  A float
+  keeps its fraction, such as `1.0`, so a policy sees the type that it has in
+  CUE.  A float that is too large or too small stops the render.
 - **The first release after v0.110.0 has it.**  A platform that unifies its
   tasks with `core.#TaskSet` needs the schema of that release in `cue.mod/gen`
   too.
 - The task is hermetic, so `dedupe: true` needs no `identity`
-  ([identity.md](identity.md)).
+  ([identity.md](identity.md)).  A value with a number such as `1.0` runs
+  alone ([I4](identity.md#i4-options)).
 
 A policy selects the file by the `type` and the path of the `Artifact` task
 ([resources.md V1](resources.md#v1-key-formats)).
